@@ -7,11 +7,12 @@
  * 本实现是“简化但忠实”的双升变体，规则在 README 里说明。
  * 核心规则摘要：
  *  - 双副牌 108 张（含 4 张王），4 人两两组队（0&2 vs 1&3）。
- *  - 每人 25 张，底牌 8 张。每队各有自己的“级牌”等级（起始 2）。
+ *  - 每人 25 张，底牌 8 张。每队各有自己的“级牌”等级（起始 3，2 为常主不参与级数）。
  *  - 本局“级牌”等级(trumpRank) = 坐庄队(defendingTeam) 的级牌等级。
- *  - 亮主：仅坐庄队成员可亮主，用级牌亮主花色，或用王亮“无主”(NT)。
- *  - 主牌 trump 判定：王 > 级牌(主花色级牌最大) > 主花色普通牌 > 副牌；
- *    无主(NT)时仅王 + 级牌为主。
+ *  - 亮主：仅坐庄队成员可亮主，用级牌亮主花色，或用王亮“无主”(NT)（2 不参与亮主）。
+ *  - 常主：所有 2 永远是主牌（常主），大小位于级牌之下、A 之上（主2 > 副2）。
+ *  - 主牌 trump 判定：王 > 级牌(主花色级牌最大) > 常主2 > 主花色普通牌 > 副牌；
+ *    无主(NT)时仅王 + 级牌 + 常主2 为主。
  *  - 牌型：单张 / 对子 / 拖拉机(连对)。出牌需跟牌、跟对(简化规则)。
  *  - 分牌：5=5, 10=10, K=10（双副共 200 分）。底牌分计入末轮得分方。
  *  - 升级：闲家得分 <80 庄家方升级，否则闲家方夺庄升级（见 advanceRound）。
@@ -33,15 +34,17 @@
   var SUIT_NAME = { S: '黑桃', H: '红桃', D: '方块', C: '梅花' };
   var SUIT_COLOR = { S: 'black', H: 'red', D: 'red', C: 'black' };
 
-  // 自然大小（不含级牌），2..A
+  // 牌面点数（用于发牌），2..A
   var NATURAL_RANKS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+  // 自然大小序（用于比大小/拖拉机相邻）：2 为“常主”，不参与自然序，故为 3..A
+  var ORDER_RANKS = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
   var RANK_LABEL = {
     2: '2', 3: '3', 4: '4', 5: '5', 6: '6', 7: '7', 8: '8', 9: '9', 10: '10',
     11: 'J', 12: 'Q', 13: 'K', 14: 'A'
   };
 
   var TRUMP = 'TRUMP'; // 有效花色：主牌
-  var MIN_LEVEL = 2;
+  var MIN_LEVEL = 3;   // 2 为常主，不参与级数，故级数从 3 开始
   var MAX_LEVEL = 14; // A
   var TOTAL_POINTS = 200;
   var POINT_THRESHOLD = 80;
@@ -127,6 +130,7 @@
   function effectiveSuit(card, ctx) {
     if (!card) return null;
     if (card.joker) return TRUMP;
+    if (card.rank === 2) return TRUMP; // 2 为常主：永远是主牌
     if (isLevelCard(card, ctx.trumpRank)) return TRUMP;
     if (ctx.trumpSuit && card.suit === ctx.trumpSuit) return TRUMP;
     return card.suit;
@@ -136,14 +140,15 @@
     return effectiveSuit(card, ctx) === TRUMP;
   }
 
-  // 在“去掉级牌后”的自然序中的下标 0..11（joker/级牌不参与）
+  // 在“去掉级牌、且不含常主2”后的自然序中的下标 0..10（joker/级牌/2 不参与）
   function natRankIndex(rank, trumpRank) {
-    var list = NATURAL_RANKS.filter(function (r) { return r !== trumpRank; });
+    var list = ORDER_RANKS.filter(function (r) { return r !== trumpRank; });
     return list.indexOf(rank);
   }
 
   // 数值强度，越大越强。用于比较。
-  // 大王 > 小王 > 主花色级牌 > 级牌 > 主花色普通牌 > 副牌普通牌
+  // 大王 > 小王 > 主花色级牌 > 级牌 > 主2 > 副2 > 主花色普通牌 > 副牌普通牌
+  // （2 为常主，位于级牌之下、A 之上；主2 强于副2）
   function strength(card, ctx) {
     if (!card) return -1;
     if (card.joker === 'BJ') return 100000;
@@ -152,7 +157,12 @@
       if (ctx.trumpSuit && card.suit === ctx.trumpSuit) return 80000;
       return 70000;
     }
-    var idx = natRankIndex(card.rank, ctx.trumpRank); // 0..11
+    if (card.rank === 2) {
+      // 常主2：主2 > 副2
+      if (ctx.trumpSuit && card.suit === ctx.trumpSuit) return 60000;
+      return 59000;
+    }
+    var idx = natRankIndex(card.rank, ctx.trumpRank); // 0..10
     if (ctx.trumpSuit && card.suit === ctx.trumpSuit) return 50000 + idx;
     return idx;
   }
@@ -187,14 +197,14 @@
       if (idx === -1) return false;
       var other = pool.splice(idx, 1)[0];
       pairs.push(c);
-      // 王/级牌对不能进拖拉机
-      if (c.joker || isLevelCard(c, ctx.trumpRank)) return false;
+      // 王/级牌/常主2 对不能进拖拉机
+      if (c.joker || c.rank === 2 || isLevelCard(c, ctx.trumpRank)) return false;
     }
     // 同一有效花色
     var eff = effectiveSuit(pairs[0], ctx);
     for (var k = 0; k < pairs.length; k++) {
       if (effectiveSuit(pairs[k], ctx) !== eff) return false;
-      if (pairs[k].joker || isLevelCard(pairs[k], ctx.trumpRank)) return false;
+      if (pairs[k].joker || pairs[k].rank === 2 || isLevelCard(pairs[k], ctx.trumpRank)) return false;
     }
     // 花色内相邻（去掉级牌后的自然序）
     // 对于主牌有效花色，主花色普通牌与级牌分离；级牌已排除。
@@ -340,7 +350,7 @@
     // 按有效花色分组
     var bySuit = {};
     pairs.forEach(function (p) {
-      if (p[0].joker || isLevelCard(p[0], ctx.trumpRank)) return;
+      if (p[0].joker || p[0].rank === 2 || isLevelCard(p[0], ctx.trumpRank)) return;
       var eff = effectiveSuit(p[0], ctx);
       (bySuit[eff] = bySuit[eff] || []).push(p);
     });
@@ -579,7 +589,7 @@
     this.defendingTeam = opts.defendingTeam != null ? opts.defendingTeam : 0;
     this.trumpRank = opts.trumpRank != null
       ? opts.trumpRank
-      : 2; // 通常 = 坐庄队级牌
+      : MIN_LEVEL; // 通常 = 坐庄队级牌（级数从 3 起）
     this.dealer = opts.dealer != null ? opts.dealer : 0;
     this.rng = opts.rng || Math.random;
 
@@ -801,6 +811,7 @@
     SUIT_NAME: SUIT_NAME,
     SUIT_COLOR: SUIT_COLOR,
     NATURAL_RANKS: NATURAL_RANKS,
+    ORDER_RANKS: ORDER_RANKS,
     RANK_LABEL: RANK_LABEL,
     TRUMP: TRUMP,
     MIN_LEVEL: MIN_LEVEL,

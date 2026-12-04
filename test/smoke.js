@@ -68,13 +68,13 @@ function runRound(defendingTeam, trumpRank, dealer, rng, difficulty) {
 
 // 单局测试
 ['easy', 'medium', 'hard'].forEach(function (diff) {
-  var r = runRound(0, 2, 0, makeRng(12345), diff);
+  var r = runRound(0, 3, 0, makeRng(12345), diff);
   console.log('round ok [' + diff + '] points=', r.points, 'order=', r.order,
     'trumpSuit=', r.trumpSuit, 'declarer=', r.declarerSeat, 'kittyPts=', r.kittyPoints);
 });
 
 // 升级逻辑单测
-var lv = { 0: 2, 1: 2 };
+var lv = { 0: 3, 1: 3 };
 var adv = E.advanceRound(lv, { defendingTeam: 0, points: { 0: 180, 1: 20 }, order: [0, 1, 2, 3] });
 assert(adv.winnerTeam === 0, 'defending wins when opp<80');
 console.log('advance opp=20 =>', adv.reason, 'adv', adv.advance, 'levels', adv.levels);
@@ -90,7 +90,7 @@ console.log('double top =>', adv3.reason, 'adv', adv3.advance);
 
 // 整局循环
 function runGame(difficulty, maxRounds) {
-  var levels = { 0: 2, 1: 2 };
+  var levels = { 0: 3, 1: 3 };
   var defendingTeam = 0;
   var dealer = 0;
   var history = [];

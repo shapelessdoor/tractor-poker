@@ -121,4 +121,38 @@ assert(opts.some(function (o) { return o.noTrump && o.strength === 3; }), '小�
 assert(opts.some(function (o) { return o.noTrump && o.strength === 5; }), '大王无主');
 console.log('亮主选项 OK');
 
+// ---- 常主2 + 级数从3开始 ----
+assert(E.MIN_LEVEL === 3, '级数从3开始（2为常主不参与级数）, got ' + E.MIN_LEVEL);
+assert(E.ORDER_RANKS.indexOf(2) === -1, '2 不在自然序(比大小)中');
+assert(E.NATURAL_RANKS.indexOf(2) !== -1, '2 仍在牌堆中');
+var ctxC = { trumpRank: 7, trumpSuit: 'S' };
+// 所有2都是主牌（常主），无论花色、无论是否有主花色
+assert(E.effectiveSuit(card('S', 2), ctxC) === E.TRUMP, '主2是主牌');
+assert(E.effectiveSuit(card('H', 2), ctxC) === E.TRUMP, '副2是主牌(常主)');
+assert(E.effectiveSuit(card('D', 2), ctxC) === E.TRUMP, '方块2是主牌(常主)');
+assert(E.effectiveSuit(card('C', 2), { trumpRank: 7, trumpSuit: null }) === E.TRUMP, 'NT下2也是常主');
+assert(E.isTrump(card('C', 2), { trumpRank: 7, trumpSuit: null }), 'NT下2 isTrump');
+// 大小：主2 > 副2 > 主A > 副A；且 级牌 > 主2
+var c2main = E.strength(card('S', 2), ctxC);
+var c2off = E.strength(card('H', 2), ctxC);
+var mainA = E.strength(card('S', 14), ctxC);
+var offA = E.strength(card('H', 14), ctxC);
+var lvlMain = E.strength(card('S', 7), ctxC);
+var lvlOff = E.strength(card('H', 7), ctxC);
+assert(c2main > c2off, '主2 > 副2');
+assert(c2off > mainA, '副2 > 主A');
+assert(mainA > offA, '主A > 副A');
+assert(lvlOff > c2main, '级牌 > 主2');
+assert(lvlMain > lvlOff, '主花色级牌 > 级牌');
+assert(E.natRankIndex(2, 7) === -1, '2 不在自然序下标中');
+// 2 不参与亮主（级数从3起，2不是级牌）
+var dHand = [card('S', 2), card('H', 2), card('S', 3), card('H', 3)];
+var dopts = E.possibleDeclarations(dHand, 3);
+assert(dopts.some(function (o) { return o.label === '亮 ♠3'; }), '级牌3可亮');
+assert(dopts.every(function (o) { return o.label.indexOf('2') === -1; }), '常主2不参与亮主');
+// 2 不能与 A 组成拖拉机（2为常主，不在自然序）
+assert(!E.isTractor([card('S', 2), card('S', 2), card('S', 14), card('S', 14)], ctxC), '常主2对不能与A成拖拉机');
+assert(!E.isTractor([card('S', 2), card('S', 2)], ctxC), '常主2对本身不是拖拉机');
+console.log('常主2 + 级数3 OK');
+
 console.log('\nALL RULE UNIT TESTS PASSED');

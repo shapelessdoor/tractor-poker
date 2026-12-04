@@ -35,7 +35,12 @@
     gameOver: false,
     lastTrickWinner: null,
     centerMsg: '',
-    phaseName: '准备中'
+    phaseName: '准备中',
+    sortMode: 'suit',        // 'suit' | 'smart' | 'rank' 理牌方式
+    trickDisplayMs: 2000,    // 每轮出完后展示时长（可配置）
+    showingTrick: false,      // 是否正在展示已完成的轮次
+    lastTrick: null,          // { plays, winner, points }
+    recommendText: ''
   };
 
   function freshStats() {
@@ -108,6 +113,7 @@
 
   function toggleCard(seat, id) {
     if (G.selSeat !== seat) { G.selSeat = seat; G.selected = []; }
+    G.recommendText = '';
     var i = G.selected.indexOf(id);
     if (i === -1) G.selected.push(id); else G.selected.splice(i, 1);
     render();
@@ -120,19 +126,66 @@
   // ------------------------------------------------------------------
   function init() {
     wireStatic();
+    loadSettings();
     startGame();
   }
 
+  function loadSettings() {
+    try {
+      var raw = localStorage.getItem('ss-settings');
+      if (raw) {
+        var s = JSON.parse(raw);
+        if (s.difficulty) G.difficulty = s.difficulty;
+        if (s.sortMode) G.sortMode = s.sortMode;
+        if (typeof s.trickDisplayMs === 'number') G.trickDisplayMs = s.trickDisplayMs;
+        if (typeof s.partnerHuman === 'boolean') G.partnerHuman = s.partnerHuman;
+      }
+    } catch (e) {}
+    $('difficulty').value = G.difficulty;
+    $('sortMode').value = G.sortMode;
+    $('trickDelay').value = G.trickDisplayMs;
+    $('partnerBot').value = G.partnerHuman ? 'human' : 'bot';
+  }
+
+  function persistSettings() {
+    try {
+      localStorage.setItem('ss-settings', JSON.stringify({
+        difficulty: G.difficulty, sortMode: G.sortMode,
+        trickDisplayMs: G.trickDisplayMs, partnerHuman: G.partnerHuman
+      }));
+    } catch (e) {}
+  }
+
   function wireStatic() {
-    $('difficulty').addEventListener('change', function () { G.difficulty = $('difficulty').value; toast('难度：' + this.options[this.selectedIndex].text); });
-    $('partnerBot').addEventListener('change', function () { G.partnerHuman = $('partnerBot').value === 'human'; startGame(); });
+    $('difficulty').addEventListener('change', function () { G.difficulty = $('difficulty').value; persistSettings(); toast('难度：' + this.options[this.selectedIndex].text); });
+    $('partnerBot').addEventListener('change', function () { G.partnerHuman = $('partnerBot').value === 'human'; persistSettings(); startGame(); });
     $('btnRestart').addEventListener('click', startGame);
     $('btnRules').addEventListener('click', function () { buildRules(); openModal('modalRules'); });
     $('btnScore').addEventListener('click', function () { buildScoreModal(); openModal('modalScore'); });
     $('btnNextRound').addEventListener('click', function () { closeModal('modalResult'); nextRound(); });
     $('btnNewGame').addEventListener('click', function () { closeModal('modalGameOver'); startGame(); });
-    $('btnKittyAuto').addEventListener('click', autoKitty);
+    $('btnKittyAuto').addEventListener('click', recommendKitty);
     $('btnKittyConfirm').addEventListener('click', confirmKitty);
+
+    // 理牌
+    $('sortMode').addEventListener('change', function () {
+      G.sortMode = $('sortMode').value;
+      persistSettings();
+      render();
+    });
+    $('btnSortHand').addEventListener('click', function () {
+      render();
+      toast('已自动理牌：' + { suit: '按花色', smart: '主牌优先', rank: '按点数' }[G.sortMode]);
+    });
+
+    // 每轮展示时长（可配置）
+    $('trickDelay').addEventListener('change', function () {
+      var v = parseInt($('trickDelay').value, 10);
+      if (isNaN(v)) v = 2000;
+      G.trickDisplayMs = Math.max(0, Math.min(10000, v));
+      $('trickDelay').value = G.trickDisplayMs;
+      persistSettings();
+    });
 
     // 关闭模态
     document.querySelectorAll('[data-close]').forEach(function (b) {
@@ -182,6 +235,9 @@
     G.pendingSeat = null; G.pendingType = null; G.pendingResolve = null;
     G.lastTrickWinner = null;
     G.centerMsg = '';
+    G.showingTrick = false;
+    G.lastTrick = null;
+    G.recommendText = '';
     setPhase('亮主中…');
     render();
 
@@ -224,8 +280,13 @@
       if (isHuman(seat)) {
         await humanDeclare(seat);
       } else {
-        var decl = Bots.botDeclare(r.hands[seat], r.trumpRank, r.bestDeclaration, G.difficulty, seat, r.defendingTeam);
-        if (decl) { r.declare(seat, decl); flashDeclare(seat, decl); }
+        // 机器人不覆盖“玩家”已做的亮主（避免玩家亮主被莫名改回无主/别的花色）
+        var bestSeat = r.bestDeclaration && r.bestDeclaration.seat;
+        var bestIsHuman = bestSeat != null && isHuman(bestSeat);
+        if (!bestIsHuman) {
+          var decl = Bots.botDeclare(r.hands[seat], r.trumpRank, r.bestDeclaration, G.difficulty, seat, r.defendingTeam);
+          if (decl) { r.declare(seat, decl); flashDeclare(seat, decl); }
+        }
         render();
         await delay(420);
       }
@@ -313,18 +374,21 @@
     $('btnKittyConfirm').disabled = sel !== 8;
   }
 
+  // 推荐扣牌：按机器人策略自动选出建议扣掉的 8 张
+  function recommendKitty() {
+    var r = G.round; var seat = G.pendingSeat;
+    if (seat == null) return;
+    var discard = Bots.botDiscardKitty(r.hands[seat], r.ctx(), G.difficulty);
+    G.discardSelected = discard.map(function (c) { return c.id; });
+    buildKittyModal(seat);
+    $('kittyHint').textContent = '已按推荐选好 8 张，可自行调整后确认';
+  }
+
   function toggleKittyCard(id) {
     var i = G.discardSelected.indexOf(id);
     if (i === -1) { if (G.discardSelected.length < 8) G.discardSelected.push(id); }
     else G.discardSelected.splice(i, 1);
     buildKittyModal(G.pendingSeat);
-  }
-
-  function autoKitty() {
-    var r = G.round; var seat = G.pendingSeat;
-    var discard = Bots.botDiscardKitty(r.hands[seat], r.ctx(), G.difficulty);
-    G.discardSelected = discard.map(function (c) { return c.id; });
-    buildKittyModal(seat);
   }
 
   function confirmKitty() {
@@ -348,14 +412,20 @@
     setPhase('出牌');
     while (r.phase === 'playing' && token === G.token) {
       var seat = r.turn;
+      var res = null;
       if (isHuman(seat)) {
-        await humanPlay(seat);
+        res = await humanPlay(seat);
         if (token !== G.token) return;
       } else {
         await delay(300);
         if (token !== G.token) return;
         var play = Bots.botChoosePlay(r.hands[seat], r.trickPlays, r.ctx(), seat, G.difficulty, G.memory);
-        applyPlay(seat, play);
+        res = applyPlay(seat, play);
+      }
+      // 一轮 4 家出完后，完整展示本轮出牌 N 毫秒再继续
+      if (res && res.trickDone) {
+        await showCompletedTrick(token);
+        if (token !== G.token) return;
       }
       render();
     }
@@ -364,6 +434,7 @@
   function humanPlay(seat) {
     return new Promise(function (resolve) {
       G.pendingType = 'play'; G.pendingSeat = seat; G.pendingResolve = resolve;
+      G.recommendText = '';
       clearSelection();
       render();
       // action bar wires buttons dynamically in renderActionbar
@@ -376,25 +447,60 @@
     var cards = selectedCards(seat);
     if (!E.isLegalPlay(r.hands[seat], cards, r.trickPlays, r.ctx())) { toast('这组牌不能这样出'); return; }
     var resolve = G.pendingResolve;
-    applyPlay(seat, cards);
+    var res = applyPlay(seat, cards);
     clearSelection();
     G.pendingType = null; G.pendingSeat = null; G.pendingResolve = null;
     render();
-    if (resolve) resolve();
+    if (resolve) resolve(res);
   }
 
+  // 执行一次出牌；返回引擎结果（含是否完成一轮）
   function applyPlay(seat, cards) {
     var r = G.round;
+    if (!cards || !cards.length) return null;
+    // 若这是本轮第 4 家，先快照前 3 家，便于稍后完整展示
+    var completing = r.trickPlays.length === 3;
+    var before = completing ? r.trickPlays.map(function (p) {
+      return { seat: p.seat, cards: p.cards.slice(), type: p.type };
+    }) : null;
+    var type = E.playType(cards, r.ctx());
     var res = r.play(seat, cards);
-    if (!res.ok) { toast('出牌失败'); return; }
+    if (!res.ok) { toast('出牌失败'); return null; }
     cards.forEach(function (c) { G.memory.played.push(c); });
     if (res.trickDone) {
       G.lastTrickWinner = res.trickWinner;
-      G.centerMsg = seatName(res.trickWinner) + ' 收这轮' + (res.trickPoints ? ' +' + res.trickPoints + ' 分' : '');
+      G.lastTrick = {
+        plays: before.concat([{ seat: seat, cards: cards.slice(), type: type }]),
+        winner: res.trickWinner,
+        points: res.trickPoints,
+        index: r.trickIndex
+      };
+      G.centerMsg = seatName(res.trickWinner) + ' 收本轮' + (res.trickPoints ? ' +' + res.trickPoints + ' 分' : '');
     }
+    return res;
   }
 
-  // 提示：给一个合法出牌
+  // 展示已完成的这一轮，停留 trickDisplayMs 毫秒
+  function showCompletedTrick(token) {
+    if (!G.lastTrick) return Promise.resolve();
+    var ms = G.trickDisplayMs;
+    if (!ms || ms <= 0) { G.showingTrick = false; G.lastTrick = null; return Promise.resolve(); }
+    return new Promise(function (resolve) {
+      G.showingTrick = true;
+      G.recommendText = '';
+      render();
+      setTimeout(function () {
+        if (token !== G.token) { resolve(); return; }
+        G.showingTrick = false;
+        G.lastTrick = null;
+        G.centerMsg = '';
+        render();
+        resolve();
+      }, ms);
+    });
+  }
+
+  // 推荐出牌：选中建议的牌并显示说明
   function hintPlay() {
     var r = G.round; var seat = G.pendingSeat;
     var legal = r.legalPlays(seat);
@@ -402,7 +508,22 @@
     var suggestion = Bots.botChoosePlay(r.hands[seat], r.trickPlays, r.ctx(), seat, G.difficulty, G.memory) || legal[0];
     G.selSeat = seat;
     G.selected = suggestion.map(function (c) { return c.id; });
+    G.recommendText = describePlay(suggestion, r.ctx());
     render();
+  }
+
+  function describePlay(cards, ctx) {
+    var t = E.playType(cards, ctx);
+    if (t === 'single') return '单张 ' + cardShort(cards[0]);
+    if (t === 'pair') return '对子 ' + cardShort(cards[0]);
+    if (t === 'tractor') return '拖拉机 ' + (cards.length / 2) + ' 连对';
+    return cards.length + ' 张';
+  }
+
+  function cardShort(c) {
+    if (c.joker === 'BJ') return '大王';
+    if (c.joker === 'SJ') return '小王';
+    return E.SUIT_SYMBOL[c.suit] + E.rankLabel(c.rank);
   }
 
   // --- 结算 ---
@@ -503,6 +624,7 @@
     if (!G.round) return;
     renderStatus();
     renderSeats();
+    renderDock();
     renderTrick();
     renderSidePanel();
     renderActionbar();
@@ -515,6 +637,10 @@
     $('chipLevel').textContent = '级牌 ' + E.rankLabel(r.trumpRank);
     $('chipDefending').textContent = '坐庄 ' + (r.defendingTeam === myTeam() ? '我方' : '对方');
     $('chipPhase').textContent = G.phaseName;
+    var turnEl = $('chipTurn');
+    if (G.showingTrick) turnEl.textContent = '本轮出牌展示中…';
+    else if (r.phase === 'playing') turnEl.textContent = '轮到：' + seatName(r.turn);
+    else turnEl.textContent = '';
   }
 
   function trumpTextShort() {
@@ -523,54 +649,113 @@
     return E.SUIT_SYMBOL[r.trumpSuit] + ' ' + E.SUIT_NAME[r.trumpSuit];
   }
 
+  function seatInfoHTML(seat) {
+    var r = G.round; var hand = r.hands[seat];
+    return '<span class="pname">' +
+      (seat === 0 ? '★ ' : '') + seatName(seat) +
+      ' <span class="badge badge-team-' + (teamOf(seat) === myTeam() ? 'a' : 'b') + '">' + (teamOf(seat) === myTeam() ? '我方' : '对方') + '</span>' +
+      (teamOf(seat) === r.defendingTeam ? ' <span class="badge badge-zhuang">庄</span>' : '') +
+      (seat === r.declarerSeat ? ' <span class="badge badge-liang">亮</span>' : '') +
+      (r.turn === seat && r.phase === 'playing' && !G.showingTrick ? ' <span class="badge badge-turn">出</span>' : '') +
+      '</span>' +
+      '<span class="pcount">' + hand.length + ' 张</span>';
+  }
+
+  // 桌上：只显示他人牌背；我的手牌统一放到下方大号手牌区
   function renderSeats() {
-    var r = G.round; var ctx = r.ctx();
     for (var seat = 0; seat < 4; seat++) {
       var el = $('seat' + seat); if (!el) continue;
-      var hand = r.hands[seat];
-      var human = isHuman(seat);
-      var info = '<span class="pname">' +
-        (seat === 0 ? '★ ' : '') + seatName(seat) +
-        ' <span class="badge badge-team-' + (teamOf(seat) === myTeam() ? 'a' : 'b') + '">' + (teamOf(seat) === myTeam() ? '我方' : '对方') + '</span>' +
-        (teamOf(seat) === r.defendingTeam ? ' <span class="badge badge-zhuang">庄</span>' : '') +
-        (seat === r.declarerSeat ? ' <span class="badge badge-liang">亮</span>' : '') +
-        (r.turn === seat && r.phase === 'playing' ? ' <span class="badge badge-turn">出</span>' : '') +
-        '</span>' +
-        '<span class="pcount">' + hand.length + ' 张</span>';
-
-      // 手牌
-      var handHTML;
+      if (seat === 0) { el.innerHTML = ''; continue; }
+      var hand = G.round.hands[seat];
       var vertical = (seat === 1 || seat === 3);
-      if (seat === 0 || (seat === 2 && G.partnerHuman)) {
-        var selectedIds = (G.selSeat === seat) ? G.selected : [];
-        var cards = hand.map(function (c) {
-          return cardHTML(c, { ctx: ctx, selected: selectedIds.indexOf(c.id) !== -1, seat: seat });
-        }).join('');
-        handHTML = '<div class="hand"' + (seat === 0 ? ' id="hand0"' : '') + '>' + cards + '</div>';
-      } else {
-        var shown = Math.min(hand.length, 13);
-        var backs = '';
-        for (var i = 0; i < shown; i++) backs += backHTML(true);
-        handHTML = '<div class="seat-hand-back' + (vertical ? ' vertical' : '') + '">' + backs + '</div>';
-      }
+      var shown = Math.min(hand.length, 13);
+      var backs = '';
+      for (var i = 0; i < shown; i++) backs += backHTML(true);
+      var handHTML = '<div class="seat-hand-back' + (vertical ? ' vertical' : '') + '">' + backs + '</div>';
+      el.innerHTML = '<div class="seat-info">' + seatInfoHTML(seat) + '</div>' + handHTML;
+    }
+  }
 
-      el.innerHTML = '<div class="seat-info">' + info + '</div>' + handHTML;
+  // ---- 下方手牌区 ----
+  function suitOrder(eff) {
+    var m = { C: 0, D: 1, S: 2, H: 3, TRUMP: 4 };
+    return m[eff] != null ? m[eff] : 9;
+  }
+
+  // 按当前理牌方式返回一个排序后的手牌副本（不改动引擎内部顺序）
+  function sortedHand(seat) {
+    var r = G.round; var ctx = r.ctx();
+    var arr = r.hands[seat].slice();
+    if (G.sortMode === 'rank') {
+      arr.sort(function (a, b) {
+        return (E.strength(a, ctx) - E.strength(b, ctx)) ||
+          (suitOrder(E.effectiveSuit(a, ctx)) - suitOrder(E.effectiveSuit(b, ctx)));
+      });
+    } else if (G.sortMode === 'smart') {
+      // 主牌优先：主牌放最左，其余按花色，组内按大小（对子/连对自然相邻）
+      arr.sort(function (a, b) {
+        var ea = E.effectiveSuit(a, ctx), eb = E.effectiveSuit(b, ctx);
+        var ta = ea === 'TRUMP' ? 0 : 1, tb = eb === 'TRUMP' ? 0 : 1;
+        if (ta !== tb) return ta - tb;
+        var sa = suitOrder(ea), sb = suitOrder(eb);
+        if (sa !== sb) return sa - sb;
+        return E.strength(a, ctx) - E.strength(b, ctx);
+      });
+    } else {
+      E.sortHand(arr, ctx);
+    }
+    return arr;
+  }
+
+  function handCardsHTML(seat) {
+    var ctx = G.round.ctx();
+    var selectedIds = (G.selSeat === seat) ? G.selected : [];
+    return sortedHand(seat).map(function (c) {
+      return cardHTML(c, { ctx: ctx, selected: selectedIds.indexOf(c.id) !== -1, seat: seat });
+    }).join('');
+  }
+
+  function renderDock() {
+    var r = G.round;
+    $('myInfo').innerHTML = seatInfoHTML(0);
+    $('hand0').innerHTML = handCardsHTML(0);
+    $('handRow0').classList.toggle('active', G.pendingSeat === 0 || (!G.partnerHuman && r.turn === 0));
+
+    if (G.partnerHuman) {
+      $('handRow2').hidden = false;
+      $('handLabel2').textContent = seatName(2) + ' 手牌';
+      $('hand2').innerHTML = handCardsHTML(2);
+      $('handRow2').classList.toggle('active', G.pendingSeat === 2 || r.turn === 2);
+      $('handLabel0').textContent = seatName(0) + ' 手牌';
+    } else {
+      $('handRow2').hidden = true;
+      $('handLabel0').textContent = '你';
     }
   }
 
   function renderTrick() {
     var r = G.round; var ctx = r.ctx();
-    // 清空
-    ['slot0', 'slot1', 'slot2', 'slot3'].forEach(function (id) { $(id).innerHTML = ''; });
-    r.trickPlays.forEach(function (p) {
+    var showing = G.showingTrick && G.lastTrick;
+    var plays = showing ? G.lastTrick.plays : r.trickPlays;
+
+    ['slot0', 'slot1', 'slot2', 'slot3'].forEach(function (id) {
+      var el = $(id); if (!el) return;
+      el.innerHTML = ''; el.classList.remove('winner');
+    });
+    plays.forEach(function (p) {
       var slot = $('slot' + p.seat); if (!slot) return;
       slot.innerHTML = p.cards.map(function (c) { return cardHTML(c, { ctx: ctx, small: true }); }).join('');
+      if (showing && p.seat === G.lastTrick.winner) slot.classList.add('winner');
     });
-    // 本轮得分 / 提示
-    var pts = E.trickPoints(r.trickPlays);
+
     var info = '';
-    if (r.trickPlays.length) info += '本轮 ' + pts + ' 分';
-    $('trickInfo').textContent = info;
+    if (showing) {
+      info = '本轮 ' + G.lastTrick.points + ' 分<br><span style="opacity:.9">' + seatName(G.lastTrick.winner) + ' 获胜</span>';
+    } else {
+      var pts = E.trickPoints(r.trickPlays);
+      if (r.trickPlays.length) info = '本轮 ' + pts + ' 分';
+    }
+    $('trickInfo').innerHTML = info;
     $('centerMsg').textContent = G.centerMsg;
   }
 
@@ -596,28 +781,31 @@
     var bar = $('actionbar'); var r = G.round;
     var html = '';
 
-    if (G.pendingType === 'play' && G.pendingSeat != null) {
+    if (G.showingTrick) {
+      html += '<span class="hint">本轮出牌展示中（' + G.trickDisplayMs + ' 毫秒），随后进入下一轮…</span>';
+    } else if (G.pendingType === 'play' && G.pendingSeat != null) {
       var seat = G.pendingSeat;
       var cards = selectedCards(seat);
       var legal = E.isLegalPlay(r.hands[seat], cards, r.trickPlays, r.ctx());
-      var typeName = cards.length ? (E.playType(cards, r.ctx()) || '不成牌型') : '未选';
-      html += '<span class="hint">' + seatName(seat) + ' 出牌 · 已选 ' + cards.length + ' 张' + (cards.length ? '（' + typeName + '）' : '') + '</span>';
+      var typeName = cards.length ? (E.playType(cards, r.ctx()) || '不成牌型') : '未选牌';
+      html += '<span class="hint">' + seatName(seat) + ' 出牌 · 已选 <b>' + cards.length + '</b> 张（' + typeName + '）</span>';
+      if (G.recommendText) html += '<span class="recommend">推荐：' + G.recommendText + '</span>';
       html += '<div class="spacer"></div>';
-      html += '<button class="btn btn-ghost" id="btnHint">提示</button>';
+      html += '<button class="btn btn-accent" id="btnHint">推荐出牌</button>';
       html += '<button class="btn btn-ghost" id="btnClear">清空</button>';
       html += '<button class="btn btn-primary" id="btnPlay"' + (legal ? '' : ' disabled') + '>出牌</button>';
     } else if (G.pendingType === 'kitty') {
-      html += '<span class="hint">选择 8 张扣底牌…</span>';
+      html += '<span class="hint">选择 8 张扣底牌，或点“推荐扣牌”…</span>';
     } else if (G.pendingType === 'declare') {
       html += '<span class="hint">请在弹窗中选择亮主…</span>';
     } else {
-      html += '<span class="hint">' + G.centerMsg + '</span>';
+      html += '<span class="hint">' + (G.centerMsg || G.phaseName) + '</span>';
     }
     bar.innerHTML = html;
 
     var btnPlay = $('btnPlay'); if (btnPlay) btnPlay.addEventListener('click', confirmHumanPlay);
     var btnHint = $('btnHint'); if (btnHint) btnHint.addEventListener('click', hintPlay);
-    var btnClear = $('btnClear'); if (btnClear) btnClear.addEventListener('click', function () { clearSelection(); render(); });
+    var btnClear = $('btnClear'); if (btnClear) btnClear.addEventListener('click', function () { G.recommendText = ''; clearSelection(); render(); });
   }
 
   // ------------------------------------------------------------------
@@ -628,17 +816,18 @@
       '<ul class="rules-list">' +
       '<li><b>双副牌</b>：108 张（两副各 54 张，含小王/大王），4 人两两组队，<b>你 + 对家 = 我方</b>，右家 + 左家 = 对方。</li>' +
       '<li><b>发牌</b>：每人 25 张，留 8 张底牌；庄家方取底牌，再扣 8 张回去。</li>' +
-      '<li><b>级牌</b>：每队各有等级（起始 2）。本局主牌等级 = <b>坐庄队级牌</b>。级牌始终是主牌。</li>' +
+      '<li><b>级牌</b>：每队各有等级（<b>起始 3</b>，封顶 A）。本局主牌等级 = <b>坐庄队级牌</b>。级牌始终是主牌。</li>' +
+      '<li><b>常主2</b>：<b>所有 2 永远是主牌</b>（常主），2 不参与级数、不参与亮主；大小位于级牌之下、A 之上（主2 &gt; 副2）。</li>' +
       '<li><b>亮主</b>：仅坐庄队成员可亮主，用级牌亮主花色，或用王亮“无主”(NT)；更强者可反。无人亮主则无主。</li>' +
-      '<li><b>主牌大小</b>：大王 &gt; 小王 &gt; 主花色级牌 &gt; 级牌 &gt; 主花色普通牌 &gt; 副牌。无主时仅王+级牌为主。</li>' +
+      '<li><b>主牌大小</b>：大王 &gt; 小王 &gt; 主花色级牌 &gt; 级牌 &gt; 主2 &gt; 副2 &gt; 主花色普通牌 &gt; 副牌。无主时仅王+级牌+常主2为主。</li>' +
       '<li><b>牌型</b>：单张 / 对子 / 拖拉机（连对）。领出什么，跟同花色、跟同张数，有对跟对。</li>' +
       '<li><b>分牌</b>：5=5，10=10，K=10（双副共 200 分）。底牌分计入末轮得分方。</li>' +
       '<li><b>胜负/升级</b>：庄家方让对方得分 &lt; 80 即守住；对方 ≥ 80 夺庄。升级 +1~+3；头游+二游同队“双上”+3。</li>' +
       '<li><b>结束</b>：某队达到 <b>A</b> 级并获胜即夺冠。</li>' +
       '</ul>' +
       '<div class="rules-note"><b>说明（简化变体）</b>：本实现为“简化但忠实”的双升。相对严格赛事规则，简化了：' +
-      '亮主仅限坐庄队；不做“甩牌/丢牌”(throwing)；拖拉机不含级牌/王、不跨花色；跟牌只强制“跟花色+跟张数+（有对跟对）”，未完整实现严格的“全截/全墩”；' +
-      '底牌分按弃掉的 8 张计；升级分档做了合理化。核心（双副、级牌、主、单/对/拖拉机、跟牌、分牌、升级、双上）完整保留。</div>';
+      '亮主仅限坐庄队，且机器人不会覆盖玩家已做的亮主；不做“甩牌/丢牌”(throwing)；拖拉机不含级牌/王/常主2、不跨花色；跟牌只强制“跟花色+跟张数+（有对跟对）”，未完整实现严格的“全截/全墩”；' +
+      '底牌分按弃掉的 8 张计；升级分档做了合理化。核心（双副、级牌、常主2、主、单/对/拖拉机、跟牌、分牌、升级、双上）完整保留。</div>';
   }
 
   function buildScoreModal() {
