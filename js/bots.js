@@ -266,11 +266,124 @@
     return sorted[0];
   }
 
+  // ------------------------------------------------------------------
+  // 托管策略（预设常用打法）
+  // ------------------------------------------------------------------
+  var AUTO_STRATEGIES = [
+    { id: 'follow',  name: '跟牌省牌', desc: '能不赢就不赢，出最省的牌，不主动抢分' },
+    { id: 'grab',    name: '抢分激进', desc: '尽量赢下本轮并抢走 5/10/K，领出用高张立牌' },
+    { id: 'defend',  name: '避分防守', desc: '尽量不给对手送分：有分才抢，没分垫小牌' },
+    { id: 'team',    name: '配合队友', desc: '队友领先时不压队友，末手把分喂给队友' },
+    { id: 'control', name: '控主稳打', desc: '保留主牌控场，优先用非主牌赢，不乱用主' },
+    { id: 'random',  name: '随机动手', desc: '随机出一张合法牌（娱乐）' }
+  ];
+
+  function autoStrategyName(id) {
+    for (var i = 0; i < AUTO_STRATEGIES.length; i++) {
+      if (AUTO_STRATEGIES[i].id === id) return AUTO_STRATEGIES[i].name;
+    }
+    return id;
+  }
+
+  function cheapestWin(winners, ctx) {
+    winners.sort(function (a, b) { return winCost(a, ctx) - winCost(b, ctx); });
+    return winners[0];
+  }
+
+  // 末手喂分：出分最多、且不会把赢家翻给对手的一组
+  function feedPartnerPlay(legal, trickPlays, ctx, seat) {
+    var feed = legal.slice().sort(function (a, b) { return totalPoints(b) - totalPoints(a); });
+    for (var i = 0; i < feed.length; i++) {
+      if (!wouldFlipToOpponent(feed[i], trickPlays, ctx, seat)) return feed[i];
+    }
+    return null;
+  }
+
+  // 领出
+  function autoLead(strategy, legal, hand, ctx, seat) {
+    var singles = legal.filter(function (p) { return p.length === 1; });
+    var pool = singles.length ? singles : legal;
+    var noTrump = pool.filter(function (p) { return !E.isTrump(p[0], ctx); });
+    var quiet = pool.filter(function (p) { return !E.isTrump(p[0], ctx) && E.pointValue(p[0]) === 0; });
+
+    if (strategy === 'grab') {
+      // 抢分：用非主高张先立牌（确立赢面），实在没有则出最高
+      var hi = (noTrump.length ? noTrump : pool).slice();
+      hi.sort(function (a, b) { return E.strength(b[0], ctx) - E.strength(a[0], ctx); });
+      return hi[0];
+    }
+    // 其余：领低、非主、非分
+    var base = (quiet.length ? quiet : (noTrump.length ? noTrump : pool)).slice();
+    base.sort(function (a, b) { return E.strength(a[0], ctx) - E.strength(b[0], ctx); });
+    return base[0];
+  }
+
+  // strategy: 见 AUTO_STRATEGIES
+  function autoChoosePlay(strategy, hand, trickPlays, ctx, seat, memory) {
+    var legal = E.getLegalPlays(hand, trickPlays, ctx);
+    if (!legal.length) return null;
+    if (strategy === 'random') return pick(legal);
+
+    var leading = !trickPlays || trickPlays.length === 0;
+    if (leading) return autoLead(strategy, legal, hand, ctx, seat);
+
+    var partnerWinning = isPartnerWinning(trickPlays, ctx, seat);
+    var iAmLast = trickPlays.length === 3;
+    var trickPts = E.trickPoints(trickPlays);
+    var winners = legal.filter(function (p) { return wouldWin(p, trickPlays, ctx, seat); });
+
+    // ---- 队友在赢：所有策略都不压队友 ----
+    if (partnerWinning) {
+      if (iAmLast && strategy !== 'follow') {
+        var fed = feedPartnerPlay(legal, trickPlays, ctx, seat);
+        if (fed) return fed;
+      }
+      return cheapestSafe(legal, ctx);
+    }
+
+    // ---- 对手/自己在赢 ----
+    switch (strategy) {
+      case 'grab':
+        // 只要能赢就赢（用最便宜的赢法）
+        if (winners.length) return cheapestWin(winners, ctx);
+        return cheapestSafe(legal, ctx);
+
+      case 'defend':
+        // 有分可收、或自己是末手时才抢；否则少给分
+        if (winners.length && (iAmLast || trickPts > 0)) return cheapestWin(winners, ctx);
+        return cheapestSafe(legal, ctx);
+
+      case 'team':
+        if (winners.length) return cheapestWin(winners, ctx);
+        return cheapestSafe(legal, ctx);
+
+      case 'control': {
+        // 优先用非主牌赢，保住主牌
+        var ntWin = winners.filter(function (p) { return !E.isTrump(p[0], ctx); });
+        if (ntWin.length && (iAmLast || trickPts > 0)) return cheapestWin(ntWin, ctx);
+        if (winners.length && (iAmLast || trickPts > 0)) return cheapestWin(winners, ctx);
+        return cheapestSafe(legal, ctx);
+      }
+
+      case 'follow':
+      default:
+        // 能不赢就不赢；除非末手、或本轮有分且不用主去抢
+        if (winners.length && (iAmLast || trickPts > 0)) {
+          var w = cheapestWin(winners, ctx);
+          if (iAmLast || winCost(w, ctx) < 50000) return w;
+        }
+        return cheapestSafe(legal, ctx);
+    }
+  }
+
   return {
     DIFFICULTIES: DIFFICULTIES,
+    AUTO_STRATEGIES: AUTO_STRATEGIES,
+    autoStrategyName: autoStrategyName,
     botDeclare: botDeclare,
     botDiscardKitty: botDiscardKitty,
     botChoosePlay: botChoosePlay,
+    autoChoosePlay: autoChoosePlay,
     // 暴露内部用于测试
     _internals: { wouldWin: wouldWin, isPartnerWinning: isPartnerWinning, currentWinnerSeat: currentWinnerSeat }
   };

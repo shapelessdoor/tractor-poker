@@ -31,6 +31,8 @@
     pendingResolve: null,
     kittySeat: null,
     history: [],           // 每局结算历史
+    currentRecord: null,   // 当前局结算记录（含回顾日志）
+    roundLog: [],          // 本局每一轮出牌日志
     stats: null,
     gameOver: false,
     lastTrickWinner: null,
@@ -38,6 +40,7 @@
     phaseName: '准备中',
     sortMode: 'suit',        // 'suit' | 'smart' | 'rank' 理牌方式
     trickDisplayMs: 2000,    // 每轮出完后展示时长（可配置）
+    auto: { on: false, intervalMs: 1200, strategy: 'follow' }, // 自动托管
     showingTrick: false,      // 是否正在展示已完成的轮次
     lastTrick: null,          // { plays, winner, points }
     recommendText: ''
@@ -122,6 +125,72 @@
   function clearSelection() { G.selected = []; G.selSeat = null; }
 
   // ------------------------------------------------------------------
+  // 自动托管
+  // ------------------------------------------------------------------
+  function strategyLabel() {
+    return Bots.autoStrategyName ? Bots.autoStrategyName(G.auto.strategy) : G.auto.strategy;
+  }
+
+  function strategyDesc() {
+    var list = Bots.AUTO_STRATEGIES || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === G.auto.strategy) return list[i].desc;
+    return '';
+  }
+
+  function toggleAuto() {
+    G.auto.on = !G.auto.on;
+    if (G.auto.on) {
+      toast('已开启托管 · ' + strategyLabel() + ' · 每 ' + G.auto.intervalMs + ' 毫秒出一张');
+      resumeAuto();
+    } else {
+      toast('已关闭托管，交还给你操作');
+    }
+    render();
+  }
+
+  // 打开托管时，若有正在等待玩家的人工决策，立即用托管逻辑接管
+  function resumeAuto() {
+    if (!G.pendingType || !G.round) return;
+    var type = G.pendingType, seat = G.pendingSeat, resolve = G.pendingResolve;
+    var r = G.round;
+
+    if (type === 'declare') {
+      closeModal('modalDeclare');
+      G.pendingType = null; G.pendingSeat = null; G.pendingResolve = null;
+      var decl = Bots.botDeclare(r.hands[seat], r.trumpRank, r.bestDeclaration, G.difficulty, seat, r.defendingTeam);
+      if (decl && r.declare(seat, decl)) flashDeclare(seat, decl);
+      render();
+      if (resolve) resolve(null);
+      return;
+    }
+
+    if (type === 'kitty') {
+      closeModal('modalKitty');
+      G.pendingType = null; G.pendingSeat = null; G.pendingResolve = null;
+      G.discardSelected = [];
+      var discard = Bots.botDiscardKitty(r.hands[seat], r.ctx(), G.difficulty);
+      r.discardKitty(seat, discard);
+      render();
+      if (resolve) resolve(null);
+      return;
+    }
+
+    // 出牌：解开等待，让主循环走托管分支
+    cancelPending();
+  }
+
+  // 托管时的出牌选择
+  function autoChoose(seat) {
+    var r = G.round;
+    var choice = Bots.autoChoosePlay(G.auto.strategy, r.hands[seat], r.trickPlays, r.ctx(), seat, G.memory);
+    if (!choice) {
+      var legal = r.legalPlays(seat);
+      choice = legal.length ? legal[0] : null;
+    }
+    return choice;
+  }
+
+  // ------------------------------------------------------------------
   // 启动 / 重开
   // ------------------------------------------------------------------
   function init() {
@@ -139,11 +208,28 @@
         if (s.sortMode) G.sortMode = s.sortMode;
         if (typeof s.trickDisplayMs === 'number') G.trickDisplayMs = s.trickDisplayMs;
         if (typeof s.partnerHuman === 'boolean') G.partnerHuman = s.partnerHuman;
+        if (typeof s.autoIntervalMs === 'number') G.auto.intervalMs = s.autoIntervalMs;
+        if (s.autoStrategy) G.auto.strategy = s.autoStrategy;
       }
     } catch (e) {}
+
+    // 托管策略选项（唯一数据源：bots.js 的 AUTO_STRATEGIES）
+    var sel = $('autoStrategy');
+    if (sel && !sel.options.length) {
+      (Bots.AUTO_STRATEGIES || []).forEach(function (s) {
+        var o = document.createElement('option');
+        o.value = s.id;
+        o.textContent = s.name;
+        o.title = s.desc;
+        sel.appendChild(o);
+      });
+    }
+    if (sel) sel.value = G.auto.strategy;
+
     $('difficulty').value = G.difficulty;
     $('sortMode').value = G.sortMode;
     $('trickDelay').value = G.trickDisplayMs;
+    $('autoInterval').value = G.auto.intervalMs;
     $('partnerBot').value = G.partnerHuman ? 'human' : 'bot';
   }
 
@@ -151,7 +237,8 @@
     try {
       localStorage.setItem('ss-settings', JSON.stringify({
         difficulty: G.difficulty, sortMode: G.sortMode,
-        trickDisplayMs: G.trickDisplayMs, partnerHuman: G.partnerHuman
+        trickDisplayMs: G.trickDisplayMs, partnerHuman: G.partnerHuman,
+        autoIntervalMs: G.auto.intervalMs, autoStrategy: G.auto.strategy
       }));
     } catch (e) {}
   }
@@ -162,6 +249,10 @@
     $('btnRestart').addEventListener('click', startGame);
     $('btnRules').addEventListener('click', function () { buildRules(); openModal('modalRules'); });
     $('btnScore').addEventListener('click', function () { buildScoreModal(); openModal('modalScore'); });
+    $('btnCounter').addEventListener('click', function () { buildCounter(); openModal('modalCounter'); });
+    $('chipCounter').addEventListener('click', function () { buildCounter(); openModal('modalCounter'); });
+    $('btnReview').addEventListener('click', function () { if (G.currentRecord) openReplay(G.currentRecord); });
+    $('btnReviewEnd').addEventListener('click', function () { if (G.currentRecord) openReplay(G.currentRecord); });
     $('btnNextRound').addEventListener('click', function () { closeModal('modalResult'); nextRound(); });
     $('btnNewGame').addEventListener('click', function () { closeModal('modalGameOver'); startGame(); });
     $('btnKittyAuto').addEventListener('click', recommendKitty);
@@ -192,6 +283,24 @@
       b.addEventListener('click', function () { closeModal(b.getAttribute('data-close')); });
     });
 
+    // 自动托管
+    $('btnAuto').addEventListener('click', toggleAuto);
+    $('autoStrategy').addEventListener('change', function () {
+      G.auto.strategy = $('autoStrategy').value;
+      persistSettings();
+      render();
+      toast('托管策略：' + strategyLabel() + '（' + strategyDesc() + '）');
+    });
+    $('autoInterval').addEventListener('change', function () {
+      var v = parseInt($('autoInterval').value, 10);
+      if (isNaN(v)) v = 1200;
+      G.auto.intervalMs = Math.max(200, Math.min(10000, v));
+      $('autoInterval').value = G.auto.intervalMs;
+      persistSettings();
+      render();
+      toast('托管出牌间隔：每 ' + G.auto.intervalMs + ' 毫秒一张');
+    });
+
     // 卡牌点击（事件委托）
     document.body.addEventListener('click', function (ev) {
       var cardEl = ev.target.closest('[data-card-id]');
@@ -203,6 +312,7 @@
       if (seatAttr === '' || seatAttr == null) return;
       var seat = parseInt(seatAttr, 10);
       if (!isHuman(seat)) return;
+      if (G.auto.on) return; // 托管中不接受手动选牌
       if (G.pendingType === 'play' && G.pendingSeat === seat) toggleCard(seat, cardId);
     });
   }
@@ -230,6 +340,8 @@
     var trumpRank = G.levels[G.defendingTeam];
     G.round = new E.Round({ defendingTeam: G.defendingTeam, trumpRank: trumpRank, dealer: G.dealer });
     G.memory = { played: [] };
+    G.roundLog = [];
+    G.currentRecord = null;
     clearSelection();
     G.discardSelected = [];
     G.pendingSeat = null; G.pendingType = null; G.pendingResolve = null;
@@ -277,7 +389,7 @@
     for (var idx = 0; idx < order.length; idx++) {
       var seat = order[idx];
       if (!r.canDeclare(seat)) continue;
-      if (isHuman(seat)) {
+      if (isHuman(seat) && !G.auto.on) {
         await humanDeclare(seat);
       } else {
         // 机器人不覆盖“玩家”已做的亮主（避免玩家亮主被莫名改回无主/别的花色）
@@ -288,7 +400,7 @@
           if (decl) { r.declare(seat, decl); flashDeclare(seat, decl); }
         }
         render();
-        await delay(420);
+        await delay(isHuman(seat) ? G.auto.intervalMs : 420);
       }
     }
   }
@@ -317,7 +429,7 @@
         '<button class="btn btn-ghost" id="btnPassDeclare">不亮 / 过</button></div>';
       body.innerHTML = html;
 
-      G.pendingType = 'declare'; G.pendingSeat = seat; G.pendingResolve = null;
+      G.pendingType = 'declare'; G.pendingSeat = seat; G.pendingResolve = resolve;
       openModal('modalDeclare');
 
       body.querySelectorAll('[data-decl]').forEach(function (btn) {
@@ -325,13 +437,13 @@
           var o = opts[parseInt(btn.getAttribute('data-decl'), 10)];
           r.declare(seat, o);
           closeModal('modalDeclare');
-          G.pendingType = null; G.pendingSeat = null;
+          G.pendingType = null; G.pendingSeat = null; G.pendingResolve = null;
           render(); resolve();
         });
       });
       $('btnPassDeclare').addEventListener('click', function () {
         closeModal('modalDeclare');
-        G.pendingType = null; G.pendingSeat = null;
+        G.pendingType = null; G.pendingSeat = null; G.pendingResolve = null;
         render(); resolve();
       });
     });
@@ -345,11 +457,12 @@
     r.pickupKitty();
     render();
 
-    if (isHuman(ks)) {
+    if (isHuman(ks) && !G.auto.on) {
       await humanKitty(ks);
     } else {
       var discard = Bots.botDiscardKitty(r.hands[ks], r.ctx(), G.difficulty);
       r.discardKitty(ks, discard);
+      if (isHuman(ks)) await delay(G.auto.intervalMs); // 托管扣底：留一点时间可看清
     }
   }
 
@@ -413,11 +526,17 @@
     while (r.phase === 'playing' && token === G.token) {
       var seat = r.turn;
       var res = null;
-      if (isHuman(seat)) {
+      if (G.auto.on && isHuman(seat)) {
+        // 托管：按设定间隔自动出一张
+        await delay(G.auto.intervalMs);
+        if (token !== G.token) return;
+        if (!G.auto.on) continue; // 期间被关闭 → 交还玩家
+        res = applyPlay(seat, autoChoose(seat));
+      } else if (isHuman(seat)) {
         res = await humanPlay(seat);
         if (token !== G.token) return;
       } else {
-        await delay(300);
+        await delay(G.auto.on ? G.auto.intervalMs : 300);
         if (token !== G.token) return;
         var play = Bots.botChoosePlay(r.hands[seat], r.trickPlays, r.ctx(), seat, G.difficulty, G.memory);
         res = applyPlay(seat, play);
@@ -475,6 +594,16 @@
         points: res.trickPoints,
         index: r.trickIndex
       };
+      // 记录本局每一轮，供“回顾”使用
+      G.roundLog.push({
+        index: r.trickIndex,
+        plays: G.lastTrick.plays.map(function (p) {
+          return { seat: p.seat, cards: p.cards.slice(), type: p.type };
+        }),
+        winner: res.trickWinner,
+        points: res.trickPoints,
+        scoreAfter: { 0: r.points[0], 1: r.points[1] }
+      });
       G.centerMsg = seatName(res.trickWinner) + ' 收本轮' + (res.trickPoints ? ' +' + res.trickPoints + ' 分' : '');
     }
     return res;
@@ -552,9 +681,13 @@
       winnerTeam: scoring.winnerTeam,
       advance: scoring.advance,
       reason: scoring.reason,
-      levels: { 0: scoring.levels[0], 1: scoring.levels[1] }
+      levels: { 0: scoring.levels[0], 1: scoring.levels[1] },
+      declarerSeat: r.declarerSeat,
+      kittyDiscard: r.discarded.slice(),
+      log: G.roundLog.slice()
     };
     G.history.push(record);
+    G.currentRecord = record;
 
     // 应用升级
     G.levels = scoring.levels;
@@ -606,6 +739,146 @@
     return E.SUIT_SYMBOL[rec.trumpSuit] + ' ' + E.SUIT_NAME[rec.trumpSuit] + ' · 级牌' + rank;
   }
 
+  // ------------------------------------------------------------------
+  // 记牌器：标记 108 张牌的出牌情况
+  // ------------------------------------------------------------------
+  function counterStateName(st) {
+    return { played: '已出', mine: '我有', kitty: '底牌', unknown: '未见' }[st] || st;
+  }
+
+  function counterTileHTML(card, state) {
+    var inner;
+    if (card.joker) {
+      inner = '<span class="ct-r">' + (card.joker === 'BJ' ? '大王' : '小王') + '</span>';
+    } else {
+      inner = '<span class="ct-r">' + E.rankLabel(card.rank) + '</span>' +
+        '<span class="ct-s">' + E.SUIT_SYMBOL[card.suit] + '</span>';
+    }
+    var color = card.joker ? (card.joker === 'BJ' ? 'red' : 'black')
+      : (E.SUIT_COLOR[card.suit] === 'red' ? 'red' : 'black');
+    var title = cardShort(card) + ' · ' + counterStateName(state);
+    return '<div class="ct ' + state + ' ' + color + '" title="' + title + '">' + inner + '</div>';
+  }
+
+  function buildCounter() {
+    var r = G.round;
+    var deck = E.buildDeck();
+    var playedIds = {};
+    G.memory.played.forEach(function (c) { playedIds[c.id] = true; });
+    var mineIds = {};
+    if (r) humanSeats().forEach(function (s) {
+      (r.hands[s] || []).forEach(function (c) { mineIds[c.id] = true; });
+    });
+    var kittyIds = {};
+    if (r) (r.discarded || []).forEach(function (c) { kittyIds[c.id] = true; });
+
+    function stateOf(card) {
+      if (playedIds[card.id]) return 'played';
+      if (mineIds[card.id]) return 'mine';
+      if (kittyIds[card.id]) return 'kitty';
+      return 'unknown';
+    }
+
+    var stateById = {};
+    deck.forEach(function (c) { stateById[c.id] = stateOf(c); });
+
+    var totals = { played: 0, mine: 0, kitty: 0, unknown: 0 };
+    var suitPlayed = { S: 0, H: 0, D: 0, C: 0 };
+    var jokerPlayed = 0;
+    deck.forEach(function (c) {
+      var st = stateById[c.id];
+      totals[st]++;
+      if (c.joker) { if (st === 'played') jokerPlayed++; }
+      else if (st === 'played') suitPlayed[c.suit]++;
+    });
+
+    var html = '<div class="cnt-legend">' +
+      '<span class="lg"><i class="ct played"></i>已出</span>' +
+      '<span class="lg"><i class="ct mine"></i>我有</span>' +
+      '<span class="lg"><i class="ct kitty"></i>底牌</span>' +
+      '<span class="lg"><i class="ct unknown"></i>未见</span>' +
+      '</div>';
+    html += '<div class="cnt-summary">' +
+      '<span>已出 <b>' + totals.played + '</b>/108</span>' +
+      '<span>我有 <b>' + totals.mine + '</b></span>' +
+      '<span>底牌 <b>' + totals.kitty + '</b></span>' +
+      '<span>未见 <b>' + totals.unknown + '</b></span>' +
+      '</div>';
+
+    E.SUITS.forEach(function (suit) {
+      var cards = deck.filter(function (c) { return c.suit === suit; })
+        .sort(function (a, b) { return a.rank - b.rank || a.deck - b.deck; });
+      html += '<div class="cnt-suit"><div class="cnt-suit-head">' +
+        '<span>' + E.SUIT_SYMBOL[suit] + ' ' + E.SUIT_NAME[suit] + '</span>' +
+        '<span class="cnt-suit-stat">已出 ' + suitPlayed[suit] + ' / 26</span></div>' +
+        '<div class="cnt-grid">' +
+        cards.map(function (c) { return counterTileHTML(c, stateById[c.id]); }).join('') +
+        '</div></div>';
+    });
+
+    var jokers = deck.filter(function (c) { return c.joker; })
+      .sort(function (a, b) { return (a.joker === 'BJ' ? 1 : 0) - (b.joker === 'BJ' ? 1 : 0) || a.deck - b.deck; });
+    html += '<div class="cnt-suit"><div class="cnt-suit-head">' +
+      '<span>🃏 王</span><span class="cnt-suit-stat">已出 ' + jokerPlayed + ' / 4</span></div>' +
+      '<div class="cnt-grid">' +
+      jokers.map(function (c) { return counterTileHTML(c, stateById[c.id]); }).join('') +
+      '</div></div>';
+
+    html += '<div class="rules-note">“我有”= 仍在你（及同屏搭档）手中的牌；“底牌”= 庄家扣下的 8 张；“未见”= 尚未出现、可能在对手手中或底牌堆。点击状态条上的“记牌”随时刷新。</div>';
+    $('counterBody').innerHTML = html;
+  }
+
+  // ------------------------------------------------------------------
+  // 本局回顾：逐轮展示所有出牌
+  // ------------------------------------------------------------------
+  function openReplay(rec) {
+    if (!rec) return;
+    buildReplay(rec);
+    openModal('modalReplay');
+  }
+
+  function buildReplay(rec) {
+    $('replayTitle').textContent = '第 ' + rec.round + ' 局 · 本局回顾';
+    var ctx = { trumpRank: rec.trumpRank, trumpSuit: rec.noTrump ? null : rec.trumpSuit };
+    var html = '<div class="replay-head">' +
+      '<div class="result-line"><span>主牌</span><b>' + trumpText(rec) + '</b></div>' +
+      '<div class="result-line"><span>坐庄 / 亮主</span><b>' + (rec.defendingTeam === myTeam() ? '我方' : '对方') +
+        ' · ' + (rec.declarerSeat != null ? seatName(rec.declarerSeat) : '无') + '</b></div>' +
+      '<div class="result-line"><span>最终比分</span><b>我方 ' + rec.points[0] + ' : ' + rec.points[1] + ' 对方（底牌 +' + rec.kittyPoints + '）</b></div>' +
+      '<div class="result-line"><span>升级</span><b>' + (rec.winnerTeam === myTeam() ? '我方' : '对方') + ' +' + rec.advance + '（' + rec.reason + '）</b></div>' +
+      '</div>';
+
+    var log = rec.log || [];
+    if (!log.length) {
+      html += '<div class="replay-empty">本局没有可回顾的出牌记录。</div>';
+    } else {
+      html += '<div class="replay-list">';
+      log.forEach(function (t) {
+        html += '<div class="trick-block">';
+        html += '<div class="trick-head">第 ' + t.index + ' 轮 · <b>' + seatName(t.winner) + '</b> 获胜 · 本轮 ' +
+          t.points + ' 分 <span class="trick-score">累计 我方 ' + t.scoreAfter[0] + ' : ' + t.scoreAfter[1] + ' 对方</span></div>';
+        html += '<div class="trick-plays">';
+        t.plays.forEach(function (p) {
+          var isWin = p.seat === t.winner;
+          html += '<div class="replay-play' + (isWin ? ' win' : '') + '">' +
+            '<span class="rp-seat">' + seatName(p.seat) + '</span>' +
+            '<span class="rp-cards">' + p.cards.map(function (c) { return cardHTML(c, { ctx: ctx, small: true }); }).join('') + '</span>' +
+            '</div>';
+        });
+        html += '</div></div>';
+      });
+      html += '</div>';
+    }
+
+    if (rec.kittyDiscard && rec.kittyDiscard.length) {
+      html += '<div class="replay-kitty"><div class="score-title">扣下的底牌（' +
+        rec.kittyDiscard.length + ' 张 · ' + rec.kittyPoints + ' 分）</div><div class="rp-cards">' +
+        rec.kittyDiscard.map(function (c) { return cardHTML(c, { ctx: ctx, small: true }); }).join('') +
+        '</div></div>';
+    }
+    $('replayBody').innerHTML = html;
+  }
+
   function showGameOver(winnerTeam, rec) {
     closeModal('modalResult');
     $('gameOverTitle').textContent = winnerTeam === myTeam() ? '🎉 我方夺冠！' : '😢 对方夺冠';
@@ -621,6 +894,7 @@
   // 渲染
   // ------------------------------------------------------------------
   function render() {
+    renderAuto();
     if (!G.round) return;
     renderStatus();
     renderSeats();
@@ -630,6 +904,22 @@
     renderActionbar();
   }
 
+  // 托管按钮 / 状态条指示
+  function renderAuto() {
+    var ba = $('btnAuto');
+    if (ba) {
+      ba.textContent = G.auto.on ? '🤖 托管中' : '🤖 托管';
+      ba.classList.toggle('on', G.auto.on);
+      ba.title = G.auto.on
+        ? ('托管进行中（' + strategyLabel() + ' · 每 ' + G.auto.intervalMs + ' 毫秒一张），点击关闭')
+        : '自动托管：由程序按所选策略自动出牌';
+    }
+    var chip = $('chipAuto');
+    if (chip) {
+      chip.textContent = G.auto.on ? '🤖 托管 · ' + strategyLabel() : '';
+    }
+  }
+
   function renderStatus() {
     var r = G.round;
     $('chipRound').textContent = '第 ' + G.roundNo + ' 局';
@@ -637,6 +927,7 @@
     $('chipLevel').textContent = '级牌 ' + E.rankLabel(r.trumpRank);
     $('chipDefending').textContent = '坐庄 ' + (r.defendingTeam === myTeam() ? '我方' : '对方');
     $('chipPhase').textContent = G.phaseName;
+    var pc = $('playedCount'); if (pc) pc.textContent = G.memory.played.length;
     var turnEl = $('chipTurn');
     if (G.showingTrick) turnEl.textContent = '本轮出牌展示中…';
     else if (r.phase === 'playing') turnEl.textContent = '轮到：' + seatName(r.turn);
@@ -775,13 +1066,20 @@
     // 累计
     html += '<div class="score-sub">累计胜局 我方 ' + G.stats.teamWins[0] + ' : ' + G.stats.teamWins[1] + ' 对方</div>';
     $('orderCard').innerHTML = html;
+
+    var cs = $('counterSub');
+    if (cs) cs.textContent = '已出 ' + G.memory.played.length + ' / 108 张';
   }
 
   function renderActionbar() {
     var bar = $('actionbar'); var r = G.round;
     var html = '';
 
-    if (G.showingTrick) {
+    if (G.auto.on) {
+      html += '<span class="hint">🤖 托管中 · <b>' + strategyLabel() + '</b> · 每 ' + G.auto.intervalMs + ' 毫秒出一张</span>';
+      html += '<div class="spacer"></div>';
+      html += '<button class="btn btn-accent" id="btnAutoOff">关闭托管</button>';
+    } else if (G.showingTrick) {
       html += '<span class="hint">本轮出牌展示中（' + G.trickDisplayMs + ' 毫秒），随后进入下一轮…</span>';
     } else if (G.pendingType === 'play' && G.pendingSeat != null) {
       var seat = G.pendingSeat;
@@ -806,6 +1104,7 @@
     var btnPlay = $('btnPlay'); if (btnPlay) btnPlay.addEventListener('click', confirmHumanPlay);
     var btnHint = $('btnHint'); if (btnHint) btnHint.addEventListener('click', hintPlay);
     var btnClear = $('btnClear'); if (btnClear) btnClear.addEventListener('click', function () { G.recommendText = ''; clearSelection(); render(); });
+    var btnAutoOff = $('btnAutoOff'); if (btnAutoOff) btnAutoOff.addEventListener('click', toggleAuto);
   }
 
   // ------------------------------------------------------------------
@@ -840,15 +1139,23 @@
       '<div class="result-line"><span>累计得分 我方/对方</span><b>' + s.totalPoints[0] + ' / ' + s.totalPoints[1] + '</b></div>' +
       '<div class="result-line"><span>最大升级 我方/对方</span><b>+' + s.bestAdvance[0] + ' / +' + s.bestAdvance[1] + '</b></div>';
 
-    html += '<table class="score-table"><thead><tr><th>局</th><th>我方</th><th>对方</th><th>主</th><th>胜</th><th>升</th><th>级牌</th></tr></thead><tbody>';
-    G.history.slice().reverse().forEach(function (h) {
+    html += '<table class="score-table"><thead><tr><th>局</th><th>我方</th><th>对方</th><th>主</th><th>胜</th><th>升</th><th>级牌</th><th></th></tr></thead><tbody>';
+    G.history.slice().reverse().forEach(function (h, idx) {
+      var realIdx = G.history.length - 1 - idx;
       html += '<tr><td>' + h.round + '</td><td>' + h.points[0] + '</td><td>' + h.points[1] + '</td>' +
         '<td>' + (h.noTrump ? '无' : (E.SUIT_SYMBOL[h.trumpSuit] || '无')) + '</td>' +
         '<td>' + (h.winnerTeam === myTeam() ? '我' : '对') + '</td><td>+' + h.advance + '</td>' +
-        '<td>' + E.rankLabel(h.levels[0]) + '/' + E.rankLabel(h.levels[1]) + '</td></tr>';
+        '<td>' + E.rankLabel(h.levels[0]) + '/' + E.rankLabel(h.levels[1]) + '</td>' +
+        '<td><button class="btn btn-ghost btn-xs" data-review="' + realIdx + '">回顾</button></td></tr>';
     });
     html += '</tbody></table>';
     $('scoreBody').innerHTML = html;
+    $('scoreBody').querySelectorAll('[data-review]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var i = parseInt(b.getAttribute('data-review'), 10);
+        if (G.history[i]) openReplay(G.history[i]);
+      });
+    });
   }
 
   function closeAllModals() {

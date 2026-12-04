@@ -48,6 +48,8 @@
     <span class="chip" id="chipDefending">坐庄：--</span>
     <span class="chip" id="chipPhase">准备中</span>
     <span class="chip chip-turn" id="chipTurn"></span>
+    <span class="chip chip-auto" id="chipAuto"></span>
+    <button class="chip chip-btn" id="chipCounter" title="记牌：查看 108 张牌的出牌情况">记牌 · 已出 <b id="playedCount">0</b>/108</button>
   </div>
 
   <!-- 牌桌 + 侧栏 -->
@@ -102,6 +104,12 @@
 
       <div class="order-card" id="orderCard"></div>
 
+      <div class="counter-card">
+        <div class="score-title">记牌</div>
+        <div class="counter-sub" id="counterSub">已出 0 / 108</div>
+        <button class="btn btn-primary" id="btnCounter" style="width:100%;margin-top:8px">打开记牌器</button>
+      </div>
+
       <div class="settings-card">
         <div class="score-title">设置</div>
         <label class="ctl-row">
@@ -128,6 +136,19 @@
           </select>
         </label>
         <button class="btn btn-ghost" id="btnSortHand" title="重新整理手牌">自动理牌</button>
+
+        <span class="auto-tools">
+          <button class="btn btn-ghost" id="btnAuto" title="自动托管：由程序按所选策略自动出牌">🤖 托管</button>
+          <label class="ctl" title="托管时每隔多久出一张牌">
+            <span>间隔</span>
+            <input type="number" id="autoInterval" min="200" max="10000" step="100" value="1200" />
+            <span class="unit">毫秒</span>
+          </label>
+          <label class="ctl" title="托管时使用的出牌策略">
+            <span>策略</span>
+            <select id="autoStrategy"></select>
+          </label>
+        </span>
       </div>
     </div>
 
@@ -186,7 +207,10 @@
     <div class="modal-card small">
       <div class="modal-head"><h2 id="resultTitle">本局结算</h2></div>
       <div class="modal-body" id="resultBody"></div>
-      <div class="modal-foot"><button class="btn btn-primary" id="btnNextRound">下一局</button></div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" id="btnReview">回顾本局</button>
+        <button class="btn btn-primary" id="btnNextRound">下一局</button>
+      </div>
     </div>
   </div>
 
@@ -195,7 +219,26 @@
     <div class="modal-card small">
       <div class="modal-head"><h2 id="gameOverTitle">游戏结束</h2></div>
       <div class="modal-body" id="gameOverBody"></div>
-      <div class="modal-foot"><button class="btn btn-primary" id="btnNewGame">再来一局</button></div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" id="btnReviewEnd">回顾本局</button>
+        <button class="btn btn-primary" id="btnNewGame">再来一局</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 模态：记牌器 -->
+  <div class="modal hidden" id="modalCounter">
+    <div class="modal-card wide">
+      <div class="modal-head"><h2>记牌器 · 108 张牌出牌情况</h2><button class="close" data-close="modalCounter">×</button></div>
+      <div class="modal-body" id="counterBody"></div>
+    </div>
+  </div>
+
+  <!-- 模态：本局回顾 -->
+  <div class="modal hidden" id="modalReplay">
+    <div class="modal-card wide">
+      <div class="modal-head"><h2 id="replayTitle">本局回顾</h2><button class="close" data-close="modalReplay">×</button></div>
+      <div class="modal-body" id="replayBody"></div>
     </div>
   </div>
 

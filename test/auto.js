@@ -1,0 +1,100 @@
+/*
+ * 托管策略单元测试：
+ *  - AUTO_STRATEGIES 预设齐全、名称可查
+ *  - 每种策略在任意局面下都返回“合法”的一组牌
+ *  - 用托管策略跑完整局，200 分仍守恒
+ */
+'use strict';
+var E = require('../js/engine.js');
+var Bots = require('../js/bots.js');
+
+var failures = 0;
+function ok(cond, msg) {
+  if (cond) console.log('  ok  ' + msg);
+  else { failures++; console.error('  FAIL ' + msg); }
+}
+function key(cards) { return cards.map(function (c) { return c.id; }).sort().join('|'); }
+
+// --- 1) 预设策略 ---
+console.log('预设策略:');
+ok(Bots.AUTO_STRATEGIES.length >= 4, '至少预设 4 种策略，实际 ' + Bots.AUTO_STRATEGIES.length);
+var ids = Bots.AUTO_STRATEGIES.map(function (s) { return s.id; });
+['follow', 'grab', 'defend', 'team', 'control', 'random'].forEach(function (id) {
+  ok(ids.indexOf(id) !== -1, '包含策略 ' + id);
+});
+ok(Bots.AUTO_STRATEGIES.every(function (s) { return s.name && s.desc; }), '每种策略都有名称与说明');
+ok(Bots.autoStrategyName('grab') === '抢分激进', 'autoStrategyName 查表正确');
+ok(Bots.autoStrategyName('nope') === 'nope', '未知策略回退为原 id');
+
+// --- 2) 每种策略在随机局面下都返回合法牌 ---
+console.log('策略合法性:');
+var strategies = ids.slice();
+var rngSeed = 12345;
+function rnd() { rngSeed = (rngSeed * 1103515245 + 12345) & 0x7fffffff; return rngSeed / 0x7fffffff; }
+
+var legalChecks = 0, nullReturns = 0;
+var sampleRounds = 6;
+for (var t = 0; t < sampleRounds; t++) {
+  var round = new E.Round({ defendingTeam: t % 2, trumpRank: E.MIN_LEVEL, dealer: t % 4, rng: rnd });
+  round.endDeclaring();
+  var ks = round.kittySeat();
+  round.pickupKitty();
+  round.discardKitty(ks, Bots.botDiscardKitty(round.hands[ks], round.ctx(), 'medium'));
+
+  var step = 0;
+  while (round.phase === 'playing' && step < 400) {
+    step++;
+    var seat = round.turn;
+    var legal = round.legalPlays(seat);
+    if (!legal.length) break;
+
+    strategies.forEach(function (s) {
+      var pick = Bots.autoChoosePlay(s, round.hands[seat], round.trickPlays, round.ctx(), seat, { played: [] });
+      if (!pick) { nullReturns++; return; }
+      var found = legal.some(function (p) { return key(p) === key(pick); });
+      legalChecks++;
+      if (!found) {
+        failures++;
+        console.error('  FAIL 策略 ' + s + ' 第 ' + round.trickIndex + ' 轮 座 ' + seat +
+          ' 返回了非法牌 ' + key(pick));
+      }
+    });
+
+    // 轮换策略推进，覆盖所有策略的实战路径
+    var advStrategy = strategies[step % strategies.length];
+    var choice = Bots.autoChoosePlay(advStrategy, round.hands[seat], round.trickPlays, round.ctx(), seat, { played: [] }) || legal[0];
+    var res = round.play(seat, choice);
+    if (!res.ok) { failures++; console.error('  FAIL 推进出牌失败: ' + JSON.stringify(res)); break; }
+  }
+}
+ok(legalChecks > 200, '共校验 ' + legalChecks + ' 次策略选牌合法性');
+ok(nullReturns === 0, '有牌可出时策略从不返回 null（null 次数 ' + nullReturns + '）');
+
+// --- 3) 策略跑完整局，200 分守恒 ---
+console.log('托管整局:');
+var total = 0;
+strategies.forEach(function (s, i) {
+  var r2 = new E.Round({ defendingTeam: i % 2, trumpRank: E.MIN_LEVEL, dealer: i, rng: rnd });
+  r2.endDeclaring();
+  var k2 = r2.kittySeat();
+  r2.pickupKitty();
+  r2.discardKitty(k2, Bots.botDiscardKitty(r2.hands[k2], r2.ctx(), 'hard'));
+  var guard = 0;
+  while (r2.phase === 'playing' && guard++ < 500) {
+    var st = r2.turn;
+    var lg = r2.legalPlays(st);
+    var ch = Bots.autoChoosePlay(s, r2.hands[st], r2.trickPlays, r2.ctx(), st, { played: [] }) || lg[0];
+    if (!r2.play(st, ch).ok) { failures++; console.error('  FAIL ' + s + ' 推进失败'); break; }
+  }
+  var sum = r2.points[0] + r2.points[1];
+  total += sum;
+  ok(r2.phase === 'scoring' && sum === 200,
+    '策略 ' + s + ' 打完整局，比分 ' + r2.points[0] + ':' + r2.points[1] + ' = ' + sum);
+  ok(r2.order.length === 4, '策略 ' + s + ' 四家均已出完');
+});
+
+if (failures) {
+  console.error('\nAUTO STRATEGY TESTS FAILED (' + failures + ')');
+  process.exit(1);
+}
+console.log('\nALL AUTO STRATEGY TESTS PASSED');
