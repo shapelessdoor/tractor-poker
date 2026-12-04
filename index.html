@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>双升扑克 · 双扣</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🃏</text></svg>" />
+</head>
+<body>
+  <!-- 顶部栏 -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">🃏</span>
+      <span class="title">双升扑克</span>
+      <span class="subtitle">4 人两队 · 双扣</span>
+    </div>
+
+    <div class="controls">
+      <label class="ctl">
+        <span>机器人难度</span>
+        <select id="difficulty">
+          <option value="easy">简单</option>
+          <option value="medium" selected>中等</option>
+          <option value="hard">困难</option>
+        </select>
+      </label>
+
+      <label class="ctl">
+        <span>对家机器人</span>
+        <select id="partnerBot">
+          <option value="bot" selected>机器人搭档</option>
+          <option value="human">双人同屏</option>
+        </select>
+      </label>
+
+      <button id="btnRestart" class="btn btn-ghost" title="重新开始一局">重新开始</button>
+      <button id="btnRules" class="btn btn-ghost" title="游戏规则">规则</button>
+      <button id="btnScore" class="btn btn-ghost" title="得分统计">统计</button>
+    </div>
+  </header>
+
+  <!-- 状态条 -->
+  <div class="statusbar" id="statusbar">
+    <span class="chip" id="chipRound">第 1 局</span>
+    <span class="chip" id="chipTrump">主牌：--</span>
+    <span class="chip" id="chipLevel">级牌：2</span>
+    <span class="chip" id="chipDefending">坐庄：--</span>
+    <span class="chip" id="chipPhase">准备中</span>
+  </div>
+
+  <!-- 牌桌 -->
+  <main class="table-wrap">
+    <div class="table" id="table">
+
+      <!-- 顶部：对家 -->
+      <div class="seat seat-top" id="seat2">
+        <div class="seat-info"></div>
+        <div class="seat-hand seat-hand-back"></div>
+      </div>
+
+      <!-- 左：下家 -->
+      <div class="seat seat-left" id="seat3">
+        <div class="seat-info"></div>
+        <div class="seat-hand seat-hand-back vertical"></div>
+      </div>
+
+      <!-- 右：上家 -->
+      <div class="seat seat-right" id="seat1">
+        <div class="seat-info"></div>
+        <div class="seat-hand seat-hand-back vertical"></div>
+      </div>
+
+      <!-- 中央：当前轮 -->
+      <div class="center" id="center">
+        <div class="trick-area" id="trickArea">
+          <div class="trick-slot slot-top" id="slot2"></div>
+          <div class="trick-slot slot-left" id="slot3"></div>
+          <div class="trick-slot slot-right" id="slot1"></div>
+          <div class="trick-slot slot-bottom" id="slot0"></div>
+          <div class="trick-center-info" id="trickInfo"></div>
+        </div>
+        <div class="center-msg" id="centerMsg"></div>
+      </div>
+
+      <!-- 底部：我 -->
+      <div class="seat seat-bottom" id="seat0">
+        <div class="seat-info"></div>
+        <div class="hand" id="hand0"></div>
+      </div>
+
+    </div>
+  </main>
+
+  <!-- 操作区 -->
+  <div class="actionbar" id="actionbar"></div>
+
+  <!-- 右下角记牌/记分迷你面板 -->
+  <aside class="side-panel" id="sidePanel">
+    <div class="score-card">
+      <div class="score-title">本局得分</div>
+      <div class="score-row"><span class="team team-a">我方</span><b id="scoreA">0</b></div>
+      <div class="score-row"><span class="team team-b">对方</span><b id="scoreB">0</b></div>
+      <div class="score-sub" id="scoreSub"></div>
+    </div>
+    <div class="order-card" id="orderCard"></div>
+  </aside>
+
+  <!-- 模态：规则 -->
+  <div class="modal hidden" id="modalRules">
+    <div class="modal-card">
+      <div class="modal-head"><h2>双升扑克 · 规则</h2><button class="close" data-close="modalRules">×</button></div>
+      <div class="modal-body" id="rulesBody"></div>
+    </div>
+  </div>
+
+  <!-- 模态：统计 -->
+  <div class="modal hidden" id="modalScore">
+    <div class="modal-card">
+      <div class="modal-head"><h2>得分统计</h2><button class="close" data-close="modalScore">×</button></div>
+      <div class="modal-body" id="scoreBody"></div>
+    </div>
+  </div>
+
+  <!-- 模态：亮主 -->
+  <div class="modal hidden" id="modalDeclare">
+    <div class="modal-card small">
+      <div class="modal-head"><h2>亮主</h2></div>
+      <div class="modal-body" id="declareBody"></div>
+    </div>
+  </div>
+
+  <!-- 模态：扣底牌 -->
+  <div class="modal hidden" id="modalKitty">
+    <div class="modal-card">
+      <div class="modal-head"><h2>扣底牌</h2><span class="hint" id="kittyHint"></span></div>
+      <div class="modal-body">
+        <div class="kitty-hand" id="kittyHand"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" id="btnKittyAuto">自动扣</button>
+        <button class="btn btn-primary" id="btnKittyConfirm" disabled>确认扣牌</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 模态：本局结算 -->
+  <div class="modal hidden" id="modalResult">
+    <div class="modal-card small">
+      <div class="modal-head"><h2 id="resultTitle">本局结算</h2></div>
+      <div class="modal-body" id="resultBody"></div>
+      <div class="modal-foot"><button class="btn btn-primary" id="btnNextRound">下一局</button></div>
+    </div>
+  </div>
+
+  <!-- 模态：游戏结束 -->
+  <div class="modal hidden" id="modalGameOver">
+    <div class="modal-card small">
+      <div class="modal-head"><h2 id="gameOverTitle">游戏结束</h2></div>
+      <div class="modal-body" id="gameOverBody"></div>
+      <div class="modal-foot"><button class="btn btn-primary" id="btnNewGame">再来一局</button></div>
+    </div>
+  </div>
+
+  <script src="js/engine.js"></script>
+  <script src="js/bots.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
