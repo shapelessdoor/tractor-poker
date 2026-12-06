@@ -9,7 +9,11 @@
  *  - 双副牌 108 张（含 4 张王），4 人两两组队（0&2 vs 1&3）。
  *  - 每人 25 张，底牌 8 张。每队各有自己的“级牌”等级（起始 3，2 为常主不参与级数）。
  *  - 本局“级牌”等级(trumpRank) = 坐庄队(defendingTeam) 的级牌等级。
- *  - 亮主：仅坐庄队成员可亮主，用级牌亮主花色，或用王亮“无主”(NT)（2 不参与亮主）。
+ *  - 定主：坐庄人(zhuangSeat)不能定主，其余三人都可以；且须同时持有王/2/级数牌三者，
+ *    再用级牌定主花色，或用王定“无主”(NT)（2 不参与定主）。底牌始终归坐庄人取。
+ *  - 底牌暗置：坐庄人的**对家**没有定主资格时，庄家不能拿和看底牌 ——
+ *    整副底牌整局暗置（不取不扣、分数不入局），到牌局结束才翻开展示。
+ *  - 首出：每局开始由**坐庄人**第一个出牌。
  *  - 常主：所有 2 永远是主牌（常主），大小位于级牌之下、A 之上（主2 > 副2）。
  *  - 主牌 trump 判定：王 > 级牌(主花色级牌最大) > 常主2 > 主花色普通牌 > 副牌；
  *    无主(NT)时仅王 + 级牌 + 常主2 为主。
@@ -180,8 +184,34 @@
     return cards.length === 2 && identical(cards[0], cards[1]);
   }
 
-  // 拖拉机：偶数>=4，全部配成对，同一有效花色，对子按点数相邻（去掉级牌），
-  // 不含王、不含级牌对、同花色内相邻。（简化规则）
+  // 主牌梯队下标（越大越强），用于判定主牌拖拉机的“相邻”：
+  //   大王 > 小王 > 主花色级牌 > 级牌 > 主2 > 副2 > 主花色A > … > 主花色最小牌
+  // 与 strength() 的大小顺序完全一致，因此理牌后拖拉机必然相邻。
+  // 无主(NT)时没有主花色普通牌入主，级牌/常主2 各自占一档。
+  function trumpLadder(card, ctx) {
+    var hasSuit = !!ctx.trumpSuit;
+    if (card.joker === 'BJ') return hasSuit ? 16 : 14;
+    if (card.joker === 'SJ') return hasSuit ? 15 : 13;
+    if (isLevelCard(card, ctx.trumpRank)) {
+      if (!hasSuit) return 12;
+      return card.suit === ctx.trumpSuit ? 14 : 13;
+    }
+    if (card.rank === 2) { // 常主2
+      if (!hasSuit) return 11;
+      return card.suit === ctx.trumpSuit ? 12 : 11;
+    }
+    return natRankIndex(card.rank, ctx.trumpRank); // 主花色普通牌 0..10
+  }
+
+  // 一对在“其所属花色序列”中的位置（相邻差 1 才能连成拖拉机）
+  function pairLadderKey(oneCard, ctx) {
+    if (effectiveSuit(oneCard, ctx) === TRUMP) return trumpLadder(oneCard, ctx);
+    return natRankIndex(oneCard.rank, ctx.trumpRank);
+  }
+
+  // 拖拉机：偶数>=4，全部配成对，同一有效花色，对子在序列中相邻。
+  // 主牌可含 大/小王对、主/副级牌对、主/副常主2对（按主牌梯队相邻）；
+  // 副牌按“去掉级牌”后的自然序相邻。（与 findTractors 保持一致）
   function isTractor(cards, ctx) {
     var n = cards.length;
     if (n < 4 || n % 2 !== 0) return false;
@@ -195,26 +225,19 @@
         if (identical(c, pool[i])) { idx = i; break; }
       }
       if (idx === -1) return false;
-      var other = pool.splice(idx, 1)[0];
+      pool.splice(idx, 1);
       pairs.push(c);
-      // 王/级牌/常主2 对不能进拖拉机
-      if (c.joker || c.rank === 2 || isLevelCard(c, ctx.trumpRank)) return false;
     }
-    // 同一有效花色
+    // 同一有效花色 + 梯队相邻
     var eff = effectiveSuit(pairs[0], ctx);
+    var keys = [];
     for (var k = 0; k < pairs.length; k++) {
       if (effectiveSuit(pairs[k], ctx) !== eff) return false;
-      if (pairs[k].joker || pairs[k].rank === 2 || isLevelCard(pairs[k], ctx.trumpRank)) return false;
+      keys.push(pairLadderKey(pairs[k], ctx));
     }
-    // 花色内相邻（去掉级牌后的自然序）
-    // 对于主牌有效花色，主花色普通牌与级牌分离；级牌已排除。
-    var keys = pairs.map(function (c) { return c.rank; });
     keys.sort(function (a, b) { return a - b; });
     for (var m = 1; m < keys.length; m++) {
-      // 相邻性基于“去掉级牌后”的序
-      var prevIdx = natRankIndex(keys[m - 1], ctx.trumpRank);
-      var curIdx = natRankIndex(keys[m], ctx.trumpRank);
-      if (curIdx - prevIdx !== 1) return false;
+      if (keys[m] - keys[m - 1] !== 1) return false; // 相邻才成拖拉机
     }
     return true;
   }
@@ -344,44 +367,45 @@
     return pairs;
   }
 
-  // 找出手牌中所有拖拉机（含子区间）
-  function findTractors(hand, ctx) {
+  // 手牌中所有“最大拖拉机连段”。每段 = 若干相邻对子的数组（长度>=2 才成段）。
+  // 与 isTractor 使用同一套 pairLadderKey，保证两者一致。
+  function tractorRuns(hand, ctx) {
     var pairs = findPairs(hand, ctx);
-    // 按有效花色分组
     var bySuit = {};
     pairs.forEach(function (p) {
-      if (p[0].joker || p[0].rank === 2 || isLevelCard(p[0], ctx.trumpRank)) return;
       var eff = effectiveSuit(p[0], ctx);
       (bySuit[eff] = bySuit[eff] || []).push(p);
     });
-    var tractors = [];
+    var runs = [];
     Object.keys(bySuit).forEach(function (eff) {
-      var list = bySuit[eff].slice().sort(function (a, b) { return a[0].rank - b[0].rank; });
-      // 去掉级牌后的自然序相邻
-      var runs = [];
+      var list = bySuit[eff].map(function (p) {
+        return { pair: p, key: pairLadderKey(p[0], ctx) };
+      }).sort(function (a, b) { return a.key - b.key; });
+
       var cur = [];
       for (var i = 0; i < list.length; i++) {
-        if (cur.length === 0) { cur.push(list[i]); continue; }
-        var prevIdx = natRankIndex(cur[cur.length - 1][0].rank, ctx.trumpRank);
-        var curIdx = natRankIndex(list[i][0].rank, ctx.trumpRank);
-        if (curIdx - prevIdx === 1) { cur.push(list[i]); }
-        else { runs.push(cur); cur = [list[i]]; }
+        if (cur.length === 0 || list[i].key - cur[cur.length - 1].key === 1) { cur.push(list[i]); }
+        else { if (cur.length >= 2) runs.push(cur); cur = [list[i]]; }
       }
-      if (cur.length) runs.push(cur);
-      runs.forEach(function (run) {
-        if (run.length >= 2) {
-          // 所有长度>=2 的子连对
-          for (var len = 2; len <= run.length; len++) {
-            for (var start = 0; start + len <= run.length; start++) {
-              var cards = [];
-              for (var t = start; t < start + len; t++) {
-                cards.push(run[t][0], run[t][1]);
-              }
-              tractors.push(cards);
-            }
+      if (cur.length >= 2) runs.push(cur);
+    });
+    return runs;
+  }
+
+  // 找出手牌中所有拖拉机（含子区间）
+  function findTractors(hand, ctx) {
+    var tractors = [];
+    tractorRuns(hand, ctx).forEach(function (run) {
+      // 所有长度>=2 的子连对
+      for (var len = 2; len <= run.length; len++) {
+        for (var start = 0; start + len <= run.length; start++) {
+          var cards = [];
+          for (var t = start; t < start + len; t++) {
+            cards.push(run[t].pair[0], run[t].pair[1]);
           }
+          tractors.push(cards);
         }
-      });
+      }
     });
     return tractors;
   }
@@ -479,53 +503,108 @@
     return pts;
   }
 
+  /*
+   * 抠底倍数（经典规则）
+   * ------------------------------------------------------------
+   * 末轮（最后一圈）按“该圈中能成立的最大牌型”的张数给底牌分翻倍：
+   *   单张(1张)      ×2
+   *   对子(2张)      ×4
+   *   2连对拖拉机    ×8
+   *   3连对拖拉机    ×16
+   *   4连对拖拉机    ×32 …
+   * 即 2^(对数+1) = 2^(floor(张数/2)+1)。
+   * 只有“闲家”（非坐庄方）赢下末轮才叫抠底、才翻倍；
+   * 坐庄方赢末轮为“保底”，底牌分按 1 倍计入。
+   */
+  function kittyMultiplierForTrick(trickPlays, ctx) {
+    if (!trickPlays || !trickPlays.length) return { multiplier: 1, type: null };
+    var n = 0, type = null;
+    for (var i = 0; i < trickPlays.length; i++) {
+      var cards = trickPlays[i].cards;
+      var t = playType(cards, ctx);
+      if (t && cards.length > n) { n = cards.length; type = t; }
+    }
+    if (n === 0) return { multiplier: 1, type: null }; // 理论上不会发生（领出必是合法牌型）
+    return { multiplier: Math.pow(2, Math.floor(n / 2) + 1), type: type };
+  }
+
+  // 只要倍数的便捷版（供外部/测试）
+  function kittyMultiplier(trickPlays, ctx) {
+    return kittyMultiplierForTrick(trickPlays, ctx).multiplier;
+  }
+
   // ------------------------------------------------------------------
-  // 亮主
+  // 定主（亮主）
   // ------------------------------------------------------------------
-  // 返回玩家当前可做的亮主选项 [{trumpSuit, noTrump, strength, label}]
-  function possibleDeclarations(hand, trumpRank) {
-    var opts = [];
-    var levelBySuit = { S: 0, H: 0, D: 0, C: 0 };
-    var smallJoker = 0, bigJoker = 0;
+  /*
+   * 定主资格：手牌必须**同时**持有 王 / 2 / 级数牌 三者，缺一不可。
+   * 返回 {joker, two, level, ok}，供规则说明与定主弹窗展示。
+   */
+  function declarationRequirement(hand, trumpRank) {
+    var joker = 0, two = 0, level = 0;
     hand.forEach(function (c) {
-      if (c.joker === 'SJ') smallJoker++;
-      else if (c.joker === 'BJ') bigJoker++;
-      else if (c.rank === trumpRank) levelBySuit[c.suit]++;
+      if (c.joker) joker++;
+      else if (c.rank === 2) two++;
+      else if (c.rank === trumpRank) level++;
+    });
+    return { joker: joker, two: two, level: level, ok: joker > 0 && two > 0 && level > 0 };
+  }
+
+  // 返回玩家当前可做的定主选项 [{trumpSuit, noTrump, strength, label, cards}]
+  //   cards = 本次定主**实际用到的牌**（级牌 1/2 张，或王 1/2 张）
+  // 不满足「同时拥有 王/2/级数牌」时返回空数组（不能定主）
+  function possibleDeclarations(hand, trumpRank) {
+    if (!declarationRequirement(hand, trumpRank).ok) return [];
+
+    var opts = [];
+    var levelBySuit = { S: [], H: [], D: [], C: [] };
+    var smallJokers = [], bigJokers = [];
+    hand.forEach(function (c) {
+      if (c.joker === 'SJ') smallJokers.push(c);
+      else if (c.joker === 'BJ') bigJokers.push(c);
+      else if (c.rank === trumpRank) levelBySuit[c.suit].push(c);
     });
 
     SUITS.forEach(function (s) {
-      if (levelBySuit[s] >= 1) {
+      var lv = levelBySuit[s];
+      if (lv.length >= 1) {
         opts.push({
           trumpSuit: s, noTrump: false, strength: 1,
-          label: '亮 ' + SUIT_SYMBOL[s] + rankLabel(trumpRank)
+          label: '亮 ' + SUIT_SYMBOL[s] + rankLabel(trumpRank),
+          cards: [lv[0]]
         });
       }
-      if (levelBySuit[s] >= 2) {
+      if (lv.length >= 2) {
         opts.push({
           trumpSuit: s, noTrump: false, strength: 2,
-          label: '亮对 ' + SUIT_SYMBOL[s] + rankLabel(trumpRank)
+          label: '亮对 ' + SUIT_SYMBOL[s] + rankLabel(trumpRank),
+          cards: [lv[0], lv[1]]
         });
       }
     });
-    if (smallJoker >= 1) opts.push({ trumpSuit: null, noTrump: true, strength: 3, label: '小王·无主' });
-    if (smallJoker >= 2) opts.push({ trumpSuit: null, noTrump: true, strength: 4, label: '对小王·无主' });
-    if (bigJoker >= 1) opts.push({ trumpSuit: null, noTrump: true, strength: 5, label: '大王·无主' });
-    if (bigJoker >= 2) opts.push({ trumpSuit: null, noTrump: true, strength: 6, label: '对大王·无主' });
+    if (smallJokers.length >= 1) opts.push({ trumpSuit: null, noTrump: true, strength: 3, label: '小王·无主', cards: [smallJokers[0]] });
+    if (smallJokers.length >= 2) opts.push({ trumpSuit: null, noTrump: true, strength: 4, label: '对小王·无主', cards: [smallJokers[0], smallJokers[1]] });
+    if (bigJokers.length >= 1) opts.push({ trumpSuit: null, noTrump: true, strength: 5, label: '大王·无主', cards: [bigJokers[0]] });
+    if (bigJokers.length >= 2) opts.push({ trumpSuit: null, noTrump: true, strength: 6, label: '对大王·无主', cards: [bigJokers[0], bigJokers[1]] });
 
     opts.sort(function (a, b) { return a.strength - b.strength; });
     return opts;
   }
 
   // ------------------------------------------------------------------
-  // 升级 / 计分（简化的双升升级规则）
+  // 升级 / 计分（通用双升升级分档）
   // ------------------------------------------------------------------
   /*
    * result: {
    *   defendingTeam,            // 坐庄队
-   *   points: {0:n,1:n},        // 双方得分（含底牌分）
+   *   points: {0:n,1:n},        // 双方得分（含底牌分，抠底翻倍后可 >200）
    *   order: [seat,seat,seat,seat] // 出完牌顺序（头游->末游）
    * }
-   * 返回 {winnerTeam, advance, levels:{0,1}, details}
+   * 分档（闲家得分 O）：
+   *   O < 80  庄家方守住：O=0 → +3(大光)，1~39 → +2(小光)，40~79 → +1，双上 → +3
+   *   O ≥ 80  闲家夺庄：80~119 → +0(只上台不升级)，120~159 → +1，160~199 → +2，
+   *            ≥200 → 每 40 分再 +1；闲家双上 → +3
+   * 返回 {winnerTeam, advance, reason, levels:{0,1}, detail}
    */
   function advanceRound(teamLevels, result) {
     var D = result.defendingTeam;
@@ -544,15 +623,20 @@
       // 庄家方守住
       winnerTeam = D;
       if (hasDoubleTop(D)) { advance = 3; reason = '双上(头游+二游)'; }
-      else if (opp === 0) { advance = 3; reason = '闲家零分'; }
-      else if (opp < 40) { advance = 2; reason = '闲家得分<40'; }
-      else { advance = 1; reason = '闲家得分<80'; }
+      else if (opp === 0) { advance = 3; reason = '闲家零分 · 大光'; }
+      else if (opp < 40) { advance = 2; reason = '闲家得分<40 · 小光'; }
+      else { advance = 1; reason = '闲家得分40~79'; }
     } else {
-      // 闲家夺庄
+      // 闲家夺庄（通用分档）：
+      //   80~119 → 上台不升级(+0)
+      //   120~159 → +1，160~199 → +2，≥200 起每 40 分再 +1
       winnerTeam = O;
       if (hasDoubleTop(O)) { advance = 3; reason = '闲家双上'; }
-      else if (opp >= 160) { advance = 2; reason = '闲家大胜'; }
-      else { advance = 1; reason = '闲家夺庄'; }
+      else if (opp < 120) { advance = 0; reason = '闲家上台(80~119) · 不升级'; }
+      else {
+        advance = 1 + Math.floor((opp - 120) / 40);
+        reason = '闲家得分 ' + opp + ' · 每 40 分 +1';
+      }
     }
 
     levels[winnerTeam] = Math.min(MAX_LEVEL, levels[winnerTeam] + advance);
@@ -586,22 +670,26 @@
   // ------------------------------------------------------------------
   function Round(opts) {
     opts = opts || {};
-    this.defendingTeam = opts.defendingTeam != null ? opts.defendingTeam : 0;
+    this.defendingTeam = opts.defendingTeam === 1 ? 1 : 0;
     this.trumpRank = opts.trumpRank != null
       ? opts.trumpRank
       : MIN_LEVEL; // 通常 = 坐庄队级牌（级数从 3 起）
-    this.dealer = opts.dealer != null ? opts.dealer : 0;
+    // 「庄」必须是 0..3 的合法座位号
+    var dz = opts.dealer != null ? Math.floor(Number(opts.dealer)) : 0;
+    if (!isFinite(dz)) dz = 0;
+    this.dealer = ((dz % 4) + 4) % 4;
     this.rng = opts.rng || Math.random;
 
     this.trumpSuit = null;      // null = 无主(NT)
     this.noTrump = true;
-    this.declarerSeat = null;   // 亮主者；null=无人亮主
+    this.declarerSeat = null;   // 定主者；null = 无人定主
     this.bestDeclaration = null;
 
     this.hands = [[], [], [], []];
     this.kitty = [];            // 底牌 8 张
     this.kittyOriginal = [];
     this.discarded = [];        // 坐庄方弃掉的 8 张
+    this.kittyFaceDown = false; // 底牌暗置：庄家不能拿和看底牌
     this.phase = 'dealing';
 
     this.trickPlays = [];       // 当前轮
@@ -611,10 +699,26 @@
     this.points = { 0: 0, 1: 0 };
     this.order = [];            // 出完顺序
     this.lastTrickWinner = null;
-    this.kittyPoints = 0;
+    this.kittyPoints = 0;       // 底牌原始分：正常 = 弃掉的 8 张；暗置 = 整副底牌（均未进桌面）
+    this.kittyMultiplier = 1;   // 抠底倍数：闲家抠底时 = 2^(最大牌型对数+1)，保底 = 1
+    this.kittyAwarded = 0;      // 底牌实际计入的分（暗置时恒为 0）
+    this.kouDi = false;         // 是否被闲家抠底
+    this.lastTrickType = null;  // 末轮的最大牌型（single/pair/tractor）
     this.events = [];
 
     this._deal();
+
+    /*
+     * 底牌是否暗置：坐庄人的**对家**没有定主资格（缺王/2/级数牌）时，
+     * 庄家不能拿和看底牌 —— 整副底牌整局保持暗置，不取不扣、分数不入局，
+     * 到牌局结束才翻开展示。可由 opts.kittyFaceDown 强制（测试用）。
+     */
+    this.kittyFaceDown = opts.kittyFaceDown != null
+      ? !!opts.kittyFaceDown
+      : !declarationRequirement(this.hands[partnerOf(this.zhuangSeat())], this.trumpRank).ok;
+    if (this.kittyFaceDown) {
+      this.kittyPoints = sumPoints(this.kittyOriginal); // 底牌原始分 = 整副底牌
+    }
   }
 
   Round.prototype._deal = function () {
@@ -632,7 +736,7 @@
     // 手牌排序
     for (var s = 0; s < 4; s++) sortHand(this.hands[s], this.ctx());
     this.phase = 'declaring';
-    this.turn = (this.dealer + 1) % 4;
+    this.turn = this.zhuangSeat();   // 每局开始由坐庄人第一个出牌（扣完底牌后仍保持）
     this.leadSeat = this.turn;
     this.emit('deal', {});
   };
@@ -645,21 +749,39 @@
     this.events.push({ type: type, data: data, trickIndex: this.trickIndex });
   };
 
-  // --- 亮主 ---
+  // --- 定主 ---
   Round.prototype.declarationOptions = function (seat) {
     return possibleDeclarations(this.hands[seat], this.trumpRank);
   };
 
-  Round.prototype.canDeclare = function (seat) {
-    // 仅坐庄队成员可亮主（简化）
-    return teamOf(seat) === this.defendingTeam;
+  // 定主资格（须同时拥有 王 / 2 / 级数牌 三者）
+  Round.prototype.declarationRequirement = function (seat) {
+    return declarationRequirement(this.hands[seat], this.trumpRank);
   };
 
-  // declaration: {trumpSuit, noTrump, strength} 或 null（不亮/过）
+  /*
+   * 本局「庄」（坐庄人）：坐庄队里负责取底牌、挂「庄」徽章的那一位。
+   * 必须落在坐庄队内——若传入的 dealer 不在坐庄队，则顺延到其下一位。
+   */
+  Round.prototype.zhuangSeat = function () {
+    var d = this.dealer;
+    if (typeof d !== 'number' || !isFinite(d) || d < 0 || d > 3) d = 0;
+    d = Math.floor(d);
+    return teamOf(d) === this.defendingTeam ? d : (d + 1) % 4;
+  };
+
+  Round.prototype.canDeclare = function (seat) {
+    // 坐庄人不能定主，其余三人都可以
+    return seat !== this.zhuangSeat();
+  };
+
+  // declaration: {trumpSuit, noTrump, strength, cards} 或 null（不亮/过）
   Round.prototype.declare = function (seat, declaration) {
     if (this.phase !== 'declaring') return false;
     if (!this.canDeclare(seat)) return false;
     if (declaration == null) return true; // 过
+    // 新规则：定主者必须同时持有 王 / 2 / 级数牌（三者缺一不可）
+    if (!declarationRequirement(this.hands[seat], this.trumpRank).ok) return false;
     // 必须比当前更强
     if (this.bestDeclaration && declaration.strength <= this.bestDeclaration.strength) return false;
     this.trumpSuit = declaration.noTrump ? null : declaration.trumpSuit;
@@ -671,14 +793,13 @@
     return true;
   };
 
-  // 结束亮主阶段 -> 底牌
+  // 结束定主阶段 -> 底牌
   Round.prototype.endDeclaring = function () {
     if (this.phase !== 'declaring') return;
     if (this.declarerSeat == null) {
-      // 无人亮主：无主(NT)，坐庄队代表取底牌
+      // 无人定主：无主(NT)；declarerSeat 保持 null（界面显示「无人」）
       this.trumpSuit = null;
       this.noTrump = true;
-      this.declarerSeat = this.defendingTeam; // 0 或 1 号位
     }
     this.phase = 'kitty';
     // 重新排序（主牌已定）
@@ -687,18 +808,26 @@
       trumpSuit: this.trumpSuit,
       noTrump: this.noTrump,
       declarerSeat: this.declarerSeat,
+      zhuangSeat: this.zhuangSeat(),
       defendingTeam: this.defendingTeam,
       trumpRank: this.trumpRank
     });
   };
 
+  // 底牌始终归「坐庄人」取（与谁定主无关）
   Round.prototype.kittySeat = function () {
-    return this.declarerSeat;
+    return this.zhuangSeat();
   };
 
-  // 取底牌（并入手牌，共 33 张）
+  // 本局坐庄人的对家（决定底牌是否暗置）
+  Round.prototype.zhuangPartner = function () {
+    return partnerOf(this.zhuangSeat());
+  };
+
+  // 取底牌（并入手牌，共 33 张）；底牌暗置时不可取
   Round.prototype.pickupKitty = function () {
     if (this.phase !== 'kitty') return false;
+    if (this.kittyFaceDown) return false;
     var seat = this.kittySeat();
     this.hands[seat] = this.hands[seat].concat(this.kitty);
     this.kitty = [];
@@ -707,9 +836,39 @@
     return true;
   };
 
-  // 弃 8 张底牌（不能含... 简化：任意 8 张，但手牌须保持 25）
+  /*
+   * 底牌暗置：坐庄人的对家无定主资格 → 不取、不扣，整副底牌保持暗置，
+   * 直接进入出牌阶段（由坐庄人先出）。
+   */
+  Round.prototype.skipKitty = function () {
+    if (this.phase !== 'kitty') return false;
+    if (!this.kittyFaceDown) return false;
+    this.discarded = [];
+    this.kittyMultiplier = 1;
+    this.kittyAwarded = 0;
+    this.kouDi = false;
+    this.beginPlaying();
+    this.emit('kittySkip', {
+      zhuangSeat: this.zhuangSeat(),
+      partnerSeat: this.zhuangPartner(),
+      kittyPoints: this.kittyPoints
+    });
+    return true;
+  };
+
+  // 进入出牌阶段：**坐庄人第一个出牌**
+  Round.prototype.beginPlaying = function () {
+    this.phase = 'playing';
+    this.turn = this.zhuangSeat();
+    this.leadSeat = this.turn;
+    this.trickPlays = [];
+    this.trickIndex = 0;
+  };
+
+  // 弃 8 张底牌（简化：任意 8 张，但手牌须保持 25）；底牌暗置时不可弃
   Round.prototype.discardKitty = function (seat, cards) {
     if (this.phase !== 'kitty') return false;
+    if (this.kittyFaceDown) return false;
     if (seat !== this.kittySeat()) return false;
     if (!cards || cards.length !== 8) return false;
     if (!subsetOf(cards, this.hands[seat])) return false;
@@ -722,11 +881,7 @@
     this.kittyPoints = sumPoints(this.discarded);
     // 底牌分只计弃掉的 8 张（原底牌已并入手牌再处理）
     sortHand(this.hands[seat], this.ctx());
-    this.phase = 'playing';
-    this.turn = (this.dealer + 1) % 4; // 头家先出
-    this.leadSeat = this.turn;
-    this.trickPlays = [];
-    this.trickIndex = 0;
+    this.beginPlaying();            // 坐庄人第一个出牌
     this.emit('kittyDiscard', { seat: seat });
     return true;
   };
@@ -766,6 +921,7 @@
       var win = resolveTrick(this.trickPlays, this.ctx());
       var pts = trickPoints(this.trickPlays);
       var wteam = teamOf(win.seat);
+      var lastPlays = this.trickPlays.slice(); // 末轮四家出牌（用于判定抠底倍数）
       this.points[wteam] += pts;
       this.lastTrickWinner = win.seat;
       this.emit('trickEnd', { winner: win.seat, points: pts, total: clone(this.points) });
@@ -780,10 +936,27 @@
       result.trickPoints = pts;
 
       if (this.order.length === 4) {
-        // 最后一轮底牌分给末轮得分方
+        // 底牌分计入末轮得分方；闲家赢末轮 = 抠底，按最大牌型翻倍。
+        // 底牌暗置时没有底牌可抠：不翻倍、不计入（分数不入局）。
         var lastTeam = teamOf(this.lastTrickWinner);
-        this.points[lastTeam] += this.kittyPoints;
-        this.emit('kittyScored', { team: lastTeam, points: this.kittyPoints });
+        var kou = !this.kittyFaceDown && lastTeam !== this.defendingTeam;
+        var km = kittyMultiplierForTrick(lastPlays, this.ctx());
+        this.kouDi = kou;
+        this.lastTrickType = km.type;
+        this.kittyMultiplier = kou ? km.multiplier : 1;
+        this.kittyAwarded = this.kittyFaceDown ? 0 : this.kittyPoints * this.kittyMultiplier;
+        this.points[lastTeam] += this.kittyAwarded;
+        this.emit('kittyScored', {
+          team: lastTeam,
+          points: this.kittyPoints,          // 底牌原始分
+          multiplier: this.kittyMultiplier,  // 倍数
+          awarded: this.kittyAwarded,        // 实际计入
+          kouDi: kou,                        // 是否抠底
+          type: this.lastTrickType           // 末轮最大牌型
+        });
+        result.kittyMultiplier = this.kittyMultiplier;
+        result.kittyAwarded = this.kittyAwarded;
+        result.kouDi = kou;
         this.phase = 'scoring';
         result.roundDone = true;
         result.order = this.order.slice();
@@ -800,9 +973,18 @@
     var result = {
       defendingTeam: this.defendingTeam,
       points: clone(this.points),
-      order: this.order.slice()
+      order: this.order.slice(),
+      kittyPoints: this.kittyPoints,
+      kittyMultiplier: this.kittyMultiplier,
+      kittyAwarded: this.kittyAwarded,
+      kouDi: this.kouDi,
+      lastTrickType: this.lastTrickType
     };
-    return advanceRound(teamLevels, result);
+    var adv = advanceRound(teamLevels, result);
+    adv.kittyMultiplier = this.kittyMultiplier;
+    adv.kittyAwarded = this.kittyAwarded;
+    adv.kouDi = this.kouDi;
+    return adv;
   };
 
   return {
@@ -835,7 +1017,11 @@
     identical: identical,
     isPair: isPair,
     isTractor: isTractor,
+    pairLadderKey: pairLadderKey,
+    trumpLadder: trumpLadder,
     playType: playType,
+    kittyMultiplierForTrick: kittyMultiplierForTrick,
+    kittyMultiplier: kittyMultiplier,
     isValidGrouping: isValidGrouping,
     playSuit: playSuit,
     playStrength: playStrength,
@@ -844,10 +1030,12 @@
     getLegalPlays: getLegalPlays,
     findPairs: findPairs,
     findTractors: findTractors,
+    tractorRuns: tractorRuns,
     combinations: combinations,
     resolveTrick: resolveTrick,
     trickPoints: trickPoints,
     possibleDeclarations: possibleDeclarations,
+    declarationRequirement: declarationRequirement,
     advanceRound: advanceRound,
     checkGameOver: checkGameOver,
     sortHand: sortHand,

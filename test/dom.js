@@ -1,0 +1,469 @@
+/* jsdom DOM 测试：成对/拖拉机理牌提示、推荐出牌牌型标签、规则/结算文案
+ *
+ *   npm i jsdom      # 仅本测试需要，站点本身无任何构建/依赖
+ *   node test/dom.js
+ */
+const fs = require('fs');
+const path = require('path');
+
+let JSDOM;
+try {
+  JSDOM = require('jsdom').JSDOM;
+} catch (e) {
+  console.log('SKIP：未安装 jsdom（npm i jsdom 后再运行本测试）');
+  process.exit(0);
+}
+
+const ROOT = path.join(__dirname, '..');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let pass = 0, fail = 0;
+function ok(c, m) {
+  if (c) { pass++; console.log('  ok    ' + m); }
+  else { fail++; console.log('  FAIL  ' + m); }
+}
+function section(t) { console.log('\n== ' + t + ' =='); }
+
+/* ---------- 静态检查：CSS 类是否定义 ---------- */
+section('CSS 类定义');
+const css = fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8');
+['.grp-hint', '.card.is-pair', '.card.is-tractor', '.grp-tag',
+ '.type-tag', '.tt-single', '.tt-pair', '.tt-tractor', '.tt-none',
+ '.lg-pair', '.lg-tractor', '.kou-di'].forEach((sel) => {
+  ok(css.indexOf(sel) !== -1, 'style.css 含 ' + sel);
+});
+
+/* ---------- 把 <script src> 内联，便于 jsdom 直接执行 ---------- */
+const html0 = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+const inlined = html0.replace(/<script src="([^"]+)"><\/script>/g, (m, src) =>
+  '<script>\n' + fs.readFileSync(path.join(ROOT, src), 'utf8').replace(/<\/script>/gi, '<\\/script>') + '\n</script>')
+  // 测试注入：只要有定主资格就定主，便于稳定验证「定主」徽章（在 init() 之前执行）
+  .replace('</body>', '<script>\n' +
+    '(function () {\n' +
+    '  var E = window.ShuangShengEngine;\n' +
+    '  window.ShuangShengBots.botDeclare = function (hand, trumpRank, currentBest) {\n' +
+    '    var o = E.possibleDeclarations(hand, trumpRank);\n' +
+    '    var u = o.filter(function (x) { return !currentBest || x.strength > currentBest.strength; });\n' +
+    '    return u.length ? u[0] : null;\n' +
+    '  };\n' +
+    '})();\n' +
+    '</script>\n</body>');
+if (inlined.indexOf('ShuangShengBots.botDeclare') === -1) {
+  console.error('注入定主补丁失败（index.html 缺少 </body>）');
+  process.exit(1);
+}
+
+function lcg(seed) {
+  let s = seed >>> 0;
+  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+
+function createDom(seed) {
+  return new JSDOM(inlined, {
+    runScripts: 'dangerously',
+    pretendToBeVisual: true,
+    url: 'http://localhost:8000/',
+    beforeParse(window) {
+      window.Math.random = lcg(seed);
+      try {
+        window.localStorage.setItem('ss-settings', JSON.stringify({
+          difficulty: 'easy', sortMode: 'smart', trickDisplayMs: 0,
+          partnerHuman: false, autoIntervalMs: 200, autoStrategy: 'follow'
+        }));
+      } catch (e) {}
+      window.__errs = [];
+      window.addEventListener('error', (e) => window.__errs.push(String(e.message || e.error)));
+    }
+  });
+}
+
+function groupSnapshot(doc) {
+  const pairCards = doc.querySelectorAll('#hand0 .card.is-pair');
+  const tracCards = doc.querySelectorAll('#hand0 .card.is-tractor');
+  const pairTags = doc.querySelectorAll('#hand0 .card.is-pair .grp-tag');
+  const tracTags = doc.querySelectorAll('#hand0 .card.is-tractor .grp-tag');
+  const hint = (doc.getElementById('grpHint') || {}).textContent || '';
+  const mp = /成对\s*(\d+)/.exec(hint);
+  const mt = /拖拉机\s*(\d+)/.exec(hint);
+  const ml = /最长\s*(\d+)\s*连对/.exec(hint);
+  const tagLens = [...tracTags].map((t) => parseInt(/拖(\d+)/.exec(t.textContent)[1], 10));
+  return {
+    handCount: doc.querySelectorAll('#hand0 .card').length,
+    pairCards: pairCards.length, tracCards: tracCards.length,
+    pairTags: pairTags.length, tracTags: tracTags.length,
+    hint, hintPairs: mp ? +mp[1] : null, hintTractors: mt ? +mt[1] : null,
+    hintLongest: ml ? +ml[1] : null,
+    maxTagLen: tagLens.length ? Math.max(...tagLens) : null,
+    pairTagTexts: [...pairTags].map((t) => t.textContent),
+    tracTagTexts: [...tracTags].map((t) => t.textContent)
+  };
+}
+
+(async function main() {
+  /* ---------- 找一个同时含“成对”和“拖拉机”、且有人完成定主的起手牌 ---------- */
+  section('起手牌分组高亮 + 定主/庄 徽章');
+  let dom = null, seedUsed = 0, snap = null;
+  for (let s = 1; s <= 60; s++) {
+    const d = createDom(s);
+    const doc2 = d.window.document;
+    await sleep(15);
+    const sn = groupSnapshot(doc2);
+    if (sn.handCount === 25 && sn.pairCards > 0 && sn.tracCards > 0) {
+      // 分组要等主牌确定后才稳定（定主前是无主），故定主阶段结束后再取最终快照。
+      // 本局坐庄人 = 你，定主结束必然弹出扣底窗。
+      const t0 = Date.now();
+      while (Date.now() - t0 < 6000) {
+        const mk = doc2.getElementById('modalKitty');
+        if (mk && !mk.classList.contains('hidden')) break;
+        if (doc2.querySelectorAll('#hand0 .card').length !== 25) break; // 已取底牌
+        // 底牌暗置（对家无定主资格）→ 不弹扣底窗，直接进入出牌：换下一个 seed
+        const ph = (doc2.getElementById('chipPhase') || {}).textContent || '';
+        if (ph === '出牌') break;
+        await sleep(40);
+      }
+      const fin = groupSnapshot(doc2);
+      const liang = doc2.querySelectorAll('.badge-liang').length;
+      const zhuangN = doc2.querySelectorAll('.badge-zhuang').length;
+      if (fin.handCount === 33 && fin.pairCards > 0 && fin.tracCards > 0 && liang >= 1 && zhuangN === 1) {
+        dom = d; seedUsed = s; snap = fin; break;
+      }
+    }
+    d.window.close();
+  }
+  ok(!!dom, '找到 含成对+拖拉机 且有人定主 的起手牌（seed=' + seedUsed + '）');
+  if (!dom) { console.log('\nFAILED ' + fail + '/' + (pass + fail)); process.exit(1); }
+
+  const win = dom.window, doc = win.document;
+  const $ = (id) => doc.getElementById(id);
+  const visible = (id) => { const e = $(id); return !!e && !e.classList.contains('hidden'); };
+
+  // 让扣下去的底牌尽量含分，以便在结算弹窗里看到「抠底翻倍 / 保底」文案
+  win.ShuangShengBots.botDiscardKitty = function (hand) {
+    const pts = hand.filter((c) => !c.joker && (c.rank === 5 || c.rank === 10 || c.rank === 14));
+    const rest = hand.filter((c) => pts.indexOf(c) === -1);
+    const out = pts.slice(0, 8);
+    let i = 0;
+    while (out.length < 8 && i < rest.length) out.push(rest[i++]);
+    return out;
+  };
+
+  // 快照取在「定主结束、坐庄人已取底牌」之后 —— 此时主牌已定，成对/拖拉机分组才稳定
+  ok(snap.handCount === 33, '取底牌后手牌 33 张，实际 ' + snap.handCount);
+  ok(snap.pairCards > 0, '存在 .card.is-pair（' + snap.pairCards + ' 张）');
+  ok(snap.tracCards > 0, '存在 .card.is-tractor（' + snap.tracCards + ' 张）');
+  ok(snap.pairCards % 2 === 0, 'is-pair 张数为偶数');
+  ok(snap.tracCards % 2 === 0 && snap.tracCards >= 4, 'is-tractor 张数 >=4 且为偶数');
+  ok(snap.pairCards === snap.hintPairs * 2,
+    'is-pair 张数(' + snap.pairCards + ') === 工具栏成对数×2(' + snap.hintPairs + ')');
+  ok(snap.pairTags === snap.hintPairs,
+    '成对组标签数(' + snap.pairTags + ') === 工具栏成对数(' + snap.hintPairs + ')');
+  ok(snap.tracTags === snap.hintTractors,
+    '拖拉机组标签数(' + snap.tracTags + ') === 工具栏拖拉机数(' + snap.hintTractors + ')');
+  ok(snap.maxTagLen === snap.hintLongest,
+    '最长连对：标签最大值(' + snap.maxTagLen + ') === 工具栏(' + snap.hintLongest + ')');
+  ok(snap.pairTagTexts.every((t) => t === '对'), '成对组标签文本为「对」');
+  ok(snap.tracTagTexts.every((t) => /^拖\d+$/.test(t)), '拖拉机组标签文本为「拖N」');
+  ok(doc.querySelectorAll('#hand0 .grp-tag').length === snap.pairTags + snap.tracTags,
+    '每组恰好一个标签');
+  ok(snap.hint.indexOf('成对') !== -1 && snap.hint.indexOf('拖拉机') !== -1,
+    '工具栏提示：' + snap.hint.trim());
+
+  /* ---------- 「庄」只挂在坐庄人一方；定主挂在定主者一边 ---------- */
+  section('庄 / 定主 徽章');
+  const zhuangEls = [...doc.querySelectorAll('.badge-zhuang')];
+  const liangEls = [...doc.querySelectorAll('.badge-liang')];
+  ok(zhuangEls.length === 1, '全页「庄」徽章只有 1 个，实际 ' + zhuangEls.length);
+  ok(zhuangEls.length === 1 && !!zhuangEls[0].closest('#myInfo'),
+    '「庄」只挂在坐庄人（本局 = 你）名字旁，实际位置 ' +
+    (zhuangEls.length ? (zhuangEls[0].closest('#myInfo') ? '#myInfo' : '其他') : '无'));
+  ok(liangEls.length === 1, '「定主」徽章只有 1 个（只显示最终定主者），实际 ' + liangEls.length);
+  ok(zhuangEls.length === 1 && liangEls.every((e) => !e.closest('#myInfo')),
+    '定主者不是坐庄人（定主徽章不在「庄」那一边）');
+  if (liangEls.length) {
+    const lt = liangEls[0].textContent;
+    ok(/^定主\s*\S/.test(lt), '定主徽章文案：「' + lt + '」');
+    const used = lt.replace(/^定主\s*/, '').replace(/\s*·\s*无主\s*$/, '').trim();
+    ok(used.length > 0, '徽章显示了用哪几张牌：「' + used + '」');
+    ok(/[0-9JQKA]|王/.test(used), '所用牌面可读：「' + used + '」');
+    ok(/无主/.test(lt) || /[♥♠♦♣]/.test(used),
+      '无主定主标「无主」、花色定主标出花色：「' + lt + '」');
+    // 定主者所在面板
+    const owner = liangEls[0].closest('[id^="seat"]');
+    ok(!!owner, '定主徽章挂在某个玩家面板上（' + (owner ? owner.id : '?') + '）');
+  }
+  console.log('    庄=' + (zhuangEls.length ? zhuangEls[0].closest('#myInfo') ? '你' : '其他座位' : '无') +
+    '，定主=' + (liangEls.length ? liangEls[0].textContent.trim() : '无'));
+
+  /* ---------- 走到人类出牌回合 ---------- */
+  section('推荐出牌 / 牌型标签');
+  const deadline = Date.now() + 60000;
+  let gotHint = false;
+  let declareSeen = false, declareText = '';
+  while (Date.now() < deadline && !gotHint) {
+    if (visible('modalDeclare')) {
+      if (!declareSeen) { declareSeen = true; declareText = $('declareBody').textContent; }
+      const b = $('btnPassDeclare'); if (b) b.click(); await sleep(40); continue;
+    }
+    if (visible('modalKitty')) {
+      const a = $('btnKittyAuto'); if (a) a.click();
+      await sleep(20);
+      const c = $('btnKittyConfirm'); if (c) c.click();
+      await sleep(40); continue;
+    }
+    if (visible('modalResult')) { const n = $('btnNextRound'); if (n) n.click(); await sleep(60); continue; }
+    if ($('btnHint')) { gotHint = true; break; }
+    await sleep(60);
+  }
+  ok(gotHint, '已进入人类出牌回合（出现“推荐出牌”按钮）');
+
+  /* ---------- 每局第一个出牌的必须是坐庄人 ---------- */
+  const slotsEmpty = ['slot0', 'slot1', 'slot2', 'slot3'].every((id) => {
+    const e = $(id); return !e || e.children.length === 0;
+  });
+  ok(slotsEmpty, '首出 = 坐庄人：轮到你出牌时桌面还一张牌都没有（你是本局第一个出牌的）');
+
+  /* ---------- 记牌：只有你作为庄家真的拿到底牌时才标注 ---------- */
+  {
+    const cb = $('btnCounter');
+    if (cb) cb.click();
+    await sleep(30);
+    const sumEl = $('counterBody') && $('counterBody').querySelector('.cnt-summary');
+    const mm = /底牌\s*(\d+)/.exec((sumEl || {}).textContent || '');
+    ok(!!mm && +mm[1] === 8,
+      '你作为庄家拿到底牌 → 记牌器把 8 张底牌标成「底牌」，实际 ' + (mm ? mm[1] : '无'));
+    if (visible('modalCounter')) {
+      const c = doc.querySelector('[data-close="modalCounter"]'); if (c) c.click(); await sleep(20);
+    }
+  }
+  if (!gotHint) { console.log('\nFAILED ' + fail + '/' + (pass + fail)); process.exit(1); }
+
+  // 1) 推荐出牌
+  $('btnHint').click();
+  await sleep(30);
+  const rec = doc.querySelector('#actionbar .recommend');
+  ok(!!rec, '操作栏出现推荐说明');
+  const recText = rec ? rec.textContent : '';
+  ok(/^推荐：/.test(recText), '推荐文案以「推荐：」开头：' + recText);
+  ok(/单张|对子|拖拉机/.test(recText), '推荐文案含牌型：' + recText);
+  ok(doc.querySelectorAll('#actionbar .type-tag').length >= 1, '操作栏出现牌型标签 .type-tag');
+  ok(!!doc.querySelector('#actionbar .type-tag.tt-single, #actionbar .type-tag.tt-pair, #actionbar .type-tag.tt-tractor'),
+    '牌型标签为有效类型之一');
+  const selTag = doc.querySelector('#actionbar .hint .type-tag');
+  ok(!!selTag && /已选/.test(selTag.parentNode.textContent), '已选牌处也显示牌型标签');
+
+  // 每次点击后 DOM 会重绘，必须按 id / data-card-id 重新取元素
+  function clickId(id) {
+    const e = doc.getElementById(id);
+    if (!e) return false;
+    e.click();
+    return true;
+  }
+  function clickCard(id) {
+    const el = doc.querySelector('#hand0 .card[data-card-id="' + String(id).replace(/"/g, '\\"') + '"]');
+    if (!el) return false;
+    el.click();
+    return true;
+  }
+  const ids = (sel) => [...doc.querySelectorAll(sel)].map((e) => e.getAttribute('data-card-id'));
+
+  // 2) 手动选中一副对子 → 应显示「对子」标签
+  ok(clickId('btnClear'), '点“清空”');
+  await sleep(20);
+  ok(doc.querySelectorAll('#actionbar .type-tag').length === 0, '清空后无牌型标签');
+
+  const pairIds = ids('#hand0 .card.is-pair').slice(0, 2);
+  ok(pairIds.length === 2, '取到 2 张成对牌');
+  ok(clickCard(pairIds[0]), '点选第 1 张成对牌');
+  await sleep(20);
+  ok(clickCard(pairIds[1]), '点选第 2 张成对牌');
+  await sleep(20);
+  let tag = doc.querySelector('#actionbar .hint .type-tag');
+  ok(!!tag && tag.classList.contains('tt-pair') && tag.textContent.indexOf('对子') === 0,
+    '选中一对 → 标签「对子」，实际 ' + (tag ? tag.className + ' ' + tag.textContent : '无'));
+
+  // 3) 手动选中一副拖拉机 → 应显示「拖拉机 2连对」标签
+  ok(clickId('btnClear'), '点“清空”');
+  await sleep(20);
+  const tracIds = ids('#hand0 .card.is-tractor').slice(0, 4);
+  if (tracIds.length === 4) {
+    for (const id of tracIds) { clickCard(id); await sleep(15); }
+    tag = doc.querySelector('#actionbar .hint .type-tag');
+    ok(!!tag && tag.classList.contains('tt-tractor') && tag.textContent.indexOf('拖拉机') === 0,
+      '选中 4 张连对 → 标签「拖拉机 2连对」，实际 ' +
+      (tag ? tag.className + ' ' + tag.textContent : '无'));
+  } else {
+    ok(false, '未找到 4 张拖拉机牌');
+  }
+
+  // 4) 不成牌型（或恰好凑成对）
+  ok(clickId('btnClear'), '点“清空”');
+  await sleep(20);
+  const oddIds = ids('#hand0 .card').slice(0, 2);
+  for (const id of oddIds) { clickCard(id); await sleep(15); }
+  tag = doc.querySelector('#actionbar .hint .type-tag');
+  const isOdd = !!tag && tag.classList.contains('tt-none');
+  const isPairOrTrac = !!tag && (tag.classList.contains('tt-pair') || tag.classList.contains('tt-tractor'));
+  ok(isOdd || isPairOrTrac, '两张随机牌 → 要么「不成牌型」要么恰好成对，实际 ' +
+    (tag ? tag.className + ' ' + tag.textContent : '无'));
+
+  /* ---------- 规则弹窗文案 ---------- */
+  section('规则弹窗');
+  $('btnRules').click();
+  await sleep(30);
+  const rules = $('rulesBody').textContent;
+  ok(visible('modalRules'), '规则弹窗已打开');
+  ['抠底（底牌翻倍）', '单张 ×2', '对子 ×4', '2连对 ×8', '3连对 ×16', '4连对 ×32',
+   '保底', '升级分档', '80~119', '只上台不升级', '每 40 分 +1',
+   '拖拉机构成', '大王对+小王对', '小王对+主级牌对', '副2对+主花色A对',
+   '成对 · 拖拉机提示', '常主2',
+   '定主', '坐庄人不能定主，其余三人都可以', '王 / 2 / 级数牌', '缺一不可',
+   '谁定主、用了哪几张牌', '坐庄人',
+   '亮主', '推荐定主', '所有可以定主的组合', '置灰',
+   '底牌暗置', '庄家不能拿和看底牌', '不计入本局',
+   '每局第一个出牌的必须是坐庄人', '必须由挂「庄」徽章的坐庄人第一个出牌',
+   '记牌', '只有当你作为庄家真的拿到底牌时', '一律不标注'].forEach((t) => {
+    ok(rules.indexOf(t) !== -1, '规则含「' + t + '」');
+  });
+
+  /* ---------- 托管打完整局 → 结算弹窗（抠底翻倍 / 升级分档文案） ---------- */
+  section('托管整局 + 结算弹窗');
+  if (visible('modalRules')) { const c = doc.querySelector('[data-close="modalRules"]'); if (c) c.click(); await sleep(20); }
+  ok(clickId('btnAuto'), '打开自动托管');
+  await sleep(50);
+  ok(/托管中/.test($('actionbar').textContent), '操作栏显示托管状态');
+
+  let gotResult = false;
+  const rd = Date.now() + 120000;
+  while (Date.now() < rd) {
+    if (visible('modalDeclare')) { const b = $('btnPassDeclare'); if (b) b.click(); }
+    if (visible('modalKitty')) { const a = $('btnKittyAuto'); if (a) a.click(); await sleep(10); const c = $('btnKittyConfirm'); if (c) c.click(); }
+    if (visible('modalResult')) { gotResult = true; break; }
+    await sleep(100);
+  }
+  ok(gotResult, '托管打完一局，弹出结算窗口');
+  if (gotResult) {
+    const body = $('resultBody').textContent;
+    ok(/本局得分/.test(body), '结算含「本局得分」');
+    ok(/底牌分/.test(body), '结算含「底牌分」');
+    ok(/升级/.test(body), '结算含「升级」');
+    const noKitty = /底牌没有分/.test(body);
+    ok(!noKitty, '强制扣分后底牌分 > 0：' + (/底牌分[^升]*/.exec(body) || [])[0]);
+    ok(/抠底|保底/.test(body), '结算说明抠底或保底：' + ((/(抠底|保底)/.exec(body) || [])[0] || '无'));
+    ok(/[+]\d+ 级|上台 · 不升级/.test(body), '结算含升级档位：' +
+      ((/[+]\d+ 级|上台 · 不升级/.exec(body) || [])[0] || '无'));
+    if (/抠底/.test(body)) ok(/×\s*\d+/.test(body), '抠底时显示倍数 ×N');
+    ok(/出完顺序|头游/.test(body), '结算含出完顺序');
+    ok(/本局扣下的底牌|本局底牌/.test(body), '牌局结束时展示本局底牌');
+    console.log('    结算摘要：' + body.replace(/\s+/g, ' ').slice(0, 220));
+  }
+
+  /* ---------- 第 2 局：定主弹窗（你不是坐庄人）+ 抠底渲染分支 ---------- */
+  section('定主弹窗 / 抠底渲染分支');
+  if (gotResult) {
+    // 第 1 局是保底分支；第 2 局在 scoringResult 里强制成一条抠底记录，
+    // 只为验证 showResult 的「+N × M（牌型抠底）= +X」渲染。
+    const origSR = win.ShuangShengEngine.Round.prototype.scoringResult;
+    win.ShuangShengEngine.Round.prototype.scoringResult = function (teamLevels) {
+      if (this.kittyPoints > 0) {
+        // 强制走「取了底牌 + 抠底翻倍」这条渲染分支（含底牌暗置的局）
+        this.kittyFaceDown = false;
+        if (!this.discarded.length) this.discarded = this.kittyOriginal.slice();
+        this.kouDi = true;
+        this.kittyMultiplier = 8;
+        this.kittyAwarded = this.kittyPoints * 8;
+        this.lastTrickType = 'tractor';
+      }
+      return origSR.call(this, teamLevels);
+    };
+
+    // 关闭托管 → 第 2 局人工定主（第 1 局坐庄人是你，第 2 局不是）
+    ok(clickId('btnAuto'), '关闭自动托管，准备第 2 局人工定主');
+    await sleep(60);
+    ok(!/托管中/.test($('actionbar').textContent), '托管已关闭');
+    ok(clickId('btnNextRound'), '点“下一局”');
+
+    let declareSeen2 = false;
+    const rdD = Date.now() + 30000;
+    while (Date.now() < rdD && !declareSeen2) {
+      if (visible('modalDeclare')) {
+        declareSeen2 = true;
+        declareText = $('declareBody').textContent;
+        break;
+      }
+      if (visible('modalKitty') || visible('modalResult')) break; // 没弹定主窗
+      await sleep(60);
+    }
+    ok(declareSeen2, '第 2 局弹出定主弹窗（坐庄人不是你，轮到你定主）');
+    if (declareSeen2) {
+      ok(/坐庄人不能定主/.test(declareText), '弹窗写明「坐庄人不能定主」');
+      ok(/你可以定主/.test(declareText), '弹窗写明其余三人可以定主');
+      ok(/王 \/ 2 \/ 级数牌/.test(declareText), '弹窗列出定主条件：王 / 2 / 级数牌');
+      ok(/本局坐庄人是/.test(declareText), '弹窗点名本局坐庄人是谁');
+      ok(/当前最强定主/.test(declareText), '弹窗显示当前最强定主');
+      ok(/王 <\w+>\d|王 \d|级牌 <\w+>\d|级牌 \d/.test(declareText) || /王\s*\d/.test(declareText),
+        '弹窗显示手里的王/2/级牌张数');
+      const declBtns = [...$('declareBody').querySelectorAll('[data-decl]')];
+      const cnt = /你共有\s*(\d+)\s*种可定主组合/.exec(declareText);
+      ok(!!cnt && declBtns.length === +cnt[1],
+        '定主弹窗列出全部可定主组合：标称 ' + (cnt ? cnt[1] : '?') +
+        ' 种，实际按钮 ' + declBtns.length + ' 个');
+      ok(declBtns.length > 0, '定主弹窗确实列出了可点的组合');
+      ok(declBtns.every((b) => ((b.querySelector('small') || {}).textContent || '').trim().length > 0),
+        '每个可定主组合都写明用了哪几张牌');
+      ok(!!$('btnRecDeclare'), '定主弹窗提供「推荐定主」按钮');
+      const disBtns = declBtns.filter((b) => b.disabled);
+      ok(disBtns.every((b) => /已被压过/.test(b.textContent)),
+        '压不过当前定主的组合一律置灰并标注「已被压过」（本窗置灰 ' + disBtns.length + ' 个）');
+      ok(declBtns.filter((b) => !b.disabled).every((b) => !/已被压过/.test(b.textContent)),
+        '可点的组合不会带「已被压过」标记');
+      console.log('    定主组合：共 ' + declBtns.length + ' 种，置灰 ' + disBtns.length +
+        ' 种，推荐「' + (($('btnRecDeclare') || {}).textContent || '无') + '」');
+      console.log('    定主弹窗：' + declareText.replace(/\s+/g, ' ').slice(0, 240));
+      // 用托管接管 → 关闭弹窗并继续
+      clickId('btnAuto');
+      await sleep(120);
+    }
+
+    let got2 = false;
+    const rd2 = Date.now() + 120000;
+    while (Date.now() < rd2) {
+      if (visible('modalDeclare')) { const b = $('btnPassDeclare'); if (b) b.click(); }
+      if (visible('modalKitty')) { const a = $('btnKittyAuto'); if (a) a.click(); await sleep(10); const c = $('btnKittyConfirm'); if (c) c.click(); }
+      if (visible('modalResult')) { got2 = true; break; }
+      await sleep(100);
+    }
+    ok(got2, '第二局打完并弹出结算窗口');
+    if (got2) {
+      const b2 = $('resultBody').textContent;
+      const kd = $('resultBody').querySelector('.kou-di');
+      ok(/抠底/.test(b2), '结算含「抠底」');
+      ok(/× 8/.test(b2), '结算显示倍数「× 8」');
+      ok(/拖拉机抠底/.test(b2), '结算显示末轮牌型「拖拉机抠底」');
+      ok(!/保底/.test(b2), '抠底分支不再显示「保底」');
+      ok(!!kd, '存在 .kou-di 高亮元素');
+      ok(!!kd && /^\+\d+$/.test(kd.textContent.trim()), '抠底加分文案 = +N，实际 ' + (kd ? kd.textContent : '无'));
+      console.log('    抠底摘要：' + b2.replace(/\s+/g, ' ').slice(0, 220));
+
+      // 你不是本局庄家（坐庄人是右家）→ 记牌不标注底牌
+      const cb2 = $('btnCounter');
+      if (cb2) cb2.click();
+      await sleep(30);
+      const sumEl2 = $('counterBody') && $('counterBody').querySelector('.cnt-summary');
+      const mm2 = /底牌\s*(\d+)/.exec((sumEl2 || {}).textContent || '');
+      ok(!!mm2 && +mm2[1] === 0,
+        '你不是本局庄家 → 记牌器不标注底牌，实际 ' + (mm2 ? mm2[1] : '无'));
+      if (visible('modalCounter')) {
+        const c2 = doc.querySelector('[data-close="modalCounter"]'); if (c2) c2.click();
+      }
+    }
+  }
+
+  /* ---------- 结算弹窗（抠底翻倍 / 升级文案）---------- */
+  section('无 JS 运行时错误');
+  ok(win.__errs.length === 0, '页面无未捕获错误：' + JSON.stringify(win.__errs));
+
+  console.log('\n' + (fail === 0 ? 'ALL DOM TESTS PASSED' : 'DOM TESTS FAILED') +
+    '  (' + pass + ' passed, ' + fail + ' failed)');
+  win.close();
+  process.exit(fail === 0 ? 0 : 1);
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -120,8 +120,9 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .seat-bottom { bottom: 10px; left: 50%; transform: translateX(-50%); }
 
 .seat-info {
-  display: flex; align-items: center; gap: 8px;
-  background: rgba(255,255,255,0.94); border-radius: 999px; padding: 4px 10px;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center;
+  max-width: 230px;
+  background: rgba(255,255,255,0.94); border-radius: 14px; padding: 4px 10px;
   box-shadow: var(--shadow-sm); font-size: 12px; font-weight: 600; color: var(--ink);
   white-space: nowrap;
 }
@@ -129,11 +130,12 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .seat-info .pcount {
   background: var(--bg-2); border-radius: 999px; padding: 1px 7px; font-size: 11px; color: var(--ink-soft);
 }
-.badge { font-size: 10px; padding: 1px 6px; border-radius: 6px; font-weight: 700; }
+.badge { font-size: 10px; padding: 1px 6px; border-radius: 6px; font-weight: 700; white-space: nowrap; }
 .badge-team-a { background: var(--team-a); color: #fff; }
 .badge-team-b { background: var(--team-b); color: #fff; }
 .badge-zhuang { background: var(--accent); color: #fff; }
-.badge-liang { background: var(--green); color: #fff; }
+/* 定主徽章：显示「谁定主 + 用哪几张牌」 */
+.badge-liang { background: var(--green); color: #fff; letter-spacing: .2px; }
 .badge-turn { background: var(--brand); color: #fff; animation: pulse 1.1s infinite; }
 
 @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:0.55;} }
@@ -238,6 +240,43 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .hand .card:hover { transform: translateY(-6px); }
 .hand .card.selected { transform: translateY(-14px); box-shadow: 0 8px 18px rgba(37,99,235,0.4); border-color: var(--brand); outline: 2px solid var(--brand); }
 
+/* ---------------- 成对 / 拖拉机 理牌提示 ---------------- */
+.grp-hint {
+  font-size: 12px; font-weight: 700; color: var(--ink-soft); white-space: nowrap;
+  background: var(--bg-2); border: 1px dashed var(--line); border-radius: 999px; padding: 4px 10px;
+}
+.grp-hint b { color: var(--ink); }
+
+/* 分组高亮：琥珀色=成对，紫色=拖拉机（inset 环不会盖住牌面文字） */
+.card.is-pair { box-shadow: var(--shadow-sm), inset 0 0 0 3px #f59e0b; }
+.card.is-tractor { box-shadow: var(--shadow-sm), inset 0 0 0 3px #7c3aed; }
+.hand .card.is-pair:hover { box-shadow: 0 6px 14px rgba(245,158,11,.45), inset 0 0 0 3px #f59e0b; }
+.hand .card.is-tractor:hover { box-shadow: 0 6px 14px rgba(124,58,237,.45), inset 0 0 0 3px #7c3aed; }
+.hand .card.is-pair.selected { box-shadow: 0 8px 18px rgba(37,99,235,0.4), inset 0 0 0 3px #f59e0b; }
+.hand .card.is-tractor.selected { box-shadow: 0 8px 18px rgba(37,99,235,0.4), inset 0 0 0 3px #7c3aed; }
+.card.grp { background: linear-gradient(180deg, rgba(255,255,255,0), rgba(255,255,255,0)); }
+
+/* 组标签：挂在每组第一张牌左下角 */
+.grp-tag {
+  position: absolute; left: 4px; bottom: 3px; z-index: 2;
+  font-style: normal; font-size: 10px; font-weight: 800; line-height: 1;
+  padding: 2px 5px; border-radius: 6px; color: #fff; background: #f59e0b;
+  pointer-events: none; box-shadow: 0 1px 3px rgba(0,0,0,.25);
+}
+.card.is-tractor .grp-tag { background: #7c3aed; }
+
+/* 出牌牌型标签 */
+.type-tag {
+  display: inline-block; font-size: 11px; font-weight: 800; line-height: 1.4;
+  padding: 2px 8px; border-radius: 999px; margin-left: 4px;
+  border: 1px solid transparent; vertical-align: middle;
+}
+.tt-single { background: #e5e7eb; color: #374151; border-color: #d1d5db; }
+.tt-pair { background: #fef3c7; color: #b45309; border-color: #fcd34d; }
+.tt-tractor { background: #ede9fe; color: #6d28d9; border-color: #c4b5fd; }
+.tt-none { background: #fee2e2; color: #b91c1c; border-color: #fca5a5; }
+.actionbar .recommend .type-tag { margin-left: 6px; }
+
 /* human hand slightly bigger */
 #handRow0 .card, #handRow2 .card { width: 58px; height: 83px; }
 
@@ -302,7 +341,8 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .modal-foot { display: flex; gap: 10px; justify-content: flex-end; padding: 12px 18px; border-top: 1px solid var(--line); }
 
 .declare-opts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
-.declare-opts .btn { font-size: 14px; }
+.declare-opts .btn { font-size: 14px; line-height: 1.35; text-align: center; }
+.declare-opts .btn small { display: block; font-size: 11px; font-weight: 600; opacity: .92; }
 
 table.score-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
 table.score-table th, table.score-table td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: center; }
@@ -313,6 +353,12 @@ table.score-table th { color: var(--ink-soft); font-weight: 600; }
 .rules-list { padding-left: 18px; }
 .rules-list li { margin-bottom: 7px; }
 .rules-note { background: var(--bg-2); border-radius: 10px; padding: 10px 12px; margin-top: 12px; font-size: 12.5px; color: var(--ink-soft); }
+/* 规则里的成对/拖拉机图例 */
+.lg-pair, .lg-tractor { font-weight: 800; padding: 1px 6px; border-radius: 6px; white-space: nowrap; }
+.lg-pair { color: #b45309; background: #fef3c7; box-shadow: inset 0 0 0 2px #f59e0b; }
+.lg-tractor { color: #6d28d9; background: #ede9fe; box-shadow: inset 0 0 0 2px #7c3aed; }
+/* 结算里的抠底翻倍结果 */
+.kou-di { color: #dc2626; font-size: 16px; }
 
 .modal-card.wide { width: min(780px, 100%); }
 .btn-xs { padding: 3px 8px; font-size: 11px; border-radius: 8px; }

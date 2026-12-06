@@ -38,8 +38,11 @@ for (var t = 0; t < sampleRounds; t++) {
   var round = new E.Round({ defendingTeam: t % 2, trumpRank: E.MIN_LEVEL, dealer: t % 4, rng: rnd });
   round.endDeclaring();
   var ks = round.kittySeat();
-  round.pickupKitty();
-  round.discardKitty(ks, Bots.botDiscardKitty(round.hands[ks], round.ctx(), 'medium'));
+  if (round.kittyFaceDown) round.skipKitty();   // 底牌暗置：不取不扣
+  else {
+    round.pickupKitty();
+    round.discardKitty(ks, Bots.botDiscardKitty(round.hands[ks], round.ctx(), 'medium'));
+  }
 
   var step = 0;
   while (round.phase === 'playing' && step < 400) {
@@ -77,8 +80,11 @@ strategies.forEach(function (s, i) {
   var r2 = new E.Round({ defendingTeam: i % 2, trumpRank: E.MIN_LEVEL, dealer: i, rng: rnd });
   r2.endDeclaring();
   var k2 = r2.kittySeat();
-  r2.pickupKitty();
-  r2.discardKitty(k2, Bots.botDiscardKitty(r2.hands[k2], r2.ctx(), 'hard'));
+  if (r2.kittyFaceDown) r2.skipKitty();          // 底牌暗置：不取不扣
+  else {
+    r2.pickupKitty();
+    r2.discardKitty(k2, Bots.botDiscardKitty(r2.hands[k2], r2.ctx(), 'hard'));
+  }
   var guard = 0;
   while (r2.phase === 'playing' && guard++ < 500) {
     var st = r2.turn;
@@ -88,8 +94,10 @@ strategies.forEach(function (s, i) {
   }
   var sum = r2.points[0] + r2.points[1];
   total += sum;
-  ok(r2.phase === 'scoring' && sum === 200,
-    '策略 ' + s + ' 打完整局，比分 ' + r2.points[0] + ':' + r2.points[1] + ' = ' + sum);
+  var expectedSum = E.TOTAL_POINTS - r2.kittyPoints + r2.kittyAwarded;
+  ok(r2.phase === 'scoring' && sum === expectedSum,
+    '策略 ' + s + ' 打完整局，比分 ' + r2.points[0] + ':' + r2.points[1] + ' = ' + sum +
+    '（期望 ' + expectedSum + '，抠底' + (r2.kouDi ? '×' + r2.kittyMultiplier : '否') + '）');
   ok(r2.order.length === 4, '策略 ' + s + ' 四家均已出完');
 });
 

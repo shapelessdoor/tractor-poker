@@ -12,11 +12,15 @@ function makeRng(seed) {
   return function () { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 }
 
-function runRound(defendingTeam, trumpRank, dealer, rng, difficulty) {
-  var r = new E.Round({ defendingTeam: defendingTeam, trumpRank: trumpRank, dealer: dealer, rng: rng });
+function runRound(defendingTeam, trumpRank, dealer, rng, difficulty, forceKitty) {
+  var r = new E.Round({
+    defendingTeam: defendingTeam, trumpRank: trumpRank, dealer: dealer, rng: rng,
+    // 强制底牌分的用例必须走「取底牌」路径，否则无法验证抠底翻倍
+    kittyFaceDown: forceKitty != null ? false : undefined
+  });
   var ctx0 = function () { return r.ctx(); };
 
-  // ---- 亮主 ----
+  // ---- 定主 ----
   var order = [];
   for (var i = 1; i <= 4; i++) order.push((dealer + i) % 4);
   order.forEach(function (seat) {
@@ -28,15 +32,36 @@ function runRound(defendingTeam, trumpRank, dealer, rng, difficulty) {
 
   // ---- 底牌 ----
   var ks = r.kittySeat();
-  r.pickupKitty();
-  var hand33 = r.hands[ks];
-  assert(hand33.length === 33, 'kitty pickup => 33 cards, got ' + hand33.length);
-  var discard = Bots.botDiscardKitty(hand33, r.ctx(), difficulty);
-  assert(discard.length === 8, 'discard 8');
-  var ok = r.discardKitty(ks, discard);
-  assert(ok, 'discardKitty ok');
-  assert(r.hands[ks].length === 25, 'back to 25');
-  assert(r.phase === 'playing', 'playing phase');
+  var origKitty; // 真正不在桌面上的底牌分
+
+  if (r.kittyFaceDown) {
+    // 底牌暗置：坐庄人的对家无定主资格 → 庄家不能拿和看底牌
+    assert(r.pickupKitty() === false, '暗置时 pickupKitty 必须失败');
+    assert(r.discardKitty(ks, []) === false, '暗置时 discardKitty 必须失败');
+    assert(r.skipKitty(), 'skipKitty ok');
+    assert(r.phase === 'playing', '暗置后直接进入出牌, got ' + r.phase);
+    assert(r.turn === ks, '暗置时由坐庄人先出, got ' + r.turn);
+    assert(r.hands[ks].length === 25, '暗置时手牌仍 25, got ' + r.hands[ks].length);
+    assert(r.kittyAwarded === 0 && r.kittyMultiplier === 1 && r.kouDi === false,
+      '暗置时 底牌不计入 / 不翻倍 / 不抠底');
+    assert(r.discarded.length === 0, '暗置时没有扣下的底牌');
+    origKitty = r.kittyPoints;                   // 整副底牌的分（均不入局）
+    r._tableBase = E.TOTAL_POINTS - origKitty;
+  } else {
+    assert(r.pickupKitty(), 'pickupKitty ok');
+    var hand33 = r.hands[ks];
+    assert(hand33.length === 33, 'kitty pickup => 33 cards, got ' + hand33.length);
+    var discard = Bots.botDiscardKitty(hand33, r.ctx(), difficulty);
+    assert(discard.length === 8, 'discard 8');
+    var ok = r.discardKitty(ks, discard);
+    assert(ok, 'discardKitty ok');
+    assert(r.turn === ks, '扣完底牌由坐庄人先出, got ' + r.turn);
+    origKitty = r.kittyPoints;                   // 真正被埋掉的底牌分
+    if (forceKitty != null) r.kittyPoints = forceKitty; // 强制底牌含分，用来验证抠底翻倍
+    r._tableBase = E.TOTAL_POINTS - origKitty;   // 桌面上（非底牌）产生的总分
+    assert(r.hands[ks].length === 25, 'back to 25');
+    assert(r.phase === 'playing', 'playing phase');
+  }
 
   // ---- 出牌 ----
   var memory = { played: [] };
@@ -61,7 +86,25 @@ function runRound(defendingTeam, trumpRank, dealer, rng, difficulty) {
   assert(r.trickIndex >= 1, 'at least one trick, got ' + r.trickIndex);
 
   var totalPoints = r.points[0] + r.points[1];
-  assert(totalPoints === E.TOTAL_POINTS, 'points conserved ==200, got ' + totalPoints + ' ' + JSON.stringify(r.points));
+  // 桌面分 + 底牌计入（闲家抠底时按末轮最大牌型翻倍），故总分可能 > 200
+  var expected = r._tableBase + r.kittyAwarded;
+  assert(totalPoints === expected,
+    'points = 桌面分 + 底牌计入, got ' + totalPoints + ' expected ' + expected + ' ' + JSON.stringify(r.points));
+  assert(r.kittyMultiplier >= 1 && r.kittyMultiplier <= 32, 'kittyMultiplier in [1,32], got ' + r.kittyMultiplier);
+  if (r.kittyFaceDown) {
+    assert(r.kittyAwarded === 0, '暗置时 kittyAwarded = 0, got ' + r.kittyAwarded);
+    assert(r.kouDi === false, '暗置时 kouDi = false');
+  } else {
+    assert(r.kittyAwarded === r.kittyPoints * r.kittyMultiplier, 'kittyAwarded = kittyPoints × multiplier');
+    if (r.kouDi) assert(r.kittyMultiplier >= 2, '抠底时倍数至少 ×2, got ' + r.kittyMultiplier);
+    else assert(r.kittyMultiplier === 1, '保底(庄家赢末轮)必须 ×1, got ' + r.kittyMultiplier);
+    assert(r.kouDi === (E.teamOf(r.lastTrickWinner) !== r.defendingTeam), 'kouDi = 末轮赢家不是坐庄方');
+  }
+  if (r.kittyPoints > 0) {
+    console.log('    ' + (r.kittyFaceDown ? '底牌暗置' : '抠底') + ':',
+      r.kittyFaceDown ? '不入局' : (r.kouDi ? '是' : '否(保底)'), '×' + r.kittyMultiplier,
+      '底牌', r.kittyPoints, '→ 计入', r.kittyAwarded, '末轮牌型', r.lastTrickType);
+  }
 
   return r;
 }
@@ -72,6 +115,100 @@ function runRound(defendingTeam, trumpRank, dealer, rng, difficulty) {
   console.log('round ok [' + diff + '] points=', r.points, 'order=', r.order,
     'trumpSuit=', r.trumpSuit, 'declarer=', r.declarerSeat, 'kittyPts=', r.kittyPoints);
 });
+
+// ---- 抠底翻倍：强制底牌含 30 分，跑多局验证倍数与保底/抠底两条分支 ----
+console.log('\n抠底翻倍（强制底牌 30 分）：');
+var sawKou = false, sawBao = false, sawMult = {}, sawTypes = {};
+for (var si = 0; si < 40; si++) {
+  var kr = runRound(si % 2, 3, si % 4, makeRng(1000 + si), 'hard', 30);
+  if (kr.kouDi) { sawKou = true; sawMult[kr.kittyMultiplier] = true; sawTypes[kr.lastTrickType] = true; }
+  else { sawBao = true; assert(kr.kittyMultiplier === 1 && kr.kittyAwarded === 30, '保底必须 ×1、计入 30'); }
+  assert(kr.points[0] + kr.points[1] === kr._tableBase + kr.kittyAwarded,
+    '强制底牌 30 时总分应为 桌面分+计入，got ' + (kr.points[0] + kr.points[1]) +
+    ' 期望 ' + (kr._tableBase + kr.kittyAwarded));
+}
+assert(sawKou, '40 局中应出现过闲家抠底');
+assert(sawBao, '40 局中应出现过庄家保底');
+assert(Object.keys(sawMult).some(function (k) { return [2, 4, 8, 16, 32].indexOf(+k) !== -1; }),
+  '抠底倍数应落在 {2,4,8,16,32}，got ' + Object.keys(sawMult).join(','));
+console.log('  抠底倍数出现：', Object.keys(sawMult).sort().join(', ') || '无',
+  '| 末轮牌型：', Object.keys(sawTypes).join(', ') || '无');
+
+// ---- 末轮抠底：确定性构造（单张/对子/拖拉机 × 抠底/保底）----
+var _tid = 0;
+function S(rk) { return { id: 'S' + rk + '_' + (_tid++), suit: 'S', rank: rk, joker: null, deck: 0 }; }
+
+// 用4 手剧本牌直接打完“最后一圈”，验证倍数与计分
+function playLastTrick(defendingTeam, kitty, plays) {
+  var r = new E.Round({ defendingTeam: defendingTeam, trumpRank: 3, dealer: 0, rng: makeRng(4242), kittyFaceDown: false });
+  r.endDeclaring();                       // 无人定主 → 无主(NT)
+  r.pickupKitty();
+  var ks = r.kittySeat();
+  r.discardKitty(ks, Bots.botDiscardKitty(r.hands[ks], r.ctx(), 'hard'));
+  r.kittyPoints = kitty;
+  r.hands = plays.map(function (p) { return p.slice(); });
+  r.trickPlays = [];
+  r.order = [];
+  r.turn = 0;
+  for (var i = 0; i < 4; i++) {
+    var res = r.play(i, r.hands[i].slice());
+    assert(res.ok, '末轮出牌应合法: ' + (res.reason || '') + ' seat ' + i);
+  }
+  assert(r.phase === 'scoring', '末轮后进入结算');
+  assert(r.order.length === 4, '四家均出完');
+  var trickPts = 0;
+  plays.forEach(function (p) { p.forEach(function (c) { trickPts += E.pointValue(c); }); });
+  assert(r.points[0] + r.points[1] === trickPts + r.kittyAwarded,
+    '总分 = 本轮分 + 底牌计入, got ' + (r.points[0] + r.points[1]) +
+    ' 期望 ' + (trickPts + r.kittyAwarded));
+  r._trickPts = trickPts;
+  return r;
+}
+
+// (1) 闲家抠底 · 单张 → ×2（seat1 = 闲家赢）
+var k1 = playLastTrick(0, 40, [[S(4)], [S(14)], [S(5)], [S(6)]]);
+assert(k1.kouDi && k1.kittyMultiplier === 2 && k1.kittyAwarded === 80,
+  '单张抠底 ×2, got kouDi=' + k1.kouDi + ' ×' + k1.kittyMultiplier);
+assert(k1.lastTrickType === 'single', '末轮最大牌型 single, got ' + k1.lastTrickType);
+assert(k1.points[0] === 0 && k1.points[1] === k1._trickPts + 80,
+  '分全部归闲家, got ' + JSON.stringify(k1.points));
+
+// (2) 闲家抠底 · 对子 → ×4
+var k2 = playLastTrick(0, 40, [
+  [S(4), S(4)], [S(14), S(14)], [S(5), S(5)], [S(6), S(6)]
+]);
+assert(k2.kouDi && k2.kittyMultiplier === 4 && k2.kittyAwarded === 160,
+  '对子抠底 ×4, got ×' + k2.kittyMultiplier);
+assert(k2.lastTrickType === 'pair', '末轮最大牌型 pair, got ' + k2.lastTrickType);
+
+// (3) 闲家抠底 · 2连对拖拉机 → ×8
+var k3 = playLastTrick(0, 40, [
+  [S(4), S(4), S(5), S(5)],
+  [S(14), S(14), S(13), S(13)],
+  [S(12), S(12), S(11), S(11)],
+  [S(10), S(10), S(9), S(9)]
+]);
+assert(k3.kouDi && k3.kittyMultiplier === 8 && k3.kittyAwarded === 320,
+  '2连对拖拉机抠底 ×8, got ×' + k3.kittyMultiplier);
+assert(k3.lastTrickType === 'tractor', '末轮最大牌型 tractor, got ' + k3.lastTrickType);
+assert(k3.points[1] === k3._trickPts + 320, '闲家得分 = 本轮 + 320, got ' + JSON.stringify(k3.points));
+
+// (4) 庄家保底 · 单张 → ×1
+var k4 = playLastTrick(0, 40, [[S(14)], [S(4)], [S(5)], [S(6)]]);
+assert(!k4.kouDi && k4.kittyMultiplier === 1 && k4.kittyAwarded === 40,
+  '保底必须 ×1, got kouDi=' + k4.kouDi + ' ×' + k4.kittyMultiplier);
+assert(k4.points[0] === k4._trickPts + 40 && k4.points[1] === 0, '保底分数归庄家');
+
+// (5) 庄家保底 · 拖拉机领出 → 仍 ×1
+var k5 = playLastTrick(0, 40, [
+  [S(14), S(14), S(13), S(13)],
+  [S(12), S(12), S(11), S(11)],
+  [S(10), S(10), S(9), S(9)],
+  [S(8), S(8), S(7), S(7)]
+]);
+assert(!k5.kouDi && k5.kittyMultiplier === 1 && k5.kittyAwarded === 40,
+  '庄家拖拉机保底仍 ×1, got ×' + k5.kittyMultiplier);
+console.log('末轮抠底确定性用例 OK（单张×2 / 对子×4 / 拖拉机×8 / 保底×1）');
 
 // 升级逻辑单测
 var lv = { 0: 3, 1: 3 };

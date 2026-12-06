@@ -5,7 +5,7 @@
  * 纯逻辑，无 DOM 依赖。UMD。
  *
  * 机器人在三个决策点使用启发式：
- *  1) 亮主 botDeclare
+ *  1) 定主 botDeclare
  *  2) 扣底牌 botDiscardKitty
  *  3) 出牌   botChoosePlay
  * 难度越高，规则越精细（记牌、保主、喂分、控分等）。
@@ -20,7 +20,7 @@
   'use strict';
 
   var DIFFICULTIES = [
-    { id: 'easy', name: '简单', desc: '随机出牌，较少亮主' },
+    { id: 'easy', name: '简单', desc: '随机出牌，较少定主' },
     { id: 'medium', name: '中等', desc: '会跟牌、会压牌、会喂分' },
     { id: 'hard', name: '困难', desc: '记牌、保主、控分、抢分' }
   ];
@@ -41,21 +41,21 @@
   function totalLength(cards) { return cards.length; }
 
   // ------------------------------------------------------------------
-  // 1) 亮主
+  // 1) 定主（资格由 E.possibleDeclarations 把关：须同时有 王/2/级数牌）
   // ------------------------------------------------------------------
   function botDeclare(hand, trumpRank, currentBest, difficulty, seat, defendingTeam) {
     var options = E.possibleDeclarations(hand, trumpRank);
     var usable = options.filter(function (o) {
       return !currentBest || o.strength > currentBest.strength;
     });
-    // 不要覆盖自己队友刚才的同等/更强亮主
+    // 不要覆盖自己队友刚才的同等/更强定主
     if (currentBest && currentBest.seat != null && E.teamOf(currentBest.seat) === E.teamOf(seat)) {
       usable = options.filter(function (o) { return o.strength > currentBest.strength; });
     }
     if (!usable.length) return null;
 
     if (difficulty === 'easy') {
-      // 30% 概率亮主，随机选
+      // 30% 概率定主，随机选
       if (Math.random() < 0.3) return pick(usable);
       return null;
     }
@@ -72,7 +72,7 @@
         }
         if (score > bestScore) { bestScore = score; best = o; }
       });
-      // 弱手不强行亮主（除非能压过当前）
+      // 弱手不强行定主（除非能压过当前）
       if (bestScore < 12 && !currentBest) return null;
       return best;
     }
