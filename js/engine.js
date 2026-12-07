@@ -9,10 +9,15 @@
  *  - 双副牌 108 张（含 4 张王），4 人两两组队（0&2 vs 1&3）。
  *  - 每人 25 张，底牌 8 张。每队各有自己的“级牌”等级（起始 3，2 为常主不参与级数）。
  *  - 本局“级牌”等级(trumpRank) = 坐庄队(defendingTeam) 的级牌等级。
- *  - 定主：坐庄人(zhuangSeat)不能定主，其余三人都可以；且须同时持有王/2/级数牌三者，
- *    再用级牌定主花色，或用王定“无主”(NT)（2 不参与定主）。底牌始终归坐庄人取。
- *  - 底牌暗置：坐庄人的**对家**没有定主资格时，庄家不能拿和看底牌 ——
- *    整副底牌整局暗置（不取不扣、分数不入局），到牌局结束才翻开展示。
+ *  - 定主（=亮主）：**只有两种形式** —— 形式一 = 王+2+**一张**级数牌；
+ *    形式二 = 王+2+**同花色两张**级数牌（对）。资格须同时持有王/2/级数牌三者
+ *    （2 不参与定主）。形式二可压过形式一，一旦用形式二定下则无人能改；
+ *    不再提供“用王定无主”，无主只在无人定主时产生。底牌始终归坐庄人取。
+ *  - 第一局坐庄：第一局发牌时还没有“庄”，四人都可定主；定主结束后，
+ *    **定主者的对家挂“庄”**（其所在队 = 坐庄方），无人定主则随机选一人挂庄。
+ *  - 底牌暗置：**无人定主（无主局）时庄家不能拿和看底牌** —— 整副底牌整局
+ *    暗置（不取不扣、分数不入局），到牌局结束才翻开展示。**只要有人定主
+ *    （无论坐庄方还是对方），庄家一定取得到底牌。**
  *  - 首出：每局开始由**坐庄人**第一个出牌。
  *  - 常主：所有 2 永远是主牌（常主），大小位于级牌之下、A 之上（主2 > 副2）。
  *  - 主牌 trump 判定：王 > 级牌(主花色级牌最大) > 常主2 > 主花色普通牌 > 副牌；
@@ -550,19 +555,21 @@
     return { joker: joker, two: two, level: level, ok: joker > 0 && two > 0 && level > 0 };
   }
 
-  // 返回玩家当前可做的定主选项 [{trumpSuit, noTrump, strength, label, cards}]
-  //   cards = 本次定主**实际用到的牌**（级牌 1/2 张，或王 1/2 张）
-  // 不满足「同时拥有 王/2/级数牌」时返回空数组（不能定主）
+  /*
+   * 定主**只有两种形式**（资格仍须同时持有 王 / 2 / 级数牌）：
+   *   形式一：王 + 2 + **一张**级数牌              → strength 1
+   *   形式二：王 + 2 + **同花色两张**级数牌（对）  → strength 2
+   * 形式二可以压过形式一；一旦出现形式二，他人**无法再改定主**。
+   * 不再提供「用王亮无主」的选项 —— 无主只在**无人定主**时产生。
+   * 返回 [{trumpSuit, noTrump, strength, label, cards}]，cards = 实际用到的级牌。
+   */
   function possibleDeclarations(hand, trumpRank) {
     if (!declarationRequirement(hand, trumpRank).ok) return [];
 
     var opts = [];
     var levelBySuit = { S: [], H: [], D: [], C: [] };
-    var smallJokers = [], bigJokers = [];
     hand.forEach(function (c) {
-      if (c.joker === 'SJ') smallJokers.push(c);
-      else if (c.joker === 'BJ') bigJokers.push(c);
-      else if (c.rank === trumpRank) levelBySuit[c.suit].push(c);
+      if (!c.joker && c.rank === trumpRank) levelBySuit[c.suit].push(c);
     });
 
     SUITS.forEach(function (s) {
@@ -570,22 +577,18 @@
       if (lv.length >= 1) {
         opts.push({
           trumpSuit: s, noTrump: false, strength: 1,
-          label: '亮 ' + SUIT_SYMBOL[s] + rankLabel(trumpRank),
+          label: '单张 ' + SUIT_SYMBOL[s] + rankLabel(trumpRank),
           cards: [lv[0]]
         });
       }
       if (lv.length >= 2) {
         opts.push({
           trumpSuit: s, noTrump: false, strength: 2,
-          label: '亮对 ' + SUIT_SYMBOL[s] + rankLabel(trumpRank),
+          label: '对 ' + SUIT_SYMBOL[s] + rankLabel(trumpRank),
           cards: [lv[0], lv[1]]
         });
       }
     });
-    if (smallJokers.length >= 1) opts.push({ trumpSuit: null, noTrump: true, strength: 3, label: '小王·无主', cards: [smallJokers[0]] });
-    if (smallJokers.length >= 2) opts.push({ trumpSuit: null, noTrump: true, strength: 4, label: '对小王·无主', cards: [smallJokers[0], smallJokers[1]] });
-    if (bigJokers.length >= 1) opts.push({ trumpSuit: null, noTrump: true, strength: 5, label: '大王·无主', cards: [bigJokers[0]] });
-    if (bigJokers.length >= 2) opts.push({ trumpSuit: null, noTrump: true, strength: 6, label: '对大王·无主', cards: [bigJokers[0], bigJokers[1]] });
 
     opts.sort(function (a, b) { return a.strength - b.strength; });
     return opts;
@@ -680,6 +683,16 @@
     this.dealer = ((dz % 4) + 4) % 4;
     this.rng = opts.rng || Math.random;
 
+    /*
+     * 第一局坐庄：`determineZhuang` 时本局还没有「庄」——
+     * 定主阶段四人都可以定主，定主结束后才由**定主者的对家**挂「庄」
+     * （无人定主则随机选一人）。因此 `_zhuangSeat` 暂为 null，
+     * 底牌是否暗置也要等定主结束才能判定。
+     */
+    this.determineZhuang = !!opts.determineZhuang;
+    this._zhuangSeat = null;
+    this._forceKittyFaceDown = opts.kittyFaceDown; // 测试用强制值
+
     this.trumpSuit = null;      // null = 无主(NT)
     this.noTrump = true;
     this.declarerSeat = null;   // 定主者；null = 无人定主
@@ -709,17 +722,28 @@
     this._deal();
 
     /*
-     * 底牌是否暗置：坐庄人的**对家**没有定主资格（缺王/2/级数牌）时，
-     * 庄家不能拿和看底牌 —— 整副底牌整局保持暗置，不取不扣、分数不入局，
-     * 到牌局结束才翻开展示。可由 opts.kittyFaceDown 强制（测试用）。
+     * 底牌是否暗置：**无人定主（无主局）→ 庄家一律不能拿和看底牌**；
+     * 只要有人定主（无论坐庄方还是对方），庄家一定取得到底牌。
+     * 由于要等定主结果出来才能判定，真正的计算统一放在 endDeclaring() 里；
+     * 这里只落实 opts.kittyFaceDown 的强制值（测试用）。
      */
-    this.kittyFaceDown = opts.kittyFaceDown != null
-      ? !!opts.kittyFaceDown
-      : !declarationRequirement(this.hands[partnerOf(this.zhuangSeat())], this.trumpRank).ok;
-    if (this.kittyFaceDown) {
-      this.kittyPoints = sumPoints(this.kittyOriginal); // 底牌原始分 = 整副底牌
+    if (this._forceKittyFaceDown != null) {
+      this.kittyFaceDown = !!this._forceKittyFaceDown;
+      if (this.kittyFaceDown) {
+        this.kittyPoints = sumPoints(this.kittyOriginal); // 底牌原始分 = 整副底牌
+      }
     }
   }
+
+  /*
+   * 底牌是否暗置：**无人定主 → 一律暗置**；有人定主 → 一定可取。
+   * 不再看坐庄人的对家有没有定主资格。可由 opts.kittyFaceDown 强制（测试用）。
+   * 须在 endDeclaring() 之后调用（那时才知道本局有没有人定主）。
+   */
+  Round.prototype._computeKittyFaceDown = function () {
+    if (this._forceKittyFaceDown != null) return !!this._forceKittyFaceDown;
+    return this.declarerSeat == null;
+  };
 
   Round.prototype._deal = function () {
     var deck = shuffle(buildDeck(), this.rng);
@@ -736,7 +760,8 @@
     // 手牌排序
     for (var s = 0; s < 4; s++) sortHand(this.hands[s], this.ctx());
     this.phase = 'declaring';
-    this.turn = this.zhuangSeat();   // 每局开始由坐庄人第一个出牌（扣完底牌后仍保持）
+    // 每局开始由坐庄人第一个出牌（扣完底牌后仍保持）；第一局尚未选出庄 → null
+    this.turn = this.determineZhuang ? null : this.zhuangSeat();
     this.leadSeat = this.turn;
     this.emit('deal', {});
   };
@@ -762,8 +787,11 @@
   /*
    * 本局「庄」（坐庄人）：坐庄队里负责取底牌、挂「庄」徽章的那一位。
    * 必须落在坐庄队内——若传入的 dealer 不在坐庄队，则顺延到其下一位。
+   * 第一局（determineZhuang）：定主结束前返回 null（还没有庄）。
    */
   Round.prototype.zhuangSeat = function () {
+    if (this._zhuangSeat != null) return this._zhuangSeat;
+    if (this.determineZhuang) return null;
     var d = this.dealer;
     if (typeof d !== 'number' || !isFinite(d) || d < 0 || d > 3) d = 0;
     d = Math.floor(d);
@@ -771,6 +799,8 @@
   };
 
   Round.prototype.canDeclare = function (seat) {
+    // 第一局：还没有「庄」，四个人都可以定主
+    if (this.determineZhuang && this._zhuangSeat == null) return true;
     // 坐庄人不能定主，其余三人都可以
     return seat !== this.zhuangSeat();
   };
@@ -796,11 +826,29 @@
   // 结束定主阶段 -> 底牌
   Round.prototype.endDeclaring = function () {
     if (this.phase !== 'declaring') return;
+
+    /*
+     * 第一局坐庄的选定：谁成功定主（如有改定，以改定为准），
+     * **谁的对家挂「庄」**，其所在队即为坐庄方；
+     * 如果无人定主，则随机选一人挂「庄」。
+     */
+    if (this.determineZhuang && this._zhuangSeat == null) {
+      var zs = this.declarerSeat != null
+        ? partnerOf(this.declarerSeat)
+        : Math.floor(this.rng() * 4) % 4;
+      this._zhuangSeat = zs;
+      this.defendingTeam = teamOf(zs);
+    }
+
     if (this.declarerSeat == null) {
       // 无人定主：无主(NT)；declarerSeat 保持 null（界面显示「无人」）
       this.trumpSuit = null;
       this.noTrump = true;
     }
+
+    // 底牌是否暗置：**无人定主 → 一律暗置**；有人定主（含对方定主）→ 一定可取
+    this.kittyFaceDown = this._computeKittyFaceDown();
+    this.kittyPoints = this.kittyFaceDown ? sumPoints(this.kittyOriginal) : 0;
     this.phase = 'kitty';
     // 重新排序（主牌已定）
     for (var s = 0; s < 4; s++) sortHand(this.hands[s], this.ctx());
@@ -819,9 +867,10 @@
     return this.zhuangSeat();
   };
 
-  // 本局坐庄人的对家（决定底牌是否暗置）
+  // 本局坐庄人的对家（定主权限、界面展示用）
   Round.prototype.zhuangPartner = function () {
-    return partnerOf(this.zhuangSeat());
+    var z = this.zhuangSeat();
+    return z == null ? null : partnerOf(z);
   };
 
   // 取底牌（并入手牌，共 33 张）；底牌暗置时不可取
@@ -837,7 +886,7 @@
   };
 
   /*
-   * 底牌暗置：坐庄人的对家无定主资格 → 不取、不扣，整副底牌保持暗置，
+   * 底牌暗置：**无人定主（无主局）** → 不取、不扣，整副底牌保持暗置，
    * 直接进入出牌阶段（由坐庄人先出）。
    */
   Round.prototype.skipKitty = function () {

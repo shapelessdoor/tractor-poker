@@ -61,15 +61,11 @@
     }
 
     if (difficulty === 'hard') {
-      // 评估花色强度：级牌 + 主花色张数 + 大牌
+      // 评估花色强度：级牌 + 主花色张数 + 大牌（定主只有级牌两种形式，无 NT 选项）
       var best = null, bestScore = -1;
       usable.forEach(function (o) {
         var score = o.strength * 10;
-        if (!o.noTrump && o.trumpSuit) {
-          score += suitStrength(hand, o.trumpSuit, trumpRank);
-        } else if (o.noTrump) {
-          score += jokerStrength(hand) * 3;
-        }
+        if (o.trumpSuit) score += suitStrength(hand, o.trumpSuit, trumpRank);
         if (score > bestScore) { bestScore = score; best = o; }
       });
       // 弱手不强行定主（除非能压过当前）
@@ -92,12 +88,6 @@
       else if (c.rank >= 11) score += 1;    // J/Q
     });
     return score;
-  }
-
-  function jokerStrength(hand) {
-    var n = 0;
-    hand.forEach(function (c) { if (c.joker) n++; });
-    return n;
   }
 
   // ------------------------------------------------------------------

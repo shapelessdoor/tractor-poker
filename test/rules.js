@@ -110,7 +110,7 @@ assert(E.pointValue(card('S', 14)) === 0, 'A=0');
 assert(E.pointValue(joker('BJ')) === 0, '王=0');
 console.log('分牌 OK');
 
-// ---- 定主（亮主）资格与选项 ----
+// ---- 定主（亮主）资格与选项：只有两种形式 ----
 // 资格：必须同时持有 王 / 2 / 级数牌 三者
 var declHand = [card('S', 5), card('S', 5), card('H', 5), card('D', 2), joker('SJ'), joker('BJ')];
 var req = E.declarationRequirement(declHand, 5);
@@ -120,21 +120,28 @@ assert(req.joker === 2 && req.two === 1 && req.level === 3, '资格计数正确�
 var opts = E.possibleDeclarations(declHand, 5);
 function has(label) { return opts.some(function (o) { return o.label === label; }); }
 assert(opts.length > 0, '有资格时给出定主选项');
-assert(has('亮 ♠5'), '亮黑桃5');
-assert(has('亮 ♥5'), '亮红桃5');
-assert(has('亮对 ♠5'), '亮对黑桃5');
-assert(opts.some(function (o) { return o.noTrump && o.strength === 3; }), '小王无主');
-assert(opts.some(function (o) { return o.noTrump && o.strength === 5; }), '大王无主');
+// 形式一：王 + 2 + 一张级数牌（每个有级牌的花色各一项）
+assert(has('单张 ♠5'), '形式一：单张 ♠5');
+assert(has('单张 ♥5'), '形式一：单张 ♥5');
+// 形式二：王 + 2 + 同花色两张级数牌（♠ 有两张 → 只有 ♠ 有“对”）
+assert(has('对 ♠5'), '形式二：对 ♠5');
+assert(!has('对 ♥5'), '♥ 只有一张级牌，给不出“对”');
+// 只有两种形式：强度只允许 1 / 2，且**不再有“用王定无主”**
+assert(opts.every(function (o) { return o.strength === 1 || o.strength === 2; }),
+  '只有两种形式（strength 1 / 2），got ' + JSON.stringify(opts.map(function (o) { return o.strength; })));
+assert(opts.every(function (o) { return o.noTrump === false; }), '没有 NT（无主）选项');
+assert(!opts.some(function (o) { return opts.some(function (p) { return p.noTrump; }); }), '任何选项都不是无主');
 // 每个选项都带「用哪几张牌定的主」
 assert(opts.every(function (o) { return Array.isArray(o.cards) && o.cards.length >= 1 && o.cards.length <= 2; }),
   '每个选项都带 cards（1~2 张）');
-assert(opts.filter(function (o) { return !o.noTrump && o.strength === 1; })
-  .every(function (o) { return o.cards[0].rank === 5; }), '亮花色用的是级牌');
-assert(opts.filter(function (o) { return o.noTrump; })
-  .every(function (o) { return o.cards.every(function (c) { return !!c.joker; }); }), '无主用的是王');
-assert(opts.filter(function (o) { return o.strength === 2 || o.strength === 4 || o.strength === 6; })
-  .every(function (o) { return o.cards.length === 2; }), '对子定主用 2 张');
-console.log('定主资格 + 选项 OK');
+assert(opts.every(function (o) { return o.cards.every(function (c) { return !c.joker; }); }),
+  '定主用的是级牌，不是王');
+assert(opts.filter(function (o) { return o.strength === 1; })
+  .every(function (o) { return o.cards.length === 1 && o.cards[0].rank === 5; }), '形式一 = 1 张级牌');
+assert(opts.filter(function (o) { return o.strength === 2; })
+  .every(function (o) { return o.cards.length === 2 && o.cards.every(function (c) { return c.rank === 5 && c.suit === o.trumpSuit; }); }),
+  '形式二 = 同花色 2 张级牌');
+console.log('定主两种形式 OK');
 
 // ---- 缺一不可：王 / 2 / 级数牌 ----
 var base = [card('S', 5), card('H', 5), card('D', 2), joker('BJ')];
@@ -175,17 +182,96 @@ console.log('坐庄人 / 定主权限 OK');
 // ---- declare() 本身把关：资格不足直接拒绝 ----
 var dr = new E.Round({ defendingTeam: 0, trumpRank: 5, dealer: 0 });
 dr.hands[1] = [card('S', 5), card('H', 5), card('D', 7)];   // 缺王、缺 2
-var fakeDecl = { trumpSuit: 'S', noTrump: false, strength: 1, label: '亮 ♠5', cards: [dr.hands[1][0]] };
+var fakeDecl = { trumpSuit: 'S', noTrump: false, strength: 1, label: '单张 ♠5', cards: [dr.hands[1][0]] };
 assert(dr.canDeclare(1) === true, '1 号位不是坐庄人，可以被问是否定主');
 assert(dr.declare(1, fakeDecl) === false, '缺王/缺2 → declare() 拒绝');
 assert(dr.declarerSeat === null, '资格不足不会被记成定主者');
 assert(dr.phase === 'declaring', '仍在定主阶段');
 dr.hands[1] = [card('S', 5), card('D', 2), joker('BJ')];     // 王 + 2 + 级牌 齐
-var okDecl = dr.declare(1, { trumpSuit: 'S', noTrump: false, strength: 1, label: '亮 ♠5', cards: [dr.hands[1][0]] });
+var okDecl = dr.declare(1, { trumpSuit: 'S', noTrump: false, strength: 1, label: '单张 ♠5', cards: [dr.hands[1][0]] });
 assert(okDecl === true, '三者齐 → declare() 接受');
 assert(dr.declarerSeat === 1, '记下定主者 = 1 号位');
 assert(dr.trumpSuit === 'S' && dr.noTrump === false, '主花色 = 黑桃');
 console.log('declare 资格把关 OK');
+
+// ---- 压制关系：形式二 > 形式一；形式一不能互改；形式二锁死 ----
+function declOptsFor(hand) { return E.possibleDeclarations(hand, 5); }
+var lr = new E.Round({ defendingTeam: 0, trumpRank: 5, dealer: 0 });
+// 座位 0 = 坐庄人（不能定主）
+lr.hands[1] = [card('S', 5), card('D', 2), joker('BJ')];                    // 只有「单张 ♠5」
+lr.hands[2] = [card('H', 5), card('H', 5), card('D', 2), joker('SJ')];      // 有「对 ♥5」
+lr.hands[3] = [card('S', 5), card('S', 5), card('D', 2), joker('BJ')];      // 有「对 ♠5」
+
+var s1 = declOptsFor(lr.hands[1])[0];                       // 单张 ♠5 (strength 1)
+assert(s1.strength === 1, '座位1 = 形式一');
+assert(lr.declare(1, s1) === true, '形式一可以先定主');
+assert(lr.bestDeclaration.strength === 1 && lr.declarerSeat === 1, '记下形式一');
+
+// 形式一 不能改掉 形式一（不同花色也不行）
+var s3 = declOptsFor(lr.hands[1])[0];
+assert(lr.declare(1, s3) === false, '同强度不能自己改自己');
+lr.hands[3] = [card('H', 5), card('D', 2), joker('BJ')];
+var s3b = declOptsFor(lr.hands[3])[0];                       // 单张 ♥5 (strength 1)
+assert(s3b.strength === 1 && s3b.trumpSuit === 'H', '座位3 = 形式一(红桃)');
+assert(lr.declare(3, s3b) === false, '形式一不能改掉形式一（先亮者站住）');
+assert(lr.declarerSeat === 1 && lr.trumpSuit === 'S', '主花色仍是黑桃');
+
+// 形式二 可以压过 形式一
+lr.hands[2] = [card('H', 5), card('H', 5), card('D', 2), joker('SJ')];
+var p2 = declOptsFor(lr.hands[2]).filter(function (o) { return o.strength === 2; })[0];
+assert(p2 && p2.trumpSuit === 'H', '座位2 有「对 ♥5」');
+assert(lr.declare(2, p2) === true, '形式二可以压过形式一');
+assert(lr.declarerSeat === 2 && lr.trumpSuit === 'H', '改定主后：定主者=2、主花色=红桃');
+
+// 形式二 之后，任何声明都压不过（锁死）
+lr.hands[3] = [card('S', 5), card('S', 5), card('D', 2), joker('BJ')];
+var p3 = declOptsFor(lr.hands[3]).filter(function (o) { return o.strength === 2; })[0];
+assert(p3 && p3.strength === 2, '座位3 也有「对 ♠5」');
+assert(lr.declare(3, p3) === false, '形式二不能改形式二 → 他人无法改定主');
+lr.hands[1] = [card('S', 5), card('D', 2), joker('BJ')];
+assert(lr.declare(1, declOptsFor(lr.hands[1])[0]) === false, '形式一也压不过形式二');
+assert(lr.declarerSeat === 2 && lr.bestDeclaration.strength === 2, '最终定主 = 座位2 的形式二');
+console.log('定主压制 / 形式二锁死 OK');
+
+// ---- 第一局坐庄：由定主结果选定 ----
+// (1) 有人定主 → 定主者的对家挂「庄」，其所在队为坐庄方
+var or1 = new E.Round({ defendingTeam: 0, trumpRank: 3, dealer: 0, determineZhuang: true, rng: seeded(7) });
+assert(or1.zhuangSeat() === null, '第一局定主结束前还没有「庄」, got ' + or1.zhuangSeat());
+assert(or1.canDeclare(0) && or1.canDeclare(1) && or1.canDeclare(2) && or1.canDeclare(3),
+  '第一局四个人都可以定主');
+assert(or1.turn === null, '第一局尚未定庄 → turn 为空');
+or1.hands[3] = [card('S', 3), card('D', 2), joker('BJ')];   // 3 号位满足资格（单张 ♠3）
+var o1d = or1.declarationOptions(3)[0];
+assert(or1.declare(3, o1d) === true, '第一局 3 号位可以定主');
+or1.endDeclaring();
+assert(or1.declarerSeat === 3, '定主者 = 3 号位');
+assert(or1.zhuangSeat() === 1, '定主者(3)的对家(1)挂庄, got ' + or1.zhuangSeat());
+assert(or1.defendingTeam === 1, '坐庄方 = 定主者所在队（0 → 1）, got ' + or1.defendingTeam);
+assert(or1.kittySeat() === 1, '底牌归挂庄者取');
+assert(or1.zhuangPartner() === 3, '挂庄者的对家 = 定主者');
+assert(or1.kittyFaceDown === false, '定主者必有资格 → 第一局底牌不暗置');
+assert(or1.canDeclare(1) === false, '定主结束后 1 号位成为庄，不能再定主');
+
+// (2) 有改定主 → 以改定（更强）为准
+var or2 = new E.Round({ defendingTeam: 0, trumpRank: 3, dealer: 0, determineZhuang: true, rng: seeded(7) });
+or2.hands[1] = [card('S', 3), card('D', 2), joker('BJ')];                  // 形式一
+or2.hands[3] = [card('H', 3), card('H', 3), card('D', 2), joker('SJ')];    // 形式二（对 ♥3）
+assert(or2.declare(1, or2.declarationOptions(1)[0]) === true, '先由 1 号位形式一定主');
+assert(or2.declare(3, or2.declarationOptions(3).filter(function (o) { return o.strength === 2; })[0]) === true,
+  '3 号位用形式二改定主');
+or2.endDeclaring();
+assert(or2.declarerSeat === 3, '以改定为准 → 定主者 = 3');
+assert(or2.zhuangSeat() === 1, '改定后挂庄者 = 3 的对家(1), got ' + or2.zhuangSeat());
+
+// (3) 无人定主 → 随机选一人挂「庄」
+var or3 = new E.Round({ defendingTeam: 0, trumpRank: 3, dealer: 0, determineZhuang: true, rng: seeded(11) });
+or3.endDeclaring();
+var z3 = or3.zhuangSeat();
+assert(typeof z3 === 'number' && z3 >= 0 && z3 <= 3, '无人定主 → 随机选一人挂庄, got ' + z3);
+assert(or3.defendingTeam === E.teamOf(z3), '坐庄方 = 随机庄所在队, got ' + or3.defendingTeam);
+assert(or3.kittySeat() === z3, '随机庄取底牌');
+assert(or3.noTrump === true && or3.trumpSuit === null, '无人定主 → 无主(NT)');
+console.log('第一局坐庄选定 OK');
 
 // ---- 常主2 + 级数从3开始 ----
 assert(E.MIN_LEVEL === 3, '级数从3开始（2为常主不参与级数）, got ' + E.MIN_LEVEL);
@@ -214,7 +300,7 @@ assert(E.natRankIndex(2, 7) === -1, '2 不在自然序下标中');
 // 2 不参与定主（级数从3起，2不是级牌）
 var dHand = [card('S', 2), card('H', 2), card('S', 3), card('H', 3), joker('BJ')];
 var dopts = E.possibleDeclarations(dHand, 3);
-assert(dopts.some(function (o) { return o.label === '亮 ♠3'; }), '级牌3可亮');
+assert(dopts.some(function (o) { return o.label === '单张 ♠3'; }), '级牌3可亮');
 assert(dopts.every(function (o) { return o.label.indexOf('2') === -1; }), '常主2不参与定主');
 // 2 不能与 A 组成拖拉机（2为常主，不在自然序）
 assert(!E.isTractor([card('S', 2), card('S', 2), card('S', 14), card('S', 14)], ctxC), '常主2对不能与A成拖拉机');
@@ -322,51 +408,82 @@ assert(advFor(85, [1, 3, 0, 2], 0).advance === 3, '闲家双上 → +3');
 assert(advFor(80, O_ORDER, 0).reason.indexOf('不升级') !== -1, '80~119 的 reason 说明不升级');
 console.log('升级分档 OK');
 
-// ---- 底牌暗置：坐庄人的对家无定主资格 → 庄家不能拿和看底牌 ----
+// ---- 底牌暗置：**无人定主 → 一律暗置**；有人定主（含对方定主）→ 一定可取 ----
 function seeded(seed) {
   var s = seed >>> 0;
   return function () { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 }
-function findKittyRound(wantFaceDown, defTeam, dealer) {
-  for (var s = 1; s <= 400; s++) {
-    var r = new E.Round({ defendingTeam: defTeam, trumpRank: 3, dealer: dealer, rng: seeded(s * 7919 + 13) });
-    if (!!r.kittyFaceDown === wantFaceDown) return r;
+function teamOf(seat) { return seat % 2; }
+
+// (1) 无人定主（无主局）→ 整副底牌暗置，庄家不能拿和看底牌
+var fd = new E.Round({ defendingTeam: 0, trumpRank: 3, dealer: 0, rng: seeded(17) });
+fd.endDeclaring();                       // 全程没人定主
+assert(fd.declarerSeat === null, '这一局无人定主');
+assert(fd.kittyFaceDown === true, '无人定主 → 底牌一律暗置, got ' + fd.kittyFaceDown);
+assert(fd.zhuangPartner() === E.partnerOf(fd.zhuangSeat()), 'zhuangPartner = 坐庄人的对家');
+assert(fd.phase === 'kitty', '定主结束进入扣底阶段, got ' + fd.phase);
+var ks0 = fd.zhuangSeat();
+assert(fd.pickupKitty() === false, '暗置时不能取底牌');
+assert(fd.discardKitty(ks0, fd.hands[ks0].slice(0, 8)) === false, '暗置时不能扣底牌');
+var expKp = 0;
+fd.kittyOriginal.forEach(function (c) { expKp += E.pointValue(c); });
+assert(fd.kittyPoints === expKp,
+  '暗置时 kittyPoints = 整副底牌的分, got ' + fd.kittyPoints + ' 期望 ' + expKp);
+assert(fd.skipKitty() === true, 'skipKitty 成功');
+assert(fd.phase === 'playing', '暗置后直接进入出牌, got ' + fd.phase);
+assert(fd.turn === ks0, '暗置后由坐庄人先出, got ' + fd.turn);
+assert(fd.hands[ks0].length === 25, '暗置时手牌仍是 25 张, got ' + fd.hands[ks0].length);
+assert(fd.kittyAwarded === 0 && fd.kittyMultiplier === 1 && fd.kouDi === false,
+  '暗置时底牌分不计入 / 不翻倍 / 不抠底');
+assert(fd.discarded.length === 0, '暗置时没有扣下的底牌');
+assert(fd.skipKitty() === false, 'skipKitty 只能用一次');
+
+// (2) **对方定主 + 坐庄人的对家没有定主资格** → 庄家照样拿得到底牌
+var opp = null, oppSeat = -1, oppOpt = null;
+for (var s2 = 1; s2 <= 6000 && !opp; s2++) {
+  var r2 = new E.Round({ defendingTeam: 0, trumpRank: 3, dealer: 0, rng: seeded(s2 * 7919 + 13) });
+  // 本例专门挑「老规则下会暗置」的局：坐庄人的对家缺王 / 2 / 级数牌之一
+  if (E.declarationRequirement(r2.hands[r2.zhuangPartner()], r2.trumpRank).ok) continue;
+  for (var t = 0; t < 4; t++) {
+    if (teamOf(t) === r2.defendingTeam) continue;        // 只找**对方**的人
+    if (!r2.canDeclare(t)) continue;
+    var os = E.possibleDeclarations(r2.hands[t], r2.trumpRank);
+    if (os.length) { opp = r2; oppSeat = t; oppOpt = os[0]; break; }
   }
-  return null;
+}
+assert(!!opp, '能找到「对方定主 + 坐庄人对家无定主资格」的牌局');
+if (opp) {
+  assert(opp.declare(oppSeat, oppOpt) === true, '对方可以定主');
+  opp.endDeclaring();
+  assert(opp.declarerSeat === oppSeat, '定主者 = 对方座位 ' + oppSeat);
+  assert(opp.defendingTeam === 0, '坐庄方仍是 0 队, got ' + opp.defendingTeam);
+  assert(E.declarationRequirement(opp.hands[opp.zhuangPartner()], opp.trumpRank).ok === false,
+    '坐庄人的对家确实没有定主资格（老规则会暗置的那种局）');
+  assert(opp.kittyFaceDown === false,
+    '★ 对方定主后，坐庄者也可以拿底牌（不暗置）, got ' + opp.kittyFaceDown);
+  assert(opp.pickupKitty() === true, 'pickupKitty 成功');
+  assert(opp.hands[opp.kittySeat()].length === 33, '取底牌后 33 张');
+  assert(opp.discardKitty(opp.kittySeat(), opp.hands[opp.kittySeat()].slice(0, 8)) === true,
+    'discardKitty 成功');
+  assert(opp.turn === opp.zhuangSeat(), '扣完底牌由坐庄人先出, got ' + opp.turn);
+  assert(opp.phase === 'playing', '进入出牌阶段');
 }
 
-var fd = findKittyRound(true, 0, 0);
-assert(!!fd, '能找到「底牌暗置」的牌局');
-if (fd) {
-  var zp = fd.zhuangPartner();
-  assert(zp === E.partnerOf(fd.zhuangSeat()), 'zhuangPartner = 坐庄人的对家');
-  assert(E.declarationRequirement(fd.hands[zp], fd.trumpRank).ok === false,
-    '暗置的判定依据：对家确实缺王 / 2 / 级数牌之一');
-  fd.endDeclaring();
-  assert(fd.phase === 'kitty', '定主结束进入扣底阶段, got ' + fd.phase);
-  var ks0 = fd.zhuangSeat();
-  assert(fd.pickupKitty() === false, '暗置时不能取底牌');
-  assert(fd.discardKitty(ks0, fd.hands[ks0].slice(0, 8)) === false, '暗置时不能扣底牌');
-  var expKp = 0;
-  fd.kittyOriginal.forEach(function (c) { expKp += E.pointValue(c); });
-  assert(fd.kittyPoints === expKp,
-    '暗置时 kittyPoints = 整副底牌的分, got ' + fd.kittyPoints + ' 期望 ' + expKp);
-  assert(fd.skipKitty() === true, 'skipKitty 成功');
-  assert(fd.phase === 'playing', '暗置后直接进入出牌, got ' + fd.phase);
-  assert(fd.turn === ks0, '暗置后由坐庄人先出, got ' + fd.turn);
-  assert(fd.hands[ks0].length === 25, '暗置时手牌仍是 25 张, got ' + fd.hands[ks0].length);
-  assert(fd.kittyAwarded === 0 && fd.kittyMultiplier === 1 && fd.kouDi === false,
-    '暗置时底牌分不计入 / 不翻倍 / 不抠底');
-  assert(fd.discarded.length === 0, '暗置时没有扣下的底牌');
-  assert(fd.skipKitty() === false, 'skipKitty 只能用一次');
+// (3) 我方（坐庄方）定主 → 同样可取
+var av = null;
+for (var s3 = 1; s3 <= 6000 && !av; s3++) {
+  var r3 = new E.Round({ defendingTeam: 0, trumpRank: 3, dealer: 0, rng: seeded(s3 * 7919 + 13) });
+  var t3 = E.partnerOf(r3.zhuangSeat());                 // 坐庄人的对家 = 我方唯一能定主的人
+  if (!r3.canDeclare(t3)) continue;
+  var os3 = E.possibleDeclarations(r3.hands[t3], r3.trumpRank);
+  if (!os3.length) continue;
+  if (r3.declare(t3, os3[0])) av = r3;
 }
-
-var av = findKittyRound(false, 0, 0);
-assert(!!av, '能找到「底牌可取」的牌局');
+assert(!!av, '能找到「我方定主」的牌局');
 if (av) {
-  assert(E.declarationRequirement(av.hands[av.zhuangPartner()], av.trumpRank).ok === true,
-    '可取时对家确实有定主资格');
   av.endDeclaring();
+  assert(av.declarerSeat === av.zhuangPartner(), '我方定主者 = 坐庄人的对家');
+  assert(av.kittyFaceDown === false, '我方定主 → 底牌可取, got ' + av.kittyFaceDown);
   assert(av.pickupKitty() === true, '可取时 pickupKitty 成功');
   assert(av.hands[av.kittySeat()].length === 33, '取底牌后 33 张');
   assert(av.discardKitty(av.kittySeat(), av.hands[av.kittySeat()].slice(0, 8)) === true,
@@ -378,12 +495,19 @@ if (av) {
 // 可由 opts 强制（测试用）
 var frc = new E.Round({ defendingTeam: 0, trumpRank: 3, dealer: 0, rng: seeded(99), kittyFaceDown: true });
 assert(frc.kittyFaceDown === true, 'opts.kittyFaceDown=true → 强制暗置');
+frc.endDeclaring();
+assert(frc.kittyFaceDown === true && frc.phase === 'kitty',
+  '强制暗置在 endDeclaring 后仍然成立, got faceDown=' + frc.kittyFaceDown + ' phase=' + frc.phase);
 var frn = new E.Round({ defendingTeam: 0, trumpRank: 3, dealer: 0, rng: seeded(99), kittyFaceDown: false });
 assert(frn.kittyFaceDown === false, 'opts.kittyFaceDown=false → 强制可取');
+frn.endDeclaring();                       // 无人定主，但被强制成可取
+assert(frn.kittyFaceDown === false && frn.pickupKitty() === true,
+  '强制可取：即使无人定主也能取底牌, got faceDown=' + frn.kittyFaceDown);
 console.log('底牌暗置 OK');
 
 // ---- 首出：每局由挂「庄」的坐庄人第一个出牌（不是 dealer、不是定主者）----
-var fr0 = new E.Round({ defendingTeam: 1, trumpRank: 3, dealer: 0, rng: seeded(5) });
+// 无人定主本会底牌暗置，这里强制「可取」以验证扣完底牌后的首出
+var fr0 = new E.Round({ defendingTeam: 1, trumpRank: 3, dealer: 0, rng: seeded(5), kittyFaceDown: false });
 assert(fr0.zhuangSeat() === 1, 'dealer(0) 不在坐庄队 → 庄 = 1');
 assert(fr0.turn === fr0.zhuangSeat(), '开局 turn 即坐庄人, got ' + fr0.turn);
 fr0.endDeclaring();

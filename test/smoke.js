@@ -35,7 +35,7 @@ function runRound(defendingTeam, trumpRank, dealer, rng, difficulty, forceKitty)
   var origKitty; // 真正不在桌面上的底牌分
 
   if (r.kittyFaceDown) {
-    // 底牌暗置：坐庄人的对家无定主资格 → 庄家不能拿和看底牌
+    // 底牌暗置：无人定主 → 庄家不能拿和看底牌
     assert(r.pickupKitty() === false, '暗置时 pickupKitty 必须失败');
     assert(r.discardKitty(ks, []) === false, '暗置时 discardKitty 必须失败');
     assert(r.skipKitty(), 'skipKitty ok');

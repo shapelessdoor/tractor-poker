@@ -41,6 +41,7 @@
     phaseName: '准备中',
     sortMode: 'suit',        // 'suit' | 'smart' | 'rank' 理牌方式
     trickDisplayMs: 2000,    // 每轮出完后展示时长（可配置）
+    recentTricks: 2,         // 「前几轮出牌」默认回看几轮（0 = 全部）
     auto: { on: false, intervalMs: 1200, strategy: 'follow' }, // 自动托管
     showingTrick: false,      // 是否正在展示已完成的轮次
     lastTrick: null,          // { plays, winner, points }
@@ -73,6 +74,15 @@
 
   function openModal(id) { $(id).classList.remove('hidden'); }
   function closeModal(id) { $(id).classList.add('hidden'); }
+
+  // 「前几轮出牌」可选轮数：1 / 2 / 3 / 5 / 全部(0)
+  var RECENT_CHOICES = [1, 2, 3, 5, 0];
+  function clampRecent(v) {
+    v = parseInt(v, 10);
+    if (isNaN(v)) return 2;
+    if (RECENT_CHOICES.indexOf(v) === -1) return 2;
+    return v;
+  }
 
   // ------------------------------------------------------------------
   // 卡牌渲染
@@ -215,6 +225,7 @@
         if (typeof s.partnerHuman === 'boolean') G.partnerHuman = s.partnerHuman;
         if (typeof s.autoIntervalMs === 'number') G.auto.intervalMs = s.autoIntervalMs;
         if (s.autoStrategy) G.auto.strategy = s.autoStrategy;
+        if (typeof s.recentTricks === 'number') G.recentTricks = clampRecent(s.recentTricks);
       }
     } catch (e) {}
 
@@ -236,6 +247,8 @@
     $('trickDelay').value = G.trickDisplayMs;
     $('autoInterval').value = G.auto.intervalMs;
     $('partnerBot').value = G.partnerHuman ? 'human' : 'bot';
+    var rn = $('recentN');
+    if (rn) rn.textContent = G.recentTricks === 0 ? '全部' : G.recentTricks + ' 轮';
   }
 
   function persistSettings() {
@@ -243,7 +256,8 @@
       localStorage.setItem('ss-settings', JSON.stringify({
         difficulty: G.difficulty, sortMode: G.sortMode,
         trickDisplayMs: G.trickDisplayMs, partnerHuman: G.partnerHuman,
-        autoIntervalMs: G.auto.intervalMs, autoStrategy: G.auto.strategy
+        autoIntervalMs: G.auto.intervalMs, autoStrategy: G.auto.strategy,
+        recentTricks: G.recentTricks
       }));
     } catch (e) {}
   }
@@ -256,6 +270,7 @@
     $('btnScore').addEventListener('click', function () { buildScoreModal(); openModal('modalScore'); });
     $('btnCounter').addEventListener('click', function () { buildCounter(); openModal('modalCounter'); });
     $('chipCounter').addEventListener('click', function () { buildCounter(); openModal('modalCounter'); });
+    $('chipRecent').addEventListener('click', function () { buildRecent(); openModal('modalRecent'); });
     $('btnReview').addEventListener('click', function () { if (G.currentRecord) openReplay(G.currentRecord); });
     $('btnReviewEnd').addEventListener('click', function () { if (G.currentRecord) openReplay(G.currentRecord); });
     $('btnNextRound').addEventListener('click', function () { closeModal('modalResult'); nextRound(); });
@@ -343,7 +358,13 @@
   async function startRound() {
     var token = ++G.token;
     var trumpRank = G.levels[G.defendingTeam];
-    G.round = new E.Round({ defendingTeam: G.defendingTeam, trumpRank: trumpRank, dealer: G.dealer });
+    // 第一局还没有「庄」：由定主结果选定坐庄（定主者的对家挂庄）
+    G.round = new E.Round({
+      defendingTeam: G.defendingTeam,
+      trumpRank: trumpRank,
+      dealer: G.dealer,
+      determineZhuang: G.roundNo === 1
+    });
     G.memory = { played: [] };
     G.roundLog = [];
     G.currentRecord = null;
@@ -435,11 +456,20 @@
       var best = r.bestDeclaration;
       var req = E.declarationRequirement(r.hands[seat], r.trumpRank);
       var body = $('declareBody');
-      var html = '<p style="margin-top:0;color:var(--ink-soft)">' + seatName(seat) +
-        '，本局坐庄人是 <b>' + seatName(r.zhuangSeat()) + '</b>，<b>坐庄人不能定主</b>，你可以定主。</p>' +
+      var zs = r.zhuangSeat();
+      var html = '<p style="margin-top:0;color:var(--ink-soft)">' +
+        (zs == null
+          // 第一局：还没有「庄」，四人都可以定主
+          ? '<b>第一局还没有「庄」，四个人都可以定主。</b>' +
+            '定主结束后，<b>定主者的对家挂「庄」</b>（取底牌、第一个出牌）；无人定主则随机选一人挂庄。'
+          : '本局坐庄人是 <b>' + seatName(zs) + '</b>，<b>坐庄人不能定主</b>，你可以定主。') +
+        '</p>' +
         '<p style="margin-top:0;color:var(--ink-soft)">定主须<b>同时</b>持有 <b>王 / 2 / 级数牌</b> 三者 —— ' +
         '王 <b>' + req.joker + '</b> · 2 <b>' + req.two + '</b> · 级牌 <b>' + req.level + '</b>' +
         (req.ok ? '　✅ 满足' : '　❌ 缺一不可，本手不能定主') + '</p>' +
+        '<p style="margin-top:0;color:var(--ink-soft)"><b>定主只有两种形式：</b>' +
+        '① 王 + 2 + <b>一张</b>级数牌；② 王 + 2 + <b>同花色一对</b>级数牌。' +
+        '② 可以压过 ①，一旦用 ② 定下，<b>他人无法再改</b>。</p>' +
         '<p style="margin-top:0;color:var(--ink-soft)">当前最强定主：' +
         (best ? best.label : '无') + '　·　你共有 <b>' + all.length + '</b> 种可定主组合</p>';
       html += '<div class="declare-opts">';
@@ -498,9 +528,9 @@
     var ks = r.kittySeat();
     G.kittySeat = ks;
 
-    // 底牌暗置：坐庄人的对家没有定主资格 → 庄家不能拿和看底牌
+    // 底牌暗置：无人定主（无主局）→ 庄家不能拿和看底牌
     if (r.kittyFaceDown) {
-      G.centerMsg = seatName(r.zhuangPartner()) + ' 无定主资格 · 底牌暗置，本局不取不扣';
+      G.centerMsg = '无人定主 · 底牌暗置，本局不取不扣';
       render();
       await delay(900);
       if (G.round !== r) return;
@@ -811,7 +841,7 @@
     var kp = rec.kittyPoints || 0, mult = rec.kittyMultiplier || 1, award = rec.kittyAwarded || kp;
     var kittyLine;
     if (rec.kittyFaceDown) {
-      kittyLine = '<b>暗置 · ' + kp + ' 分未计入（对家无定主资格 · 庄家不能拿和看底牌）</b>';
+      kittyLine = '<b>暗置 · ' + kp + ' 分未计入（无人定主 · 庄家不能拿和看底牌）</b>';
     } else if (!kp) {
       kittyLine = '<b>0 · 底牌没有分</b>';
     } else if (rec.kouDi) {
@@ -961,6 +991,22 @@
     openModal('modalReplay');
   }
 
+  // 一轮出牌的展示块（回顾 / 前几轮出牌 共用）
+  function trickBlockHTML(t, ctx) {
+    var html = '<div class="trick-block">';
+    html += '<div class="trick-head">第 ' + t.index + ' 轮 · <b>' + seatName(t.winner) + '</b> 获胜 · 本轮 ' +
+      t.points + ' 分 <span class="trick-score">累计 我方 ' + t.scoreAfter[0] + ' : ' + t.scoreAfter[1] + ' 对方</span></div>';
+    html += '<div class="trick-plays">';
+    t.plays.forEach(function (p) {
+      var isWin = p.seat === t.winner;
+      html += '<div class="replay-play' + (isWin ? ' win' : '') + '">' +
+        '<span class="rp-seat">' + seatName(p.seat) + '</span>' +
+        '<span class="rp-cards">' + p.cards.map(function (c) { return cardHTML(c, { ctx: ctx, small: true }); }).join('') + '</span>' +
+        '</div>';
+    });
+    return html + '</div></div>';
+  }
+
   function buildReplay(rec) {
     $('replayTitle').textContent = '第 ' + rec.round + ' 局 · 本局回顾';
     var ctx = { trumpRank: rec.trumpRank, trumpSuit: rec.noTrump ? null : rec.trumpSuit };
@@ -983,32 +1029,86 @@
       html += '<div class="replay-empty">本局没有可回顾的出牌记录。</div>';
     } else {
       html += '<div class="replay-list">';
-      log.forEach(function (t) {
-        html += '<div class="trick-block">';
-        html += '<div class="trick-head">第 ' + t.index + ' 轮 · <b>' + seatName(t.winner) + '</b> 获胜 · 本轮 ' +
-          t.points + ' 分 <span class="trick-score">累计 我方 ' + t.scoreAfter[0] + ' : ' + t.scoreAfter[1] + ' 对方</span></div>';
-        html += '<div class="trick-plays">';
-        t.plays.forEach(function (p) {
-          var isWin = p.seat === t.winner;
-          html += '<div class="replay-play' + (isWin ? ' win' : '') + '">' +
-            '<span class="rp-seat">' + seatName(p.seat) + '</span>' +
-            '<span class="rp-cards">' + p.cards.map(function (c) { return cardHTML(c, { ctx: ctx, small: true }); }).join('') + '</span>' +
-            '</div>';
-        });
-        html += '</div></div>';
-      });
+      log.forEach(function (t) { html += trickBlockHTML(t, ctx); });
       html += '</div>';
     }
 
-    var rkCards = rec.kittyFaceDown ? (rec.kittyOriginal || []) : (rec.kittyDiscard || []);
-    if (rkCards.length) {
-      html += '<div class="replay-kitty"><div class="score-title">' +
-        (rec.kittyFaceDown ? '本局底牌（整局暗置 · 未入局）' : '扣下的底牌') +
-        '（' + rkCards.length + ' 张 · ' + (rec.kittyPoints || 0) + ' 分）</div><div class="rp-cards">' +
-        rkCards.map(function (c) { return cardHTML(c, { ctx: ctx, small: true }); }).join('') +
+    // 底牌：同时展示「扣牌前」的原始 8 张 与「扣牌后」实际扣下的 8 张
+    var preCards = rec.kittyOriginal || [];
+    if (preCards.length) {
+      var prePts = preCards.reduce(function (a, c) { return a + E.pointValue(c); }, 0);
+      html += '<div class="replay-kitty"><div class="score-title">扣牌前的底牌（原始 ' +
+        preCards.length + ' 张 · ' + prePts + ' 分）</div><div class="rp-cards">' +
+        preCards.map(function (c) { return cardHTML(c, { ctx: ctx, small: true }); }).join('') +
         '</div></div>';
     }
+    var postCards = rec.kittyDiscard || [];
+    if (postCards.length) {
+      html += '<div class="replay-kitty"><div class="score-title">扣牌后的底牌（实际扣下 ' +
+        postCards.length + ' 张 · ' + (rec.kittyPoints || 0) + ' 分）</div><div class="rp-cards">' +
+        postCards.map(function (c) { return cardHTML(c, { ctx: ctx, small: true }); }).join('') +
+        '</div></div>';
+    } else if (rec.kittyFaceDown) {
+      html += '<div class="replay-kitty"><div class="score-title">扣牌后的底牌：<b>无人取牌、无人扣牌</b>' +
+        '（底牌暗置 · ' + (rec.kittyPoints || 0) + ' 分未入局）</div></div>';
+    }
     $('replayBody').innerHTML = html;
+  }
+
+  // ------------------------------------------------------------------
+  // 前几轮出牌：随时查看前面若干轮各方的出牌（默认 2 轮）
+  // ------------------------------------------------------------------
+  function recentCtx() {
+    var r = G.round;
+    if (!r) return { trumpRank: 3, trumpSuit: null };
+    return { trumpRank: r.trumpRank, trumpSuit: r.noTrump ? null : r.trumpSuit };
+  }
+
+  function buildRecent() {
+    var r = G.round;
+    var log = G.roundLog || [];
+    var n = G.recentTricks;                       // 0 = 全部
+    var take = n === 0 ? log.length : Math.min(n, log.length);
+    var list = log.slice(log.length - take);      // 最近 take 轮，按轮次升序
+    var ctx = recentCtx();
+
+    $('recentTitle').textContent = '前几轮出牌 · 本局已打完 ' + log.length + ' 轮';
+
+    var html = '<div class="recent-tools"><span class="recent-label">回看轮数</span>';
+    RECENT_CHOICES.forEach(function (c) {
+      var on = G.recentTricks === c;
+      html += '<button class="btn ' + (on ? 'btn-accent' : 'btn-ghost') + '" data-recent="' + c + '">' +
+        (c === 0 ? '全部' : c + ' 轮') + '</button>';
+    });
+    html += '<span class="recent-tip">默认 2 轮 · 只统计已经打完的轮次</span></div>';
+
+    if (!list.length) {
+      html += '<div class="replay-empty">本局还没有打完的轮次。</div>';
+    } else {
+      html += '<div class="replay-list">';
+      list.forEach(function (t) { html += trickBlockHTML(t, ctx); });
+      html += '</div>';
+      if (n !== 0 && log.length > take) {
+        html += '<div class="rules-note">本局共打完 ' + log.length + ' 轮，这里只显示<b>最近 ' +
+          take + ' 轮</b>（点上方按钮切换）。</div>';
+      }
+    }
+
+    if (r && r.phase === 'playing' && r.trickPlays && r.trickPlays.length) {
+      html += '<div class="rules-note">当前第 ' + (r.trickIndex + 1) + ' 轮进行中，已出 ' +
+        r.trickPlays.length + '/4 家（桌面可见，暂不计入）。</div>';
+    }
+
+    $('recentBody').innerHTML = html;
+
+    $('recentBody').querySelectorAll('[data-recent]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        G.recentTricks = clampRecent(b.getAttribute('data-recent'));
+        persistSettings();
+        render();
+        buildRecent();
+      });
+    });
   }
 
   function showGameOver(winnerTeam, rec) {
@@ -1057,10 +1157,20 @@
     $('chipRound').textContent = '第 ' + G.roundNo + ' 局';
     $('chipTrump').textContent = '主牌 ' + trumpTextShort();
     $('chipLevel').textContent = '级牌 ' + E.rankLabel(r.trumpRank);
-    $('chipDefending').textContent = '坐庄 ' + (r.defendingTeam === myTeam() ? '我方' : '对方') +
-      ' · ' + seatName(r.zhuangSeat());
+    var zs = r.zhuangSeat();
+    $('chipDefending').textContent = zs == null
+      ? '坐庄 · 待定（定主后产生）'
+      : '坐庄 ' + (r.defendingTeam === myTeam() ? '我方' : '对方') + ' · ' + seatName(zs);
     $('chipPhase').textContent = G.phaseName;
     var pc = $('playedCount'); if (pc) pc.textContent = G.memory.played.length;
+    var rn = $('recentN'); if (rn) rn.textContent = G.recentTricks === 0 ? '全部' : G.recentTricks + ' 轮';
+    var cr = $('chipRecent');
+    if (cr) {
+      var nDone = G.roundLog.length;
+      cr.title = nDone
+        ? ('查看前面几轮各方的出牌情况（当前已打完 ' + nDone + ' 轮，默认 2 轮，可在弹窗里改）')
+        : '本局还没有打完的轮次，出完一轮后即可查看';
+    }
     var turnEl = $('chipTurn');
     if (G.showingTrick) turnEl.textContent = '本轮出牌展示中…';
     else if (r.phase === 'playing') turnEl.textContent = '轮到：' + seatName(r.turn);
@@ -1336,12 +1446,19 @@
       '<li><b>级牌</b>：每队各有等级（<b>起始 3</b>，封顶 A）。本局主牌等级 = <b>坐庄队级牌</b>。级牌始终是主牌。</li>' +
       '<li><b>常主2</b>：<b>所有 2 永远是主牌</b>（常主），2 不参与级数、不参与定主；大小位于级牌之下、A 之上（主2 &gt; 副2）。</li>' +
       '<li><b>定主（= 亮主，同一个意思）</b>：<b>坐庄人不能定主，其余三人都可以</b>；且定主者必须<b>同时</b>持有' +
-      '<b>王 / 2 / 级数牌</b> 三者，缺一不可。满足后用级牌定主花色、或用王定“无主”(NT)；更强者可反。无人定主则无主。' +
+      '<b>王 / 2 / 级数牌</b> 三者，缺一不可。<b>定主只有两种形式：</b>' +
+      '<b>形式一 = 王 + 2 + 一张级数牌</b>；<b>形式二 = 王 + 2 + 同花色两张级数牌（对）</b>。' +
+      '<b>形式二可以压过形式一</b>；一旦用<b>形式二</b>定下，<b>他人无法再改定主</b>。' +
+      '<b>不再有“用王定无主”</b>，无主只在<b>无人定主</b>时产生。' +
       '定主时会<b>列出你手里所有可以定主的组合</b>，压不过当前定主的会置灰并标注原因，另有<b>「推荐定主」</b>按钮自动帮你选最强的一种。' +
       '<b>谁定主、用了哪几张牌</b>，都会显示在该玩家名字旁。</li>' +
-      '<li><b>底牌暗置</b>：<b>如果坐庄人的对家没有定主资格（缺王 / 2 / 级数牌），则庄家不能拿和看底牌</b> —— ' +
+      '<li><b>第一局坐庄</b>：第一局发牌时<b>还没有「庄」，四个人都可以定主</b>；定主结束后，' +
+      '<b>谁成功定主（如有改定，以改定为准），谁的对家挂「庄」</b> —— 该对家取底牌、第一个出牌，其所在队即为坐庄方；' +
+      '<b>如果无人定主，则随机选一人挂「庄」</b>。第二局起，由上一局获胜队坐庄。</li>' +
+      '<li><b>底牌暗置</b>：<b>只要有人定主（无论坐庄方还是对方定主），庄家一定拿得到底牌</b>；' +
+      '<b>只有「无人定主」（无主局）时，庄家才不能拿和看底牌</b> —— ' +
       '整副 8 张底牌整局保持暗置，谁都不取、不扣，<b>这 8 张的分不计入本局</b>（本局总分回到 200），' +
-      '到<b>牌局结束</b>时才翻开展示。</li>' +
+      '到<b>牌局结束</b>时才翻开展示。不再看坐庄人的对家有没有定主资格。</li>' +
       '<li><b>首出</b>：<b>每局开始，必须由挂「庄」徽章的坐庄人第一个出牌</b>（与谁定主无关）。</li>' +
       '<li><b>主牌大小</b>：大王 &gt; 小王 &gt; 主花色级牌 &gt; 级牌 &gt; 主2 &gt; 副2 &gt; 主花色普通牌 &gt; 副牌。无主时仅王+级牌+常主2为主。</li>' +
       '<li><b>牌型</b>：单张 / 对子 / 拖拉机（连对）。领出什么，跟同花色、跟同张数，有对跟对。</li>' +
@@ -1359,6 +1476,13 @@
       '<b>只有当你作为庄家真的拿到底牌时</b>，才会把扣下的 8 张标成“底牌”；' +
       '其他情况（你不是庄家、或底牌暗置）<b>一律不标注</b>，这 8 张按“未见”处理，' +
       '到<b>牌局结束</b>时在结算与回顾里展示本局底牌。</li>' +
+      '<li><b>前几轮出牌</b>：状态条上的「<b>前几轮出牌</b>」按钮可随时打开，' +
+      '<b>查看前面若干轮里四方各出了什么牌</b>（谁赢、本轮几分、累计比分一目了然）。' +
+      '<b>默认回看 2 轮</b>，弹窗里可切到 <b>1 / 2 / 3 / 5 / 全部</b>，选择会被记住。' +
+      '只统计<b>已经打完的轮次</b>，进行中的那轮仍以桌面为准。</li>' +
+      '<li><b>回顾</b>：一局结束时点「回顾」，逐轮展示本局所有出牌，' +
+      '并<b>同时展示“扣牌前的底牌”（原始 8 张）和“扣牌后的底牌”（实际扣下的 8 张）</b>；' +
+      '底牌暗置时只展示原始底牌并注明“无人取牌、无人扣牌”。</li>' +
       '<li><b>升级分档</b>：庄家方守住（对方 &lt; 80）——0 分 <b>+3</b>(大光)、1~39 <b>+2</b>(小光)、40~79 <b>+1</b>、双上 <b>+3</b>；' +
       '闲家夺庄（≥ 80）——<b>80~119 只上台不升级</b>、120~159 <b>+1</b>、160~199 <b>+2</b>、≥200 <b>每 40 分 +1</b>；闲家双上 <b>+3</b>。</li>' +
       '<li><b>结束</b>：某队达到 <b>A</b> 级并获胜即夺冠。</li>' +

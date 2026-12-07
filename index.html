@@ -49,6 +49,7 @@
     <span class="chip" id="chipPhase">准备中</span>
     <span class="chip chip-turn" id="chipTurn"></span>
     <span class="chip chip-auto" id="chipAuto"></span>
+    <button class="chip chip-btn" id="chipRecent" title="查看前面几轮各方的出牌情况（默认 2 轮，可在弹窗里改）">前几轮出牌 · <b id="recentN">2 轮</b></button>
     <button class="chip chip-btn" id="chipCounter" title="记牌：查看 108 张牌的出牌情况">记牌 · 已出 <b id="playedCount">0</b>/108</button>
   </div>
 
@@ -232,6 +233,14 @@
     <div class="modal-card wide">
       <div class="modal-head"><h2>记牌器 · 108 张牌出牌情况</h2><button class="close" data-close="modalCounter">×</button></div>
       <div class="modal-body" id="counterBody"></div>
+    </div>
+  </div>
+
+  <!-- 模态：前几轮出牌 -->
+  <div class="modal hidden" id="modalRecent">
+    <div class="modal-card wide">
+      <div class="modal-head"><h2 id="recentTitle">前几轮出牌</h2><button class="close" data-close="modalRecent">×</button></div>
+      <div class="modal-body" id="recentBody"></div>
     </div>
   </div>
 

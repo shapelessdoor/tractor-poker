@@ -29,7 +29,8 @@ section('CSS 类定义');
 const css = fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8');
 ['.grp-hint', '.card.is-pair', '.card.is-tractor', '.grp-tag',
  '.type-tag', '.tt-single', '.tt-pair', '.tt-tractor', '.tt-none',
- '.lg-pair', '.lg-tractor', '.kou-di'].forEach((sel) => {
+ '.lg-pair', '.lg-tractor', '.kou-di',
+ '.recent-tools', '.recent-label', '.recent-tip'].forEach((sel) => {
   ok(css.indexOf(sel) !== -1, 'style.css 含 ' + sel);
 });
 
@@ -103,34 +104,45 @@ function groupSnapshot(doc) {
   /* ---------- 找一个同时含“成对”和“拖拉机”、且有人完成定主的起手牌 ---------- */
   section('起手牌分组高亮 + 定主/庄 徽章');
   let dom = null, seedUsed = 0, snap = null;
-  for (let s = 1; s <= 60; s++) {
+  for (let s = 1; s <= 400; s++) {
     const d = createDom(s);
     const doc2 = d.window.document;
     await sleep(15);
     const sn = groupSnapshot(doc2);
     if (sn.handCount === 25 && sn.pairCards > 0 && sn.tracCards > 0) {
       // 分组要等主牌确定后才稳定（定主前是无主），故定主阶段结束后再取最终快照。
-      // 本局坐庄人 = 你，定主结束必然弹出扣底窗。
+      // 第一局由定主结果选庄：**定主者的对家挂庄**，只有挂庄者是你时才会取到底牌。
       const t0 = Date.now();
-      while (Date.now() - t0 < 6000) {
+      while (Date.now() - t0 < 8000) {
+        // 第一局四人都可定主 → 你会被问；这里一律「过」（不影响最终定主者）
+        const md = doc2.getElementById('modalDeclare');
+        if (md && !md.classList.contains('hidden')) {
+          const pb = doc2.getElementById('btnPassDeclare');
+          if (pb) { pb.click(); await sleep(10); continue; }
+        }
         const mk = doc2.getElementById('modalKitty');
         if (mk && !mk.classList.contains('hidden')) break;
         if (doc2.querySelectorAll('#hand0 .card').length !== 25) break; // 已取底牌
-        // 底牌暗置（对家无定主资格）→ 不弹扣底窗，直接进入出牌：换下一个 seed
         const ph = (doc2.getElementById('chipPhase') || {}).textContent || '';
         if (ph === '出牌') break;
-        await sleep(40);
+        // 庄已经产生、但不是你 → 立刻换 seed（不用等整局开始）
+        const zAll = doc2.querySelectorAll('.badge-zhuang').length;
+        if (zAll === 1 && !doc2.querySelector('#myInfo .badge-zhuang')) break;
+        // 底牌暗置（无人定主 → 无人取牌）→ 不弹扣底窗，直接进入出牌：换下一个 seed
+        await sleep(30);
       }
       const fin = groupSnapshot(doc2);
       const liang = doc2.querySelectorAll('.badge-liang').length;
       const zhuangN = doc2.querySelectorAll('.badge-zhuang').length;
-      if (fin.handCount === 33 && fin.pairCards > 0 && fin.tracCards > 0 && liang >= 1 && zhuangN === 1) {
+      const zhuangIsMe = !!doc2.querySelector('#myInfo .badge-zhuang');
+      if (fin.handCount === 33 && fin.pairCards > 0 && fin.tracCards > 0 &&
+          liang >= 1 && zhuangN === 1 && zhuangIsMe) {
         dom = d; seedUsed = s; snap = fin; break;
       }
     }
     d.window.close();
   }
-  ok(!!dom, '找到 含成对+拖拉机 且有人定主 的起手牌（seed=' + seedUsed + '）');
+  ok(!!dom, '找到 含成对+拖拉机、有人定主、且「庄」是你的起手牌（seed=' + seedUsed + '）');
   if (!dom) { console.log('\nFAILED ' + fail + '/' + (pass + fail)); process.exit(1); }
 
   const win = dom.window, doc = win.document;
@@ -306,6 +318,108 @@ function groupSnapshot(doc) {
   ok(isOdd || isPairOrTrac, '两张随机牌 → 要么「不成牌型」要么恰好成对，实际 ' +
     (tag ? tag.className + ' ' + tag.textContent : '无'));
 
+  /* ---------- 前几轮出牌：随时回看前面若干轮（默认 2 轮） ---------- */
+  section('前几轮出牌');
+  ok(!!$('chipRecent'), '状态条有「前几轮出牌」快捷入口');
+  ok($('recentN') && $('recentN').textContent.trim() === '2 轮',
+    '默认回看 2 轮，实际「' + (($('recentN') || {}).textContent || '无') + '」');
+  ok(!!$('modalRecent') && $('modalRecent').classList.contains('hidden'), '前几轮弹窗初始隐藏');
+  ok(!!doc.querySelector('[data-close="modalRecent"]'), '前几轮弹窗带关闭按钮');
+
+  // 打完至少 2 轮（每轮 4 家 = 8 张）再查看
+  ok(clickId('btnClear'), '清空当前选牌');
+  await sleep(20);
+  const prd = Date.now() + 60000;
+  while (Date.now() < prd && +($('playedCount').textContent || 0) < 8) {
+    if (visible('modalDeclare')) { const b = $('btnPassDeclare'); if (b) b.click(); await sleep(30); continue; }
+    if (visible('modalKitty')) {
+      const a = $('btnKittyAuto'); if (a) a.click(); await sleep(20);
+      const c = $('btnKittyConfirm'); if (c) c.click(); await sleep(30); continue;
+    }
+    if (visible('modalResult')) break;
+    const h = $('btnHint');
+    if (h) {
+      h.click(); await sleep(20);
+      const p = $('btnPlay'); if (p && !p.disabled) p.click();
+      await sleep(60); continue;
+    }
+    await sleep(40);
+  }
+  const playedN = +($('playedCount').textContent || 0);
+  ok(playedN >= 8, '已打完至少 2 轮（已出 ' + playedN + ' 张牌）');
+
+  $('chipRecent').click();
+  await sleep(40);
+  ok(visible('modalRecent'), '点「前几轮出牌」打开弹窗');
+  let recentBody = $('recentBody');
+  const recentTitle = $('recentTitle').textContent;
+  ok(/本局已打完 \d+ 轮/.test(recentTitle), '标题写明本局已打完几轮：' + recentTitle);
+  ok(!!recentBody && recentBody.querySelectorAll('.trick-block').length === 2,
+    '默认只展示最近 2 轮，实际 ' + (recentBody ? recentBody.querySelectorAll('.trick-block').length : '无') + ' 个轮次块');
+  const rbt = recentBody ? recentBody.textContent : '';
+  ok(/第 \d+ 轮/.test(rbt), '每轮标注「第 N 轮」');
+  ok(/获胜/.test(rbt), '每轮标出赢家');
+  ok(/本轮 \d+ 分/.test(rbt), '每轮标出本轮得分');
+  ok(/累计 我方 \d+ : \d+ 对方/.test(rbt), '每轮标出累计比分');
+  const rpRows = recentBody ? recentBody.querySelectorAll('.replay-play') : [];
+  ok(rpRows.length === 8, '2 轮 × 4 家 = 8 行出牌，实际 ' + rpRows.length + ' 行');
+  ok([...rpRows].every((r) => r.querySelectorAll('.card').length > 0), '每行都展示具体牌面');
+  ok([...rpRows].some((r) => r.classList.contains('win')), '赢家那行高亮 .win');
+  const seatNames = [...recentBody.querySelectorAll('.rp-seat')].map((e) => e.textContent);
+  ok(seatNames.length === 8 && seatNames.every((s) => /你|右家|对家|左家/.test(s)),
+    '每行标出是哪一家：' + seatNames.join('/'));
+
+  // 轮数切换
+  const rbtns = [...recentBody.querySelectorAll('[data-recent]')];
+  ok(rbtns.length === 5, '提供 5 档回看轮数，实际 ' + rbtns.length);
+  ok(rbtns.map((b) => b.textContent).join('|') === '1 轮|2 轮|3 轮|5 轮|全部',
+    '档位文案：' + rbtns.map((b) => b.textContent).join('|'));
+  ok(rbtns.some((b) => b.classList.contains('btn-accent') && b.textContent === '2 轮'),
+    '当前档「2 轮」高亮为 btn-accent');
+  ok(!!recentBody.querySelector('.recent-tools .recent-label'), '有「回看轮数」标签');
+  ok(/默认 2 轮/.test((recentBody.querySelector('.recent-tip') || {}).textContent || ''),
+    '提示默认 2 轮');
+
+  // 切到 1 轮 → 只剩 1 个轮次块，状态条同步
+  const b1 = rbtns.find((b) => b.textContent === '1 轮');
+  if (b1) b1.click();
+  await sleep(40);
+  recentBody = $('recentBody');
+  ok(recentBody.querySelectorAll('.trick-block').length === 1,
+    '切到「1 轮」后只剩 1 个轮次块，实际 ' + recentBody.querySelectorAll('.trick-block').length);
+  ok($('recentN').textContent.trim() === '1 轮',
+    '状态条按钮同步显示「1 轮」，实际「' + $('recentN').textContent + '」');
+  ok([...$('recentBody').querySelectorAll('[data-recent]')]
+    .some((b) => b.textContent === '1 轮' && b.classList.contains('btn-accent')),
+    '切到「1 轮」后该档高亮为 btn-accent');
+
+  // 切到全部
+  const bAll = [...$('recentBody').querySelectorAll('[data-recent]')].find((b) => b.textContent === '全部');
+  if (bAll) bAll.click();
+  await sleep(40);
+  recentBody = $('recentBody');
+  const allN = recentBody.querySelectorAll('.trick-block').length;
+  ok(allN >= 2, '切到「全部」展示所有已打完的轮次（' + allN + ' 个）');
+  const firstHead = (recentBody.querySelector('.trick-head') || {}).textContent || '';
+  ok(/^第 1 轮/.test(firstHead.trim()), '「全部」从第 1 轮开始展示：' + firstHead.trim().slice(0, 30));
+  ok($('recentN').textContent.trim() === '全部', '状态条按钮显示「全部」');
+
+  // 恢复默认 2 轮（同时验证设置已本地记忆）
+  const b2 = [...$('recentBody').querySelectorAll('[data-recent]')].find((b) => b.textContent === '2 轮');
+  if (b2) b2.click();
+  await sleep(40);
+  ok($('recentN').textContent.trim() === '2 轮', '可切回默认「2 轮」');
+  ok($('recentBody').querySelectorAll('.trick-block').length === 2, '恢复后仍只展示 2 轮');
+  try {
+    const saved = JSON.parse(win.localStorage.getItem('ss-settings') || '{}');
+    ok(saved.recentTricks === 2, '回看轮数已写入本地设置，实际 ' + saved.recentTricks);
+  } catch (e) { ok(false, '读取本地设置失败：' + e.message); }
+
+  const rcRecent = doc.querySelector('[data-close="modalRecent"]');
+  if (rcRecent) rcRecent.click();
+  await sleep(20);
+  ok(!visible('modalRecent'), '前几轮弹窗可关闭');
+
   /* ---------- 规则弹窗文案 ---------- */
   section('规则弹窗');
   $('btnRules').click();
@@ -319,9 +433,15 @@ function groupSnapshot(doc) {
    '定主', '坐庄人不能定主，其余三人都可以', '王 / 2 / 级数牌', '缺一不可',
    '谁定主、用了哪几张牌', '坐庄人',
    '亮主', '推荐定主', '所有可以定主的组合', '置灰',
-   '底牌暗置', '庄家不能拿和看底牌', '不计入本局',
+   '定主只有两种形式', '形式一 = 王 + 2 + 一张级数牌', '形式二 = 王 + 2 + 同花色两张级数牌',
+   '形式二可以压过形式一', '他人无法再改定主', '不再有“用王定无主”',
+   '第一局坐庄', '四个人都可以定主', '谁成功定主（如有改定，以改定为准），谁的对家挂', '如果无人定主，则随机选一人挂',
+   '扣牌前的底牌', '扣牌后的底牌', '无人取牌、无人扣牌',
+   '底牌暗置', '无人定主', '庄家一定拿得到底牌', '不再看坐庄人的对家有没有定主资格',
+   '不计入本局',
    '每局第一个出牌的必须是坐庄人', '必须由挂「庄」徽章的坐庄人第一个出牌',
-   '记牌', '只有当你作为庄家真的拿到底牌时', '一律不标注'].forEach((t) => {
+   '记牌', '只有当你作为庄家真的拿到底牌时', '一律不标注',
+   '前几轮出牌', '默认回看 2 轮', '1 / 2 / 3 / 5 / 全部', '已经打完的轮次'].forEach((t) => {
     ok(rules.indexOf(t) !== -1, '规则含「' + t + '」');
   });
 
@@ -355,6 +475,27 @@ function groupSnapshot(doc) {
     ok(/出完顺序|头游/.test(body), '结算含出完顺序');
     ok(/本局扣下的底牌|本局底牌/.test(body), '牌局结束时展示本局底牌');
     console.log('    结算摘要：' + body.replace(/\s+/g, ' ').slice(0, 220));
+
+    // 回顾：同时展示「扣牌前」与「扣牌后」的底牌
+    const rvBtn = $('btnReview');
+    ok(!!rvBtn, '结算弹窗提供「回顾本局」按钮');
+    if (rvBtn) {
+      rvBtn.click();
+      await sleep(40);
+      ok(visible('modalReplay'), '点「回顾本局」打开回顾视图');
+      const rb = $('replayBody');
+      const rbt = rb ? rb.textContent : '';
+      ok(/扣牌前的底牌（原始 8 张/.test(rbt), '回顾展示「扣牌前的底牌」（原始 8 张）：' +
+        ((/扣牌前的底牌[^）]*/.exec(rbt) || [])[0] || '无'));
+      ok(/扣牌后的底牌（实际扣下 8 张/.test(rbt), '回顾展示「扣牌后的底牌」（实际扣下的 8 张）：' +
+        ((/扣牌后的底牌[^）]*/.exec(rbt) || [])[0] || '无'));
+      const kb = rb ? rb.querySelectorAll('.replay-kitty') : [];
+      ok(kb.length === 2, '回顾里有 2 个底牌区块（扣牌前 + 扣牌后），实际 ' + kb.length);
+      ok(/第 1 轮/.test(rbt), '回顾逐轮展示本局出牌');
+      const rc = doc.querySelector('[data-close="modalReplay"]');
+      if (rc) { rc.click(); await sleep(20); }
+      ok(!visible('modalReplay'), '回顾弹窗可关闭');
+    }
   }
 
   /* ---------- 第 2 局：定主弹窗（你不是坐庄人）+ 抠底渲染分支 ---------- */
@@ -374,6 +515,35 @@ function groupSnapshot(doc) {
         this.lastTrickType = 'tractor';
       }
       return origSR.call(this, teamLevels);
+    };
+
+    // 第 2 局：重新发牌，保证
+    //   ① 「你」有定主资格、且手里有一对级牌（形式二，可以压过形式一）
+    //   ② 排在你之前的机器人至少有一家有资格（会先用「形式一」定主）
+    // 这样定主弹窗必然同时出现「可点的组合」和被置灰「已被压过」的组合。
+    const E2 = win.ShuangShengEngine;
+    const origDeal = E2.Round.prototype._deal;
+    let redealSeed = 77000;
+    E2.Round.prototype._deal = function () {
+      E2.Round.prototype._deal = origDeal; // 只对第 2 局生效
+      const order = [];
+      for (let i = 1; i <= 4; i++) order.push((this.dealer + i) % 4);
+      const before = order.slice(0, order.indexOf(0)); // 排在你之前的座位
+      for (let i = 0; i < 20000; i++) {
+        this.rng = lcg(redealSeed++);
+        origDeal.call(this);
+        const mine = E2.possibleDeclarations(this.hands[0], this.trumpRank);
+        const okMine = mine.some((o) => o.strength === 2);        // 你有「形式二」可压
+        const okBot = !before.length ||
+          before.some((s) => E2.declarationRequirement(this.hands[s], this.trumpRank).ok);
+        if (okMine && okBot) break;
+      }
+    };
+    // 第 2 局机器人只用「形式一」定主 —— 形式二锁死的场景已在 test/rules.js 覆盖
+    win.ShuangShengBots.botDeclare = function (hand, trumpRank, currentBest) {
+      const u = E2.possibleDeclarations(hand, trumpRank)
+        .filter((x) => x.strength === 1 && (!currentBest || x.strength > currentBest.strength));
+      return u.length ? u[0] : null;
     };
 
     // 关闭托管 → 第 2 局人工定主（第 1 局坐庄人是你，第 2 局不是）
@@ -412,8 +582,11 @@ function groupSnapshot(doc) {
         '每个可定主组合都写明用了哪几张牌');
       ok(!!$('btnRecDeclare'), '定主弹窗提供「推荐定主」按钮');
       const disBtns = declBtns.filter((b) => b.disabled);
+      ok(disBtns.length > 0, '机器人已用「形式一」定主 → 你的单张组合被置灰，实际置灰 ' + disBtns.length + ' 个');
       ok(disBtns.every((b) => /已被压过/.test(b.textContent)),
         '压不过当前定主的组合一律置灰并标注「已被压过」（本窗置灰 ' + disBtns.length + ' 个）');
+      ok(declBtns.filter((b) => !b.disabled).length > 0,
+        '你有「形式二」（对级牌）可以压过 → 至少有一个可点组合');
       ok(declBtns.filter((b) => !b.disabled).every((b) => !/已被压过/.test(b.textContent)),
         '可点的组合不会带「已被压过」标记');
       console.log('    定主组合：共 ' + declBtns.length + ' 种，置灰 ' + disBtns.length +
