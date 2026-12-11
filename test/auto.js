@@ -73,6 +73,65 @@ for (var t = 0; t < sampleRounds; t++) {
 ok(legalChecks > 200, '共校验 ' + legalChecks + ' 次策略选牌合法性');
 ok(nullReturns === 0, '有牌可出时策略从不返回 null（null 次数 ' + nullReturns + '）');
 
+// --- 2b) 出牌评估：六个策略在随机局面下都给出合法、在手的候选 ---
+console.log('出牌评估:');
+var peSituations = 0, peStratsBad = 0, peNull = 0, peIllegal = 0;
+var peWinRateBad = 0, peFloorMiss = 0, peDistinctSum = 0;
+for (var t2 = 0; t2 < sampleRounds; t2++) {
+  var round2 = new E.Round({ defendingTeam: t2 % 2, trumpRank: E.MIN_LEVEL, dealer: t2 % 4, rng: rnd });
+  round2.endDeclaring();
+  var ks2 = round2.kittySeat();
+  if (round2.kittyFaceDown) round2.skipKitty();
+  else {
+    round2.pickupKitty();
+    round2.discardKitty(ks2, Bots.botDiscardKitty(round2.hands[ks2], round2.ctx(), 'medium'));
+  }
+
+  var step2 = 0;
+  while (round2.phase === 'playing' && step2 < 400) {
+    step2++;
+    var seat2 = round2.turn;
+    var legal2 = round2.legalPlays(seat2);
+    if (!legal2.length) break;
+
+    var st2 = Bots.playStrategies(round2.hands[seat2], round2.trickPlays, round2.ctx(), seat2, {});
+    peSituations++;
+    if (st2.length !== 6) peStratsBad++;
+
+    var seen2 = {};
+    st2.forEach(function (s) {
+      if (!s.play || !s.play.length) { peNull++; return; }
+      var inLegal = legal2.some(function (p) { return key(p) === key(s.play); });
+      var inHand = s.play.every(function (c) {
+        return round2.hands[seat2].some(function (h) { return h.id === c.id; });
+      });
+      if (!inLegal || !inHand) peIllegal++;
+      var expect = Math.max(25, Math.min(85, Math.round(42 + s.score * 0.4)));
+      if (s.winRate !== expect) peWinRateBad++;
+      seen2[key(s.play)] = 1;
+    });
+    var distinct2 = Object.keys(seen2).length;
+    peDistinctSum += distinct2;
+    var legalKinds2 = {};
+    legal2.forEach(function (p) { legalKinds2[key(p)] = 1; });
+    var kinds2 = Object.keys(legalKinds2).length;
+    if (kinds2 >= 3) peRich++;
+    if (distinct2 < Math.min(3, kinds2)) peFloorMiss++;
+
+    var choice2 = st2[step2 % st2.length].play;
+    var res2 = round2.play(seat2, choice2);
+    if (!res2.ok) { failures++; console.error('  FAIL 出牌评估推进失败: ' + JSON.stringify(res2)); break; }
+  }
+}
+ok(peSituations > 50, '共采样 ' + peSituations + ' 个出牌局面');
+ok(peStratsBad === 0, '每个局面都给出 6 种策略（异常 ' + peStratsBad + '）');
+ok(peNull === 0, '策略从不给出空候选（异常 ' + peNull + '）');
+ok(peIllegal === 0, '候选出牌全部合法且在手（异常 ' + peIllegal + '）');
+ok(peWinRateBad === 0, '胜率一律由评分推出（异常 ' + peWinRateBad + '）');
+ok(peFloorMiss === 0, '合法出法 ≥3 时至少给出 3 种不同出法（异常 ' + peFloorMiss + '）');
+ok(peDistinctSum / peSituations >= 3,
+  '平均不同出法数 ' + (peDistinctSum / peSituations).toFixed(2) + ' ≥ 3');
+
 // --- 3) 策略跑完整局，200 分守恒 ---
 console.log('托管整局:');
 var total = 0;

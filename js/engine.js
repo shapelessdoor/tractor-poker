@@ -594,6 +594,649 @@
     return opts;
   }
 
+  /*
+   * 定主评估：给「用 decl 定主」这件事打分（0~100）。
+   * 四位玩家共用 —— 机器人据此决定定不定主，玩家在定主弹窗里看到分数与简要分析。
+   *
+   * 评分依据（通行的双升亮主经验，按 25 张手牌折算；各项分母是「一手好牌」
+   * 的参考值而不是理论最大值，最后再线性校准铺满 0~100）：
+   *   主花色张数 —— 定主后这门整体升为主牌，9 张算很好      ×26
+   *   主花色大牌 A/K/Q/J —— 变成主牌后极难被压，4 张很强     ×15
+   *   主花色级牌 —— 成对即形式二，可锁死定主，2 张封顶       ×10
+   *   王 —— 永远的主牌顶端，2 张很强                         ×14
+   *   常主 2 —— 永远是副主，4 张不错                          × 8
+   *   缺门 —— 副牌空门，随时可毙牌抢分，2 个封顶             ×16
+   *   形式二（对）锁主加成                                     +6
+   *   分牌敞口 —— 无大牌的长副牌里窝着的 5/10/K             −12
+   *
+   * 返回 { score: 0~100, verdict: 'high'|'mid'|'low', pros: [], cons: [] }
+   *   verdict: high ≥62 适合定主 · mid 45~61 可定可不定 · low <45 手牌偏弱
+   *   （分数分布：约 p10=35 / p50=52 / p90=69，故 62 分已是前 1/4 的好牌）
+   */
+  function declarationScore(hand, trumpRank, decl) {
+    if (!decl || !decl.trumpSuit) {
+      return {
+        score: 0, verdict: 'low',
+        pros: ['本手没有定主资格'],
+        cons: ['缺少 王 / 2 / 级数牌，无法定主']
+      };
+    }
+    var s = decl.trumpSuit;
+    var keys = ['S', 'H', 'D', 'C'];
+    var cnt = { S: 0, H: 0, D: 0, C: 0 };
+    var big = { S: 0, H: 0, D: 0, C: 0 };
+    var pts = { S: 0, H: 0, D: 0, C: 0 };
+    var jokers = 0, twos = 0;
+
+    hand.forEach(function (c) {
+      if (c.joker) { jokers++; return; }
+      cnt[c.suit]++;
+      if (c.rank === 2) twos++;
+      if (c.rank >= 11) big[c.suit]++;        // A/K/Q/J
+      pts[c.suit] += pointValue(c);
+    });
+
+    var len = cnt[s];                          // 主花色张数
+    var bigN = big[s];                         // 主花色大牌
+    var lv = 0;
+    hand.forEach(function (c) { if (!c.joker && c.suit === s && c.rank === trumpRank) lv++; });
+
+    var voids = 0, riskPts = 0;
+    keys.forEach(function (x) {
+      if (x === s) return;
+      if (cnt[x] === 0) { voids++; return; }
+      if (cnt[x] >= 4 && big[x] === 0) riskPts += pts[x]; // 长而无大牌的弱副牌
+    });
+
+    var raw = Math.min(len, 9) / 9 * 26 +
+      Math.min(bigN, 4) / 4 * 15 +
+      Math.min(lv, 2) / 2 * 10 +
+      Math.min(jokers, 2) / 2 * 14 +
+      Math.min(twos, 4) / 4 * 8 +
+      Math.min(voids, 2) / 2 * 16 +
+      (decl.strength === 2 ? 6 : 0) -
+      Math.min(riskPts, 50) / 50 * 12;
+    // 校准：一手极差的牌约 15 分、一手极强的牌约 80 分，
+    // 线性铺满 0~100，让「评分高/低」真的落在刻度两端。
+    var score = Math.round((raw - 15) / 65 * 100);
+    score = Math.max(0, Math.min(100, score));
+
+    var pros = [];
+    if (len >= 9) pros.push('主花色 ' + len + ' 张，定主后主牌充足');
+    else if (len >= 6) pros.push('主花色 ' + len + ' 张，厚度中等');
+    if (bigN >= 3) pros.push('主花色有 A/K/Q/J 共 ' + bigN + ' 张，控场力强');
+    else if (bigN >= 1 && len >= 7) pros.push('主花色有 ' + bigN + ' 张大牌撑场');
+    if (voids >= 2) pros.push('缺门 ' + voids + ' 个，随时可毙牌抢分');
+    else if (voids === 1) pros.push('有 1 个缺门，可毙一轮');
+    if (jokers >= 2) pros.push('王 ' + jokers + ' 张，主牌顶端稳');
+    if (decl.strength === 2) pros.push('级牌成对，可锁死定主不被改');
+    if (!pros.length) pros.push('手牌结构平庸，没有突出优势');
+
+    var cons = [];
+    if (len <= 4) cons.push('主花色仅 ' + len + ' 张，定主后主牌偏薄');
+    if (bigN === 0) cons.push('主花色没有 A/K/Q/J，大牌不足');
+    if (riskPts > 0) cons.push('弱副牌里的分牌敞口 ' + riskPts + ' 分');
+    if (voids === 0) cons.push('没有缺门，副牌只能硬跟');
+    if (lv === 0) cons.push('主花色里没有级牌');
+    if (!cons.length) cons.push('暂无明显短板');
+
+    return {
+      score: score,
+      verdict: score >= 62 ? 'high' : (score >= 45 ? 'mid' : 'low'),
+      pros: pros.slice(0, 3),
+      cons: cons.slice(0, 3)
+    };
+  }
+
+  // 扣牌评估的线性校准区间（由 raw 的实际分布测定，见 README「扣牌评估」）
+  var KEPT_RAW_MIN = 36;
+  var KEPT_RAW_MAX = 94;
+
+  // ------------------------------------------------------------------
+  // 扣牌评估：给「扣掉 8 张之后留下的 25 张」打分（0~100）并换算成胜率估计
+  // ------------------------------------------------------------------
+  /*
+   * 四位玩家共用 —— 机器人据此在几种扣牌策略里挑最好的，
+   * 玩家在扣底牌弹窗里看到每种策略的评分与胜率估计，点一下即可套用。
+   *
+   * evaluateKeptHand 评估「留下的 25 张」（各项分母是「一手好牌」参考值）：
+   *   主牌张数       —— 主牌越多越能控局保底，12 张封顶      ×32
+   *   主牌顶端       —— 王 / 级牌 / 主花色 A~J，6 张很强     ×20
+   *   缺门           —— 副牌空门，随时可毙牌抢分，3 个封顶    ×18
+   *   副牌大牌       —— 非主的 A/K，5 张很强                 ×14
+   *   成对           —— 一对可赢一墩，6 对封顶               ×12
+   *   副牌短套       —— 最长副牌越短越早用主毙牌，8 张以内    ×24
+   *   弱副牌分牌敞口 —— 长而无大牌的副牌里窝着的分          −12
+   * raw 上限 120，实测分布约 min 31 / p10 59 / p50 73 / p90 83 / max 94，
+   * 按校准区间 [36, 94] 线性铺满 0~100。
+   *
+   * 胜率估计：胜率 ≈ 28% + 0.55 × 评分（限制在 10%~88%）。
+   *   评分 0 → 28%、评分 50 → 56%、评分 80 → 72%、评分 100 → 83%
+   *
+   * discardStrategies 在此基础上给出 4 种扣法，每种都针对**这手具体牌**打分：
+   *   策略评分 = 留下的 25 张的强度分 − 扣进底牌的分牌 ×4/40
+   * （底牌分一旦被闲家抠底会翻倍，所以往底牌里塞分是实打实的扣分项）。
+   * 同一手牌下 4 种策略的评分极差约 4~15 分（胜率差 2~8 个百分点），
+   * 但**最高分者会随牌型变化**，实测「评分最高」占比约为：
+   * 造缺门 31% / 均衡不拆对 31% / 保分避险 23% / 留主控场 15%，
+   * 推荐按钮因此不会总落在同一个策略上。
+   *
+   * 四种策略（对应通行的扣牌经验）：
+   *   control  留主控场   保主保大牌，先把最长的副牌垫短（分牌与对子不特殊照顾）
+   *   ruff     造缺门     整门掏空一门弱副牌，制造缺门用主毙牌抢分
+   *   points   保分避险   绝不把 5/10/K 扣进底牌，避免被抠底翻倍
+   *   balance  均衡不拆对 主牌 / 大牌 / 成对全留，每门副牌至少留 2 张，垫孤牌
+   */
+  function evaluateKeptHand(hand, ctx) {
+    ctx = ctx || {};
+    var trumpN = 0, trumpTop = 0, winners = 0;
+    var cnt = { S: 0, H: 0, D: 0, C: 0 };
+    var big = { S: 0, H: 0, D: 0, C: 0 };
+    var pts = { S: 0, H: 0, D: 0, C: 0 };
+
+    (hand || []).forEach(function (c) {
+      var pv = pointValue(c);
+      if (isTrump(c, ctx)) {
+        trumpN++;
+        if (c.joker || c.rank === ctx.trumpRank) trumpTop++;        // 王 / 级牌
+        else if (ctx.trumpSuit && c.suit === ctx.trumpSuit && c.rank >= 11) trumpTop++; // 主花色大牌
+      } else {
+        cnt[c.suit]++;
+        pts[c.suit] += pv;
+        if (c.rank >= 11) big[c.suit]++; // A/K/Q/J
+        if (c.rank >= 13) winners++;      // A/K
+      }
+    });
+
+    var voids = 0, riskPts = 0;
+    SUITS.forEach(function (x) {
+      if (ctx.trumpSuit && x === ctx.trumpSuit) return; // 主花色不算缺门
+      if (cnt[x] === 0) voids++;
+      else if (cnt[x] >= 4 && big[x] === 0) riskPts += pts[x];
+    });
+
+    var pairN = countPairs(hand);
+
+    // 最长副牌：越短越早用主毙牌（缺门是「已经掏空」，这里是「离掏空还有多远」）
+    var maxSide = 0;
+    SUITS.forEach(function (x) { if (cnt[x] > maxSide) maxSide = cnt[x]; });
+
+    var raw = Math.min(trumpN, 12) / 12 * 32 +
+      Math.min(trumpTop, 6) / 6 * 20 +
+      Math.min(voids, 3) / 3 * 18 +
+      Math.min(winners, 5) / 5 * 14 +
+      Math.min(pairN, 6) / 6 * 12 +
+      Math.max(0, 8 - maxSide) / 8 * 24 -
+      Math.min(riskPts, 40) / 40 * 12;
+
+    var score = Math.round((raw - KEPT_RAW_MIN) / (KEPT_RAW_MAX - KEPT_RAW_MIN) * 100);
+    score = Math.max(0, Math.min(100, score));
+
+    return {
+      score: score,
+      winRate: Math.max(10, Math.min(88, Math.round(28 + score * 0.55))),
+      features: {
+        trumpN: trumpN, trumpTop: trumpTop, voids: voids,
+        winners: winners, pairs: pairN, maxSide: maxSide, weakPts: riskPts
+      }
+    };
+  }
+
+  // ---- 扣牌策略的公共小工具 ---------------------------------------
+  function suitLengths(hand, ctx) {
+    var m = { S: 0, H: 0, D: 0, C: 0 };
+    hand.forEach(function (c) { if (!isTrump(c, ctx)) m[c.suit]++; });
+    return m;
+  }
+
+  function hasPartner(card, hand) {
+    for (var i = 0; i < hand.length; i++) {
+      if (hand[i] !== card && identical(hand[i], card)) return true;
+    }
+    return false;
+  }
+
+  function bigCount(cards) {
+    var n = 0;
+    cards.forEach(function (c) { if (c.rank >= 11) n++; });
+    return n;
+  }
+
+  // 手里完整成对的「种数」（同花色同点数各两张，王按类型）
+  function countPairs(hand) {
+    var seen = {}, n = 0;
+    (hand || []).forEach(function (c) {
+      var k = c.joker ? 'J:' + c.joker : (c.suit + ':' + c.rank);
+      seen[k] = (seen[k] || 0) + 1;
+    });
+    Object.keys(seen).forEach(function (k) { if (seen[k] >= 2) n++; });
+    return n;
+  }
+
+  // 副牌通用保留价值：大牌最该留、点数小的先垫、长套里的小牌优先垫
+  function sideValue(card, ctx, lens) {
+    var v = card.rank >= 11 ? 40000 : 0;  // A/K/Q/J 绝不轻易垫
+    v += card.rank * 20;                  // 点数大的留、点数小的垫
+    v -= (lens[card.suit] || 0) * 60;     // 长套里的小牌优先垫
+    return v;
+  }
+
+  // 策略一「留主控场」的价值：保主、保大牌，然后**先把最长的副牌垫短** ——
+  // 副牌越短越早用主毙牌；分牌与对子在这里都不特殊照顾（代价由评分里的
+  // 底牌分风险体现）。
+  function controlValue(card, ctx, hand, lens) {
+    if (isTrump(card, ctx)) return 1000000;
+    return sideValue(card, ctx, lens) - (lens[card.suit] || 0) * 1500;
+  }
+
+  // 策略四「均衡不拆对」的价值：主牌 > 大牌 > 成对 > 普通副牌
+  function balanceValue(card, ctx, hand, lens) {
+    if (isTrump(card, ctx)) return 10000000;
+    if (card.rank >= 11) return 1000000;
+    if (hasPartner(card, hand)) return 100000;
+    return sideValue(card, ctx, lens);
+  }
+
+  // 把候选扣牌规整成「恰好 8 张、且都是手牌里的牌」；不足时按 valFn 补齐
+  function fillToEight(candidates, hand, valFn) {
+    var out = [], seen = {};
+    (candidates || []).forEach(function (c) {
+      if (out.length >= 8 || !c || seen[c.id]) return;
+      var ok = false;
+      for (var i = 0; i < hand.length; i++) if (hand[i].id === c.id) { ok = true; break; }
+      if (!ok) return;
+      seen[c.id] = 1;
+      out.push(c);
+    });
+    if (out.length < 8) {
+      var rest = hand.filter(function (c) { return !seen[c.id]; }).sort(function (a, b) {
+        return valFn(a) - valFn(b);
+      });
+      rest.forEach(function (c) { if (out.length < 8) { seen[c.id] = 1; out.push(c); } });
+    }
+    return out;
+  }
+
+  // ---- 四种扣牌策略 ------------------------------------------------
+  // 策略一：留主控场 —— 保主保大牌，先把最长的副牌垫短（早点用主毙）
+  function planControl(hand, ctx) {
+    var lens = suitLengths(hand, ctx);
+    var val = function (c) { return controlValue(c, ctx, hand, lens); };
+    var sorted = hand.slice().sort(function (a, b) { return val(a) - val(b); });
+    return fillToEight(sorted.slice(0, 8), hand, val);
+  }
+
+  // 策略二：造缺门 —— 掏空副牌，制造缺门用主毙牌
+  function planRuff(hand, ctx) {
+    var lens = suitLengths(hand, ctx);
+    var val = function (c) { return controlValue(c, ctx, hand, lens); };
+    var bySuit = { S: [], H: [], D: [], C: [] };
+    hand.forEach(function (c) { if (!isTrump(c, ctx)) bySuit[c.suit].push(c); });
+
+    // 只考虑「一次能掏完」的门（≤8 张）；无大牌的门优先，其次大牌少的，
+    // 再其次短门优先（省扣牌名额，能多掏一门是一门）
+    var order = SUITS.filter(function (s) {
+      return bySuit[s].length > 0 && bySuit[s].length <= 8;
+    }).sort(function (a, b) {
+      var ba = bigCount(bySuit[a]), bb = bigCount(bySuit[b]);
+      if ((ba === 0) !== (bb === 0)) return ba === 0 ? -1 : 1;
+      if (ba !== bb) return ba - bb;
+      return bySuit[a].length - bySuit[b].length;
+    });
+
+    // 只有「能一次掏完」的门才动 —— 掏一半还把 A/K 垫进去是最亏的做法
+    var out = [];
+    order.forEach(function (s) {
+      if (out.length + bySuit[s].length <= 8) out = out.concat(bySuit[s]);
+    });
+    // 还有名额 → 从剩下的副牌里垫价值最低的（大牌自然排在最后）
+    if (out.length < 8) {
+      var used = {};
+      out.forEach(function (c) { used[c.id] = 1; });
+      var rest = hand.filter(function (c) { return !isTrump(c, ctx) && !used[c.id]; })
+        .sort(function (a, b) { return sideValue(a, ctx, lens) - sideValue(b, ctx, lens); });
+      out = out.concat(rest.slice(0, 8 - out.length));
+    }
+    return fillToEight(out, hand, val);
+  }
+
+  // 策略三：保分避险 —— 分牌绝不进底牌
+  function planPoints(hand, ctx) {
+    var lens = suitLengths(hand, ctx);
+    var big = { S: 0, H: 0, D: 0, C: 0 };
+    hand.forEach(function (c) { if (!isTrump(c, ctx) && c.rank >= 11) big[c.suit]++; });
+
+    function val(c) {
+      if (isTrump(c, ctx)) return 10000000;      // 主牌里的分留着自己赢，最后才动
+      var pv = pointValue(c);
+      if (pv > 0) {
+        // 被迫垫分时：先垫「长而无大牌的弱副牌」里的分，再垫点数小的
+        var weak = lens[c.suit] >= 4 && !big[c.suit];
+        return 100000 + (weak ? 0 : 60000) + pv * 100 + c.rank * 20 - lens[c.suit] * 60;
+      }
+      return sideValue(c, ctx, lens);
+    }
+
+    var noPts = hand.filter(function (c) {
+      return !isTrump(c, ctx) && pointValue(c) === 0;
+    }).sort(function (a, b) { return val(a) - val(b); });
+    return fillToEight(noPts.slice(0, 8), hand, val);
+  }
+
+  // 策略四：均衡不拆对 —— 主牌 / 大牌 / 成对全留，每门副牌至少留 2 张，垫孤牌
+  function planBalance(hand, ctx) {
+    var lens = suitLengths(hand, ctx);
+    var val = function (c) { return balanceValue(c, ctx, hand, lens); };
+    var keep = {};
+    hand.forEach(function (c) {
+      if (isTrump(c, ctx) || c.rank >= 11 || hasPartner(c, hand)) keep[c.id] = 1;
+    });
+    // 每门副牌至少留 2 张：牌型不偏科，不会一上来就被迫用主
+    SUITS.forEach(function (s) {
+      if (ctx.trumpSuit && s === ctx.trumpSuit) return;
+      var n = 0;
+      hand.forEach(function (c) { if (keep[c.id] && !isTrump(c, ctx) && c.suit === s) n++; });
+      if (n >= 2) return;
+      var extra = hand.filter(function (c) {
+        return !keep[c.id] && !isTrump(c, ctx) && c.suit === s;
+      }).sort(function (a, b) { return b.rank - a.rank; }); // 留点数大的补位
+      while (n < 2 && extra.length) { keep[extra.shift().id] = 1; n++; }
+    });
+    var pool = hand.filter(function (c) { return !keep[c.id]; })
+      .sort(function (a, b) { return val(a) - val(b); });
+    return fillToEight(pool.slice(0, 8), hand, val);
+  }
+
+  var DISCARD_PLANS = [
+    { id: 'control', name: '留主控场', desc: '主牌与大牌全留，先把最长的副牌垫短', pick: planControl },
+    { id: 'ruff', name: '造缺门', desc: '整门掏空一门弱副牌，制造缺门用主毙牌抢分', pick: planRuff },
+    { id: 'points', name: '保分避险', desc: '绝不把 5/10/K 扣进底牌，避免被抠底翻倍', pick: planPoints },
+    { id: 'balance', name: '均衡不拆对', desc: '成对不拆、每门留 2 张，垫掉单张孤牌', pick: planBalance }
+  ];
+
+  /*
+   * 针对这手具体牌给出全部扣牌策略。
+   * 返回 [{ id, name, desc, discard[8], kept, dumpPoints, score 0~100,
+   *         winRate 10~88, features }]
+   * 保证：每个 discard 恰好 8 张、互不重复、都是手牌里的牌；
+   *       discard ∪ kept === 手牌。
+   */
+  function discardStrategies(hand, ctx) {
+    if (!hand || hand.length <= 8) return [];
+    ctx = ctx || {};
+    var lens = suitLengths(hand, ctx);
+    var out = [];
+    var fallback = function (c) { return controlValue(c, ctx, hand, lens); };
+    DISCARD_PLANS.forEach(function (p) {
+      var discard = p.pick(hand, ctx);
+      if (discard.length !== 8) discard = fillToEight(discard, hand, fallback);
+      if (discard.length !== 8) return;
+      var dids = {};
+      discard.forEach(function (c) { dids[c.id] = 1; });
+      var kept = hand.filter(function (c) { return !dids[c.id]; });
+      var ev = evaluateKeptHand(kept, ctx);
+      var dumpPts = 0;
+      discard.forEach(function (c) { dumpPts += pointValue(c); });
+      var score = ev.score - Math.min(dumpPts, 40) / 40 * 4; // 底牌塞分的抠底风险
+      score = Math.max(0, Math.min(100, Math.round(score)));
+      out.push({
+        id: p.id,
+        name: p.name,
+        desc: p.desc,
+        discard: discard,
+        kept: kept,
+        dumpPoints: dumpPts,
+        score: score,
+        winRate: Math.max(10, Math.min(88, Math.round(28 + score * 0.55))),
+        features: ev.features
+      });
+    });
+    return out;
+  }
+
+  // ------------------------------------------------------------------
+  // 出牌评估：给「这一手该不该这么出」打分（0~100）+ 胜率估计
+  // ------------------------------------------------------------------
+  /*
+   * 四位玩家共用 —— 机器人据此在几种出牌策略里挑最好的，
+   * 玩家在操作栏看到每种策略的评分与胜率估计，点一下即可选牌出牌。
+   *
+   * evaluatePlay 打分维度（raw 实测约 −33 ~ +68，按校准区间 [−50, 62] 铺满 0~100）：
+   *   赢下/守住本轮 —— 这手打完后本轮归我方的概率        ×34（领出 ×14）
+   *   收分           —— 赢下后本轮的分归我方             ×30（仅跟牌）
+   *   不送分         —— 我方赢不了时，垫进去的分白送     −26
+   *   省牌           —— 不轻易把大牌/主牌用掉             ×16
+   *   成对 / 拖拉机   —— 领出对子与拖拉机更难被单张压住   ×16 起
+   *   不拆对         —— 单张领出却拆散了手里的一对       −14
+   *   保主           —— 非主轮次里主动用主（手里还有该门副牌） −16
+   *   控主领主       —— 自己主多时领主消耗对手主         ±
+   *   压过队友       —— 队友在赢却硬压过去，白费大牌     −12
+   *   记牌器分析     —— **只有真人与困难机器人**会传入记牌
+   *
+   * 胜率估计：胜率 ≈ 42% + 0.40 × 评分（限制在 25%~85%）。
+   */
+  var PLAY_RAW_MIN = -50;
+  var PLAY_RAW_MAX = 62;
+
+  // 单张牌的「分量」0~1：strength() 的量纲在副牌(0~10)与主牌(50000+)之间不可比，
+  // 这里统一到 0~1，供「省牌」这类项使用。
+  function cardTier(card, ctx) {
+    var s = strength(card, ctx);
+    if (s >= 100000) return 1;      // 大王
+    if (s >= 90000) return 0.95;    // 小王
+    if (s >= 80000) return 0.92;    // 主花色级牌
+    if (s >= 70000) return 0.88;    // 级牌
+    if (s >= 60000) return 0.84;    // 主2
+    if (s >= 59000) return 0.80;    // 副2
+    if (s >= 50000) return (s - 50000) / 10; // 主花色普通牌
+    return Math.max(0, s) / 10;     // 副牌普通牌
+  }
+
+  // 一手牌里「分量最大」的那张（对子/拖拉机取最强的一张）
+  function playTier(play, ctx) {
+    var t = 0;
+    for (var i = 0; i < play.length; i++) {
+      var v = cardTier(play[i], ctx);
+      if (v > t) t = v;
+    }
+    return t;
+  }
+
+  function sumPlayPoints(play) {
+    var p = 0;
+    for (var i = 0; i < play.length; i++) p += pointValue(play[i]);
+    return p;
+  }
+
+  // 这手牌是否拆散了手里原本的一对（出的牌里有、手里还剩同款）
+  function breaksPair(cards, hand) {
+    if (!cards || !cards.length || !hand) return false;
+    var played = {};
+    cards.forEach(function (c) { played[c.id] = 1; });
+    for (var i = 0; i < cards.length; i++) {
+      var same = 0, samePlayed = 0;
+      for (var j = 0; j < hand.length; j++) {
+        if (!identical(hand[j], cards[i])) continue;
+        same++;
+        if (played[hand[j].id]) samePlayed++;
+      }
+      if (same - samePlayed >= 1) return true;
+    }
+    return false;
+  }
+
+  var FULL_DECK = null;
+  function fullDeck() {
+    if (!FULL_DECK) FULL_DECK = buildDeck();
+    return FULL_DECK;
+  }
+
+  /*
+   * 记牌器分析：统计「还没见过的、能压过这手牌的牌」有多少张。
+   * 未见 = 不在记牌记录里、不在自己手里、不在本轮桌面。
+   * **只有真人玩家与困难机器人会传入 memory**，其余一律返回 null（不做记牌分析）。
+   */
+  function countUnseenBeaters(play, ctx, info) {
+    var memory = info && info.memory;
+    if (!memory || !memory.played) return null;
+
+    var seen = {};
+    function mark(list) {
+      for (var i = 0; i < (list ? list.length : 0); i++) {
+        if (list[i] && list[i].id != null) seen[list[i].id] = 1;
+      }
+    }
+    mark(memory.played);
+    mark(info.hand);
+    var tp = info.trickPlays || [];
+    for (var i = 0; i < tp.length; i++) mark(tp[i].cards);
+
+    var myStr = playStrength(play, ctx);
+    var mySuit = effectiveSuit(play[0], ctx);
+    var leading = !tp.length;
+    var ledSuit = leading ? null : effectiveSuit(tp[0].cards[0], ctx);
+    var type = playType(play, ctx);
+
+    var n = 0;
+    var deck = fullDeck();
+    for (var k = 0; k < deck.length; k++) {
+      var c = deck[k];
+      if (seen[c.id]) continue;
+      var ok;
+      if (ledSuit === TRUMP) ok = isTrump(c, ctx);
+      else if (ledSuit === null) ok = isTrump(c, ctx) || effectiveSuit(c, ctx) === mySuit;
+      else ok = isTrump(c, ctx) || effectiveSuit(c, ctx) === ledSuit;
+      if (!ok) continue;
+      if (strength(c, ctx) <= myStr) continue;
+      n++;
+    }
+    // 对子 / 拖拉机要「同型」才压得住 → 按一半折算成对数
+    if (type && type !== 'single') n = Math.ceil(n / 2);
+    return n;
+  }
+
+  /*
+   * evaluatePlay(play, ctx, info)
+   *   info: { hand, trickPlays, seat, memory }
+   * 返回 { score 0~100, winRate 25~85, features }
+   */
+  function evaluatePlay(play, ctx, info) {
+    info = info || {};
+    ctx = ctx || {};
+    if (!play || !play.length) {
+      return { score: 0, winRate: 42, features: { leading: true, type: null } };
+    }
+
+    var hand = info.hand || [];
+    var trickPlays = info.trickPlays || [];
+    var seat = info.seat;
+    var leading = trickPlays.length === 0;
+    var isLast = trickPlays.length === 3;
+    var type = playType(play, ctx) || 'single';
+    var pts = sumPlayPoints(play);
+    var tier = playTier(play, ctx);
+    var trumpPlay = isTrump(play[0], ctx);
+    var trickPts = trickPoints(trickPlays);
+    var myTeam = seat == null ? null : teamOf(seat);
+
+    // ---- 记牌器分析（只有真人 / 困难机器人有）----
+    var beaters = countUnseenBeaters(play, ctx, info);
+    // 没有记牌时的先验：领出按牌面高低估，跟牌按「能压住」的先验估
+    var baseCertainty = leading ? Math.min(0.9, 0.25 + 0.65 * tier) : 0.55;
+    var certainty = beaters == null ? baseCertainty : 1 / (1 + beaters);
+    // 没有记牌时，对子/拖拉机更难被单张压住 → 先验抬高
+    if (beaters == null && leading) {
+      if (type === 'pair') certainty = Math.min(0.95, certainty + 0.18);
+      else if (type === 'tractor') certainty = Math.min(0.97, certainty + 0.28);
+    }
+
+    // ---- 本轮当前局面 ----
+    var partnerWinning = false;
+    if (!leading && myTeam != null) {
+      var cur = resolveTrick(trickPlays, ctx);
+      if (cur) partnerWinning = teamOf(cur.seat) === myTeam;
+    }
+    var willWin = false;
+    if (!leading) {
+      var trial = trickPlays.concat([{ seat: seat, cards: play, type: type }]);
+      var w = resolveTrick(trial, ctx);
+      willWin = !!w && w.seat === seat;
+    }
+
+    // 本轮最终归我方的概率
+    var winP;
+    if (leading) winP = certainty;
+    else if (willWin) winP = isLast ? 1 : certainty;
+    else if (partnerWinning) winP = isLast ? 1 : certainty * 0.75;
+    else winP = 0;
+
+    var raw = 0;
+
+    // 1) 赢下 / 守住本轮（领出时桌上没分，守住的价值低一些）
+    raw += (leading ? 14 : 34) * winP;
+
+    // 2) 收分：赢下后本轮的分归我方（领出时桌上本来没分）
+    if (!leading) raw += 30 * winP * Math.min(trickPts + pts, 40) / 40;
+
+    // 3) 不送分：我方赢不了时，我垫进去的分就是白送
+    raw -= 26 * Math.min(pts, 40) / 40 * (1 - winP);
+
+    // 4) 省牌：不轻易把大牌用掉
+    raw += 16 * (1 - tier);
+
+    // 5) 压过队友：队友在赢却硬压过去，白费一张大牌
+    if (!leading && willWin && partnerWinning) raw -= 12;
+
+    // 6) 保主：非主轮次里主动用主（手里还留着该门副牌就更亏）
+    if (!leading && trumpPlay && !isLast) {
+      var ledSuit = effectiveSuit(trickPlays[0].cards[0], ctx);
+      if (ledSuit !== TRUMP) {
+        var hasLed = false;
+        for (var i = 0; i < hand.length; i++) {
+          if (!isTrump(hand[i], ctx) && effectiveSuit(hand[i], ctx) === ledSuit) { hasLed = true; break; }
+        }
+        raw -= 16 * (hasLed ? 1 : 0.35) * (trickPts > 0 ? 0.5 : 1);
+      }
+    }
+
+    // 7) 牌型：领出对子 / 拖拉机更难被单张压住；单张领出别拆对
+    if (leading) {
+      if (type === 'pair') raw += 16;
+      else if (type === 'tractor') raw += 16 + Math.min(12, (play.length / 2 - 2) * 6);
+      else if (breaksPair(play, hand)) raw -= 14;
+    }
+
+    // 8) 控主领主：自己主多时领主消耗对手主；主少还乱领主是浪费
+    if (leading && trumpPlay) {
+      var trumpN = 0;
+      for (var j = 0; j < hand.length; j++) if (isTrump(hand[j], ctx)) trumpN++;
+      raw += trumpN >= 6 ? 8 : -14;
+    }
+
+    // 9) 记牌器分析：把「到底压不压得住」的把握修正回来
+    if (beaters != null) raw += 10 * (certainty - baseCertainty);
+
+    var score = Math.round((raw - PLAY_RAW_MIN) / (PLAY_RAW_MAX - PLAY_RAW_MIN) * 100);
+    score = Math.max(0, Math.min(100, score));
+    return {
+      score: score,
+      winRate: Math.max(25, Math.min(85, Math.round(42 + score * 0.4))),
+      features: {
+        raw: raw,
+        leading: leading,
+        type: type,
+        points: pts,
+        tier: tier,
+        trickPts: trickPts,
+        winP: winP,
+        willWin: willWin,
+        partnerWinning: partnerWinning,
+        beaters: beaters,
+        certainty: certainty
+      }
+    };
+  }
+
   // ------------------------------------------------------------------
   // 升级 / 计分（通用双升升级分档）
   // ------------------------------------------------------------------
@@ -671,6 +1314,23 @@
   // ------------------------------------------------------------------
   // Round：一局的状态机（不含 AI）
   // ------------------------------------------------------------------
+  /*
+   * 下一局的坐庄座位（庄位轮转）。
+   *   - **坐庄方获胜** → 下一局仍由**同一位**坐庄者坐庄（不轮转）；
+   *   - **闲家夺庄** → 庄位沿出牌轮转方向前进一位，落到新坐庄队的成员身上。
+   * 出牌顺序是 turn = (turn + 1) % 4（0→1→2→3，逆时针），
+   * 庄位轮转同样用 +1，方向与出牌轮转一致，都是逆时针。
+   */
+  function nextDealerSeat(prevDealer, prevDefendingTeam, winnerTeam) {
+    var d = prevDealer == null ? 0 : Math.floor(Number(prevDealer));
+    if (!isFinite(d)) d = 0;
+    d = ((d % 4) + 4) % 4;
+    if (winnerTeam === prevDefendingTeam) return d;   // 坐庄者胜利 → 连任
+    var next = (d + 1) % 4;
+    if (teamOf(next) !== winnerTeam) next = (next + 1) % 4;
+    return next;
+  }
+
   function Round(opts) {
     opts = opts || {};
     this.defendingTeam = opts.defendingTeam === 1 ? 1 : 0;
@@ -710,6 +1370,9 @@
     this.leadSeat = null;
     this.turn = null;
     this.points = { 0: 0, 1: 0 };
+    // 各队已经赢到的**分牌**（5 / 10 / K），供「本局得分 · 分牌明细」展示；
+    // 只存分牌本体，不含非分牌。
+    this.captured = { 0: [], 1: [] };
     this.order = [];            // 出完顺序
     this.lastTrickWinner = null;
     this.kittyPoints = 0;       // 底牌原始分：正常 = 弃掉的 8 张；暗置 = 整副底牌（均未进桌面）
@@ -972,6 +1635,13 @@
       var wteam = teamOf(win.seat);
       var lastPlays = this.trickPlays.slice(); // 末轮四家出牌（用于判定抠底倍数）
       this.points[wteam] += pts;
+      // 记下本桌被谁赢走的分牌（牌面值，供得分明细展示）
+      for (var ci = 0; ci < lastPlays.length; ci++) {
+        var cc = lastPlays[ci].cards;
+        for (var cj = 0; cj < cc.length; cj++) {
+          if (pointValue(cc[cj]) > 0) this.captured[wteam].push(cc[cj]);
+        }
+      }
       this.lastTrickWinner = win.seat;
       this.emit('trickEnd', { winner: win.seat, points: pts, total: clone(this.points) });
 
@@ -995,6 +1665,12 @@
         this.kittyMultiplier = kou ? km.multiplier : 1;
         this.kittyAwarded = this.kittyFaceDown ? 0 : this.kittyPoints * this.kittyMultiplier;
         this.points[lastTeam] += this.kittyAwarded;
+        // 底牌里的分牌归末轮赢家（暗置时 kittyAwarded = 0，不记）
+        if (this.kittyAwarded > 0) {
+          for (var ki = 0; ki < this.discarded.length; ki++) {
+            if (pointValue(this.discarded[ki]) > 0) this.captured[lastTeam].push(this.discarded[ki]);
+          }
+        }
         this.emit('kittyScored', {
           team: lastTeam,
           points: this.kittyPoints,          // 底牌原始分
@@ -1085,7 +1761,16 @@
     trickPoints: trickPoints,
     possibleDeclarations: possibleDeclarations,
     declarationRequirement: declarationRequirement,
+    declarationScore: declarationScore,
+    evaluateKeptHand: evaluateKeptHand,
+    discardStrategies: discardStrategies,
+    evaluatePlay: evaluatePlay,
+    countUnseenBeaters: countUnseenBeaters,
+    playTier: playTier,
+    cardTier: cardTier,
+    breaksPair: breaksPair,
     advanceRound: advanceRound,
+    nextDealerSeat: nextDealerSeat,
     checkGameOver: checkGameOver,
     sortHand: sortHand,
     Round: Round

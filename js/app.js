@@ -21,12 +21,16 @@
     levels: { 0: 2, 1: 2 },
     defendingTeam: 0,
     dealer: 0,
+    prevDefendingTeam: 0,     // 上一局坐庄队（庄位轮转用）
     roundNo: 1,
     round: null,
     memory: { played: [] },
     selected: [],          // 选中的卡 id（出牌）
     selSeat: null,         // 选中卡属于哪个座位
     discardSelected: [],   // 选中的底牌 id
+    kittyStrats: [],       // 扣牌评估：当前手牌的四种扣牌策略
+    playStrats: [],        // 出牌评估：本轮六种出牌策略的候选与评分
+    playEvalSel: -1,       // 出牌评估里当前被点中的那一组（-1 = 未点）
     pendingSeat: null,     // 当前等待输入的座位
     pendingType: null,     // 'declare' | 'kitty' | 'play'
     pendingResolve: null,
@@ -41,12 +45,16 @@
     phaseName: '准备中',
     sortMode: 'suit',        // 'suit' | 'smart' | 'rank' 理牌方式
     trickDisplayMs: 2000,    // 每轮出完后展示时长（可配置）
+    declareThinkMs: 15000,   // 每局「定主思考」阶段时长（可配置，0 = 跳过）
     recentTricks: 2,         // 「前几轮出牌」默认回看几轮（0 = 全部）
     auto: { on: false, intervalMs: 1200, strategy: 'follow' }, // 自动托管
     showingTrick: false,      // 是否正在展示已完成的轮次
     lastTrick: null,          // { plays, winner, points }
     recommendText: '',
-    recommendCards: null     // 推荐出牌的具体牌（用于显示牌型标签）
+    recommendCards: null,     // 推荐出牌的具体牌（用于显示牌型标签）
+    thinking: false,          // 是否处于「定主思考」阶段
+    thinkingSec: 0,           // 定主思考剩余秒数
+    thinkingSkip: false       // 点了「立即开始定主」
   };
 
   function freshStats() {
@@ -82,6 +90,13 @@
     if (isNaN(v)) return 2;
     if (RECENT_CHOICES.indexOf(v) === -1) return 2;
     return v;
+  }
+
+  // 「定主思考」阶段时长（毫秒）：0 ~ 60 秒
+  function clampThink(v) {
+    v = parseInt(v, 10);
+    if (isNaN(v)) return 15000;
+    return Math.max(0, Math.min(60000, v));
   }
 
   // ------------------------------------------------------------------
@@ -132,6 +147,7 @@
   function toggleCard(seat, id) {
     if (G.selSeat !== seat) { G.selSeat = seat; G.selected = []; }
     G.recommendText = ''; G.recommendCards = null;
+    G.playEvalSel = -1;
     var i = G.selected.indexOf(id);
     if (i === -1) G.selected.push(id); else G.selected.splice(i, 1);
     render();
@@ -183,6 +199,7 @@
       closeModal('modalKitty');
       G.pendingType = null; G.pendingSeat = null; G.pendingResolve = null;
       G.discardSelected = [];
+      G.kittyStrats = [];
       var discard = Bots.botDiscardKitty(r.hands[seat], r.ctx(), G.difficulty);
       r.discardKitty(seat, discard);
       render();
@@ -226,6 +243,7 @@
         if (typeof s.autoIntervalMs === 'number') G.auto.intervalMs = s.autoIntervalMs;
         if (s.autoStrategy) G.auto.strategy = s.autoStrategy;
         if (typeof s.recentTricks === 'number') G.recentTricks = clampRecent(s.recentTricks);
+        if (typeof s.declareThinkMs === 'number') G.declareThinkMs = clampThink(s.declareThinkMs);
       }
     } catch (e) {}
 
@@ -247,6 +265,8 @@
     $('trickDelay').value = G.trickDisplayMs;
     $('autoInterval').value = G.auto.intervalMs;
     $('partnerBot').value = G.partnerHuman ? 'human' : 'bot';
+    var dk = $('declareThink');
+    if (dk) dk.value = G.declareThinkMs;
     var rn = $('recentN');
     if (rn) rn.textContent = G.recentTricks === 0 ? '全部' : G.recentTricks + ' 轮';
   }
@@ -257,7 +277,7 @@
         difficulty: G.difficulty, sortMode: G.sortMode,
         trickDisplayMs: G.trickDisplayMs, partnerHuman: G.partnerHuman,
         autoIntervalMs: G.auto.intervalMs, autoStrategy: G.auto.strategy,
-        recentTricks: G.recentTricks
+        recentTricks: G.recentTricks, declareThinkMs: G.declareThinkMs
       }));
     } catch (e) {}
   }
@@ -296,6 +316,16 @@
       G.trickDisplayMs = Math.max(0, Math.min(10000, v));
       $('trickDelay').value = G.trickDisplayMs;
       persistSettings();
+    });
+
+    // 定主思考阶段时长（可配置，默认 15 秒，0 = 跳过）
+    var dkEl = $('declareThink');
+    if (dkEl) dkEl.addEventListener('change', function () {
+      var v = clampThink(dkEl.value);
+      G.declareThinkMs = v;
+      dkEl.value = v;
+      persistSettings();
+      toast(v === 0 ? '已关闭「定主思考」阶段' : '定主思考：每局 ' + (v / 1000) + ' 秒');
     });
 
     // 关闭模态
@@ -345,6 +375,7 @@
     G.levels = { 0: E.MIN_LEVEL, 1: E.MIN_LEVEL };
     G.defendingTeam = 0;
     G.dealer = 0;
+    G.prevDefendingTeam = 0;   // 上一局坐庄队（庄位轮转用）
     G.roundNo = 1;
     G.history = [];
     G.stats = freshStats();
@@ -376,6 +407,16 @@
     G.showingTrick = false;
     G.lastTrick = null;
     G.recommendText = ''; G.recommendCards = null;
+    G.thinking = false; G.thinkingSkip = false; G.thinkingSec = 0;
+
+    // ---- 定主思考：定主前的独立阶段（时长可在设置里改，0 = 跳过）----
+    if (G.declareThinkMs > 0) {
+      setPhase('定主思考');
+      render();
+      await thinkingPhase(token);
+      if (token !== G.token) return;
+    }
+
     setPhase('定主中…');
     render();
 
@@ -404,6 +445,37 @@
   }
 
   function setPhase(name) { G.phaseName = name; }
+
+  // --- 定主思考：每局定主前的独立思考阶段 ---
+  // 时长 G.declareThinkMs（默认 15 秒，可在「设置」里改，0 由 startRound 直接跳过）。
+  // 这里**只等待**：定主顺序与逻辑完全不变，倒计时结束才进入 declaringPhase()。
+  async function thinkingPhase(token) {
+    var ms = G.declareThinkMs;
+    if (!ms || ms <= 0) return;
+
+    G.thinking = true;
+    G.thinkingSkip = false;
+    G.thinkingSec = Math.ceil(ms / 1000);
+    render();
+
+    var end = Date.now() + ms;
+    var lastSec = G.thinkingSec;
+    while (G.token === token && !G.thinkingSkip) {
+      var left = end - Date.now();
+      if (left <= 0) break;
+      var sec = Math.ceil(left / 1000);
+      // 只在整秒变化时重绘，避免每 200 毫秒刷一次 DOM
+      if (sec !== lastSec) { lastSec = sec; G.thinkingSec = sec; render(); }
+      await delay(Math.min(200, left));
+    }
+    // 被「重开 / 下一局」打断时不要动共享状态，新一轮自己会初始化
+    if (G.token !== token) return;
+
+    G.thinking = false;
+    G.thinkingSec = 0;
+    G.thinkingSkip = false;
+    render();
+  }
 
   // --- 定主 ---
   async function declaringPhase() {
@@ -435,17 +507,70 @@
     G.centerMsg = seatName(seat) + ' 定主 ' + declCardsLabel(decl);
   }
 
-  // 「推荐定主」：从所有能压过当前定主的组合里自动挑一个最强的
+  // 「推荐定主」：从所有能压过当前定主的组合里，挑**定主评分**最高的一个
   function recommendDeclare(seat) {
     var r = G.round;
     var usable = r.declarationOptions(seat).filter(function (o) {
       return !r.bestDeclaration || o.strength > r.bestDeclaration.strength;
     });
     if (!usable.length) return null;
-    var botPick = Bots.botDeclare(r.hands[seat], r.trumpRank, r.bestDeclaration, 'hard', seat, r.defendingTeam);
-    if (botPick) return botPick;
-    usable.sort(function (a, b) { return b.strength - a.strength; });
-    return usable[0];
+    var best = null, bestSc = -1;
+    usable.forEach(function (o) {
+      var sc = E.declarationScore(r.hands[seat], r.trumpRank, o).score;
+      if (sc > bestSc) { bestSc = sc; best = o; }
+    });
+    return best;
+  }
+
+  var VERDICT_LABEL = {
+    high: ['适合定主', 'ok'],
+    mid: ['可定可不定', 'mid'],
+    low: ['手牌偏弱，谨慎定主', 'bad']
+  };
+
+  // 定主弹窗里的「定主评分 + 简要定主优势分析」（四位玩家共用 E.declarationScore）
+  function declareScoreHTML(all, evs, topIdx) {
+    if (topIdx < 0) {
+      return '<div class="decl-score v-none">' +
+        '<div class="decl-score-head">' +
+        '<span class="decl-score-label">定主评分</span>' +
+        '<b class="decl-score-num">—</b><span class="decl-score-den">/ 100</span>' +
+        '<span class="decl-score-tag">本手不能定主</span></div>' +
+        '<div class="decl-score-why"><div class="why-t">' +
+        '缺少 王 / 2 / 级数牌三者之一，没有可评估的定主组合</div></div>' +
+        '</div>';
+    }
+    var ev = evs[topIdx];
+    var v = VERDICT_LABEL[ev.verdict] || VERDICT_LABEL.mid;
+    var h = '<div class="decl-score v-' + v[1] + '">' +
+      '<div class="decl-score-head">' +
+      '<span class="decl-score-label">定主评分</span>' +
+      '<b class="decl-score-num">' + ev.score + '</b>' +
+      '<span class="decl-score-den">/ 100</span>' +
+      '<span class="decl-score-tag">' + v[0] + '</span>' +
+      '</div>' +
+      '<div class="decl-score-bar"><i style="width:' + ev.score + '%"></i></div>' +
+      '<div class="decl-score-why">' +
+      '<div class="why-t">定主优势分析 · 按 <b>' + all[topIdx].label + '</b>（' +
+      declCardsLabel(all[topIdx]) + '）评估</div><ul>';
+    ev.pros.forEach(function (p) { h += '<li class="good">✔ ' + p + '</li>'; });
+    ev.cons.forEach(function (c) { h += '<li class="bad">✘ ' + c + '</li>'; });
+    h += '</ul></div></div>';
+    return h;
+  }
+
+  // 「定主思考」阶段状态条里：你自己的定主评分（只有你能看到自己的牌）
+  function thinkScoreText(r) {
+    if (!r || !r.canDeclare(0)) return '';
+    var opts = r.declarationOptions(0);
+    if (!opts.length) return '';
+    var top = null;
+    opts.forEach(function (o) {
+      var ev = E.declarationScore(r.hands[0], r.trumpRank, o);
+      if (!top || ev.score > top.score) top = ev;
+    });
+    var v = VERDICT_LABEL[top.verdict] || VERDICT_LABEL.mid;
+    return ' · 你的定主评分 <b class="think-num">' + top.score + '</b>（' + v[0] + '）';
   }
 
   function humanDeclare(seat) {
@@ -457,6 +582,17 @@
       var req = E.declarationRequirement(r.hands[seat], r.trumpRank);
       var body = $('declareBody');
       var zs = r.zhuangSeat();
+      // 每个组合的定主评分（0~100）；topIdx = 「你真正能点的组合」里评分最高的那个
+      var evs = all.map(function (o) { return E.declarationScore(r.hands[seat], r.trumpRank, o); });
+      var topIdx = -1;
+      evs.forEach(function (ev, i) {
+        var usable = !best || all[i].strength > best.strength;
+        if (!usable) return;
+        if (topIdx < 0 || ev.score > evs[topIdx].score) topIdx = i;
+      });
+      if (topIdx < 0) { // 全都被压过 → 退回「评分最高的那个」用于分析
+        evs.forEach(function (ev, i) { if (topIdx < 0 || ev.score > evs[topIdx].score) topIdx = i; });
+      }
       var html = '<p style="margin-top:0;color:var(--ink-soft)">' +
         (zs == null
           // 第一局：还没有「庄」，四人都可以定主
@@ -472,6 +608,8 @@
         '② 可以压过 ①，一旦用 ② 定下，<b>他人无法再改</b>。</p>' +
         '<p style="margin-top:0;color:var(--ink-soft)">当前最强定主：' +
         (best ? best.label : '无') + '　·　你共有 <b>' + all.length + '</b> 种可定主组合</p>';
+      // 定主评分 + 简要优势分析
+      html += declareScoreHTML(all, evs, topIdx);
       html += '<div class="declare-opts">';
       if (all.length === 0) {
         html += '<span style="color:var(--ink-soft)">' +
@@ -482,7 +620,8 @@
         html += '<button class="btn ' + (usable ? 'btn-accent' : 'btn-ghost') + '"' +
           (usable ? '' : ' disabled style="opacity:.45;cursor:not-allowed"') +
           ' data-decl="' + i + '">' + o.label +
-          '<br><small>' + declCardsLabel(o) + (usable ? '' : ' · 已被压过') + '</small></button>';
+          '<br><small>' + declCardsLabel(o) + ' · 评分 ' + evs[i].score +
+          (usable ? '' : ' · 已被压过') + '</small></button>';
       });
       html += '</div>';
       var rec = recommendDeclare(seat);
@@ -567,12 +706,57 @@
     var r = G.round;
     var hand = r.hands[seat];
     var sel = G.discardSelected.length;
+    renderKittyStrats(seat);
     $('kittyHint').textContent = '已选 ' + sel + '/8（从 ' + hand.length + ' 张中选 8 张扣下）';
     $('kittyHand').innerHTML = hand.map(function (c) {
       var chosen = G.discardSelected.indexOf(c.id) !== -1;
       return cardHTML(c, { ctx: r.ctx(), selected: chosen, seat: seat });
     }).join('');
     $('btnKittyConfirm').disabled = sel !== 8;
+  }
+
+  /*
+   * 扣牌评估（四位玩家共用 E.discardStrategies）：
+   * 针对**这手具体牌**给出四种扣牌策略，每种都带一个评分和一个胜率估计，
+   * 点一下就把该策略建议的 8 张牌选上；评分最高的那个挂「推荐」标。
+   */
+  function renderKittyStrats(seat) {
+    var box = $('kittyStrats');
+    if (!box) return;
+    var r = G.round;
+    var strats = E.discardStrategies(r.hands[seat], r.ctx());
+    G.kittyStrats = strats;
+    if (!strats.length) { box.innerHTML = ''; return; }
+
+    var best = 0;
+    strats.forEach(function (s, i) { if (s.score > strats[best].score) best = i; });
+    var selKey = G.discardSelected.slice().sort().join(',');
+
+    box.innerHTML = strats.map(function (s, i) {
+      var ids = s.discard.map(function (c) { return c.id; }).sort().join(',');
+      var on = G.discardSelected.length === 8 && ids === selKey;
+      return '<button type="button" class="kstrat' + (on ? ' on' : '') +
+        (i === best ? ' best' : '') + '" data-kstrat="' + i + '" title="' + s.desc + '">' +
+        '<b>' + s.name + (i === best ? '<i class="krec">推荐</i>' : '') + '</b>' +
+        '<small>评分 ' + s.score + ' · 胜率估 ' + s.winRate + '%</small></button>';
+    }).join('');
+
+    box.querySelectorAll('.kstrat').forEach(function (b) {
+      b.addEventListener('click', function () {
+        applyKittyStrategy(parseInt(b.getAttribute('data-kstrat'), 10));
+      });
+    });
+  }
+
+  // 套用某一种扣牌策略：把它的 8 张牌一次性选上
+  function applyKittyStrategy(i) {
+    var strats = G.kittyStrats || [];
+    var s = strats[i];
+    if (!s || G.pendingSeat == null) return;
+    G.discardSelected = s.discard.map(function (c) { return c.id; });
+    buildKittyModal(G.pendingSeat);
+    $('kittyHint').textContent = '已选「' + s.name + '」· 评分 ' + s.score +
+      ' · 胜率估 ' + s.winRate + '% — ' + s.desc;
   }
 
   // 推荐扣牌：按机器人策略自动选出建议扣掉的 8 张
@@ -602,6 +786,7 @@
     closeModal('modalKitty');
     G.pendingType = null; G.pendingSeat = null; G.pendingResolve = null;
     G.discardSelected = [];
+    G.kittyStrats = [];
     render();
     if (resolve) resolve();
   }
@@ -642,7 +827,11 @@
     return new Promise(function (resolve) {
       G.pendingType = 'play'; G.pendingSeat = seat; G.pendingResolve = resolve;
       G.recommendText = ''; G.recommendCards = null;
+      G.playEvalSel = -1;
       clearSelection();
+      // 出牌评估：真人玩家可以使用记牌器分析
+      G.playStrats = Bots.playStrategies(
+        G.round.hands[seat], G.round.trickPlays, G.round.ctx(), seat, { memory: G.memory });
       render();
       // action bar wires buttons dynamically in renderActionbar
     });
@@ -717,17 +906,96 @@
     });
   }
 
-  // 推荐出牌：选中建议的牌并显示说明
+  /*
+   * 出牌评估：把「六个托管策略」各自的候选，按**出法**归并成展示项。
+   * 同一手牌必然得到同一个评分，所以给出相同出法的策略会合并到一个按钮上
+   * （例如「跟牌省牌 等 3 种」），既不重复也不误导；评分从高到低排列。
+   */
+  function groupPlayStrats(strats) {
+    var groups = [], byKey = {};
+    (strats || []).forEach(function (s) {
+      if (!s || !s.play || !s.play.length) return;
+      var k = s.play.map(function (c) { return c.id; }).sort().join('|');
+      var g = byKey[k];
+      if (g) {
+        g.names.push(s.name);
+        g.ids.push(s.id);
+        if (s.score > g.score) { g.score = s.score; g.winRate = s.winRate; }
+        return;
+      }
+      g = {
+        key: k, play: s.play.slice(), score: s.score, winRate: s.winRate,
+        features: s.features || {}, names: [s.name], ids: [s.id]
+      };
+      byKey[k] = g;
+      groups.push(g);
+    });
+    // 稳定排序：同分时保持策略的原始顺序（跟牌省牌优先）
+    groups.sort(function (a, b) { return b.score - a.score; });
+    return groups;
+  }
+
+  // 出牌评估面板：六个策略按钮，点一下就选好那手牌
+  function renderPlayEval() {
+    var box = $('playEval');
+    if (!box) return;
+    var r = G.round;
+    var show = !!r && G.pendingType === 'play' && G.pendingSeat != null &&
+      !G.auto.on && !G.thinking && !G.showingTrick;
+    if (!show) { box.hidden = true; box.innerHTML = ''; return; }
+
+    var groups = groupPlayStrats(G.playStrats);
+    if (!groups.length) { box.hidden = true; box.innerHTML = ''; return; }
+
+    var ctx = r.ctx();
+    var html = '<div class="pev-head"><b>出牌评估</b>' +
+      '<span>' + G.playStrats.length + ' 种策略 · 共 ' + groups.length + ' 种出法</span>' +
+      '<i class="pev-mem">🃏 记牌分析</i></div><div class="pev-list">';
+
+    groups.forEach(function (g, i) {
+      var label = g.names.length > 1 ? g.names[0] + ' 等 ' + g.names.length + ' 种' : g.names[0];
+      var cards = describePlay(g.play, ctx);
+      var title = g.names.join(' · ') + ' → ' + cards +
+        '（评分 ' + g.score + ' · 胜率 ' + g.winRate + '%）';
+      html += '<button class="pstrat' + (i === 0 ? ' best' : '') +
+        (i === G.playEvalSel ? ' on' : '') + '" data-pev="' + i + '" title="' + title + '">' +
+        '<b>' + label + (i === 0 ? '<i class="prec">推荐</i>' : '') + '</b>' +
+        '<small>' + cards + ' · 评分 ' + g.score + ' · 胜率 ' + g.winRate + '%' +
+        typeTagHTML(g.play, ctx) + '</small></button>';
+    });
+    html += '</div>';
+
+    box.hidden = false;
+    box.innerHTML = html;
+    box.querySelectorAll('[data-pev]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        applyPlayEval(parseInt(btn.getAttribute('data-pev'), 10));
+      });
+    });
+  }
+
+  // 点中某个出牌策略 → 自动选好那手牌
+  function applyPlayEval(i) {
+    if (G.pendingSeat == null) return;
+    var g = groupPlayStrats(G.playStrats)[i];
+    if (!g) return;
+    G.playEvalSel = i;
+    G.selSeat = G.pendingSeat;
+    G.selected = g.play.map(function (c) { return c.id; });
+    G.recommendText = describePlay(g.play, G.round.ctx());
+    G.recommendCards = g.play.slice();
+    render();
+  }
+
+  // 推荐出牌：选中「出牌评估」里评分最高的那一手（等同于点第一个策略按钮）
   function hintPlay() {
     var r = G.round; var seat = G.pendingSeat;
-    var legal = r.legalPlays(seat);
-    if (!legal.length) return;
-    var suggestion = Bots.botChoosePlay(r.hands[seat], r.trickPlays, r.ctx(), seat, G.difficulty, G.memory) || legal[0];
-    G.selSeat = seat;
-    G.selected = suggestion.map(function (c) { return c.id; });
-    G.recommendText = describePlay(suggestion, r.ctx());
-    G.recommendCards = suggestion.slice();
-    render();
+    if (seat == null || !r) return;
+    if (!G.playStrats.length) {
+      G.playStrats = Bots.playStrategies(r.hands[seat], r.trickPlays, r.ctx(), seat, { memory: G.memory });
+    }
+    if (!G.playStrats.length) return;
+    applyPlayEval(0);
   }
 
   /*
@@ -780,6 +1048,10 @@
       noTrump: r.noTrump,
       trumpRank: r.trumpRank,
       points: { 0: r.points[0], 1: r.points[1] },
+      captured: {
+        0: ((r.captured && r.captured[0]) || []).slice(),
+        1: ((r.captured && r.captured[1]) || []).slice()
+      },
       order: r.order.slice(),
       kittyPoints: r.kittyPoints,
       kittyMultiplier: r.kittyMultiplier,
@@ -805,6 +1077,10 @@
     G.levels = scoring.levels;
     G.defendingTeam = scoring.defendingTeamNext;
 
+    // 记下本局**真实**坐庄者与本局坐庄队：下一局庄位轮转要据此判断连任还是前进
+    if (r.zhuangSeat() != null) G.dealer = r.zhuangSeat();
+    G.prevDefendingTeam = r.defendingTeam;
+
     render();
     showResult(record);
 
@@ -820,10 +1096,12 @@
   function nextRound() {
     if (G.gameOver) return;
     G.roundNo++;
-    // 「庄」必须落在坐庄队内：先轮转一位，若不在坐庄队则再顺延一位
-    var next = (G.dealer + 1) % 4;
-    if (teamOf(next) !== G.defendingTeam) next = (next + 1) % 4;
-    G.dealer = next;
+    /*
+     * 庄位轮转（方向与出牌轮转一致，都是逆时针 +1）：
+     *   - 上一局**坐庄方获胜** → 同一位坐庄者连任，庄位不动；
+     *   - 上一局**闲家夺庄** → 庄位前进一位，落到新坐庄队成员身上。
+     */
+    G.dealer = E.nextDealerSeat(G.dealer, G.prevDefendingTeam, G.defendingTeam);
     startRound();
   }
 
@@ -1024,6 +1302,18 @@
       '<div class="result-line"><span>升级</span><b>' + (rec.winnerTeam === myTeam() ? '我方' : '对方') + ' +' + rec.advance + '（' + rec.reason + '）</b></div>' +
       '</div>';
 
+    // 分牌明细：本局各队赢到的**具体**分牌（回顾的「得分情况」）
+    var cap = rec.captured || null;
+    html += '<div class="replay-score"><div class="score-title">分牌明细</div>';
+    [0, 1].forEach(function (t) {
+      html += '<div class="rs-row"><div class="rs-head">' +
+        '<span class="team ' + (t === 0 ? 'team-a' : 'team-b') + '">' + (t === 0 ? '我方' : '对方') + '</span>' +
+        '<b>' + rec.points[t] + ' 分</b></div>' +
+        '<div class="rs-body">' + scoreDetailHTML(rec.points[t], cap ? cap[t] : null, rec.kittyMultiplier) +
+        '</div></div>';
+    });
+    html += '</div>';
+
     var log = rec.log || [];
     if (!log.length) {
       html += '<div class="replay-empty">本局没有可回顾的出牌记录。</div>';
@@ -1134,6 +1424,7 @@
     renderTrick();
     renderSidePanel();
     renderActionbar();
+    renderPlayEval();
   }
 
   // 托管按钮 / 状态条指示
@@ -1372,34 +1663,200 @@
     $('centerMsg').textContent = G.centerMsg;
   }
 
+  // ------------------------------------------------------------------
+  // 大图标（路径取自 Bootstrap Icons 1.11.3，MIT 许可）
+  // 用于侧栏「当前定主」展示块：渐变填充 + 发光
+  // ------------------------------------------------------------------
+  var ICON_PATH = {
+    spade: 'M7.184 11.246A3.5 3.5 0 0 1 1 9c0-1.602 1.14-2.633 2.66-4.008C4.986 3.792 6.602 2.33 8 0c1.398 2.33 3.014 3.792 4.34 4.992C13.86 6.367 15 7.398 15 9a3.5 3.5 0 0 1-6.184 2.246 20 20 0 0 0 1.582 2.907c.231.35-.02.847-.438.847H6.04c-.419 0-.67-.497-.438-.847a20 20 0 0 0 1.582-2.907',
+    heart: 'M4 1c2.21 0 4 1.755 4 3.92C8 2.755 9.79 1 12 1s4 1.755 4 3.92c0 3.263-3.234 4.414-7.608 9.608a.513.513 0 0 1-.784 0C3.234 9.334 0 8.183 0 4.92 0 2.755 1.79 1 4 1',
+    diamond: 'M2.45 7.4 7.2 1.067a1 1 0 0 1 1.6 0L13.55 7.4a1 1 0 0 1 0 1.2L8.8 14.933a1 1 0 0 1-1.6 0L2.45 8.6a1 1 0 0 1 0-1.2',
+    club: 'M11.5 12.5a3.5 3.5 0 0 1-2.684-1.254 20 20 0 0 0 1.582 2.907c.231.35-.02.847-.438.847H6.04c-.419 0-.67-.497-.438-.847a20 20 0 0 0 1.582-2.907 3.5 3.5 0 1 1-2.538-5.743 3.5 3.5 0 1 1 6.708 0A3.5 3.5 0 1 1 11.5 12.5',
+    none: 'M16 8A8 8 0 1 1 0 8a8 8 0 0 1 16 0m-4.646-2.646a.5.5 0 0 0-.708-.708l-6 6a.5.5 0 0 0 .708.708z',
+    trophy: 'M2.5.5A.5.5 0 0 1 3 0h10a.5.5 0 0 1 .5.5q0 .807-.034 1.536a3 3 0 1 1-1.133 5.89c-.79 1.865-1.878 2.777-2.833 3.011v2.173l1.425.356c.194.048.377.135.537.255L13.3 15.1a.5.5 0 0 1-.3.9H3a.5.5 0 0 1-.3-.9l1.838-1.379c.16-.12.343-.207.537-.255L6.5 13.11v-2.173c-.955-.234-2.043-1.146-2.833-3.012a3 3 0 1 1-1.132-5.89A33 33 0 0 1 2.5.5m.099 2.54a2 2 0 0 0 .72 3.935c-.333-1.05-.588-2.346-.72-3.935m10.083 3.935a2 2 0 0 0 .72-3.935c-.133 1.59-.388 2.885-.72 3.935',
+    star: 'M3.612 15.443c-.386.198-.824-.149-.746-.592l.83-4.73L.173 6.765c-.329-.314-.158-.888.283-.95l4.898-.696L7.538.792c.197-.39.73-.39.927 0l2.184 4.327 4.898.696c.441.062.612.636.282.95l-3.522 3.356.83 4.73c.078.443-.36.79-.746.592L8 13.187l-4.389 2.256z'
+  };
+  var SUIT_ICON = { S: 'spade', H: 'heart', D: 'diamond', C: 'club' };
+
+  // 生成一个渐变填充的大图标 SVG（自带 <defs>，无外部依赖）
+  function iconSVG(name, opts) {
+    opts = opts || {};
+    var gid = 'gi-' + name + '-' + (opts.g || 'a');
+    var st = opts.stops || ['#cbd5e1', '#334155'];
+    return '<svg class="big-ic' + (opts.cls ? ' ' + opts.cls : '') + '" viewBox="0 0 16 16" ' +
+      'aria-hidden="true" focusable="false" role="presentation">' +
+      '<defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="0.3" y2="1">' +
+      '<stop offset="0" stop-color="' + st[0] + '"/><stop offset="1" stop-color="' + st[1] + '"/>' +
+      '</linearGradient></defs>' +
+      '<path d="' + ICON_PATH[name] + '" fill="url(#' + gid + ')"/></svg>';
+  }
+
+  var TONE_RED = ['#ffc2c9', '#e11d48'];
+  var TONE_INK = ['#a5b4c4', '#0f172a'];
+  var TONE_VIOLET = ['#ddd6fe', '#6d28d9'];
+  var TONE_GOLD = ['#fde68a', '#f59e0b'];
+
+  // 侧栏「当前定主」展示块：大图标 + 级牌 + 定主者 + 主牌梯队
+  function renderTrumpCard() {
+    var el = $('trumpCard');
+    if (!el) return;
+    var r = G.round;
+    if (!r) { el.innerHTML = ''; return; }
+
+    var pending = r.phase === 'dealing' || r.phase === 'declaring';
+    var icon, tone, name, sub;
+
+    if (pending) {
+      icon = iconSVG('star', { g: 'gold', stops: TONE_GOLD });
+      tone = 't-gold';
+      name = G.thinking ? '定主思考' : '定主中';
+      sub = G.thinking ? '各家正在评估手牌…' : '等待各家定主…';
+    } else if (r.trumpSuit == null) {
+      icon = iconSVG('none', { g: 'nt', stops: TONE_VIOLET });
+      tone = 't-violet';
+      name = '无主';
+      sub = '主牌只有王 · 级牌' + E.rankLabel(r.trumpRank) + ' · 常主 2';
+    } else {
+      var s = r.trumpSuit;
+      var red = E.SUIT_COLOR[s] === 'red';
+      icon = iconSVG(SUIT_ICON[s], { g: red ? 'red' : 'ink', stops: red ? TONE_RED : TONE_INK });
+      tone = red ? 't-red' : 't-dark';
+      name = E.SUIT_NAME[s] + '主';
+      sub = E.SUIT_SYMBOL[s] + ' ' + E.SUIT_NAME[s] + '为主 · 级牌 ' + E.rankLabel(r.trumpRank);
+    }
+
+    var who;
+    if (pending) {
+      who = '尚未定主';
+    } else if (r.declarerSeat != null) {
+      who = iconSVG('trophy', { g: 'gold', stops: TONE_GOLD, cls: 'mini-ic' }) +
+        '<span>' + seatName(r.declarerSeat) + ' 定主 ' +
+        (declCardsLabel(r.bestDeclaration) || '—') + '</span>';
+    } else {
+      who = iconSVG('none', { g: 'nt2', stops: TONE_VIOLET, cls: 'mini-ic' }) +
+        '<span>无人定主 · 底牌暗置</span>';
+    }
+
+    el.innerHTML =
+      '<div class="score-title">当前定主</div>' +
+      '<div class="trump-main">' +
+      '<span class="trump-icon ' + tone + '">' + icon + '</span>' +
+      '<span class="trump-side">' +
+      '<span class="trump-name">' + name + '</span>' +
+      '<span class="trump-rank">级牌 <b>' + E.rankLabel(r.trumpRank) + '</b></span>' +
+      '</span></div>' +
+      '<div class="trump-sub">' + sub + '</div>' +
+      '<div class="trump-who">' + who + '</div>' +
+      '<div class="trump-chips">' +
+      '<span class="tchip">王 恒为主</span>' +
+      '<span class="tchip">常主 2</span>' +
+      '</div>';
+  }
+
+  // 分牌小牌（不带 data-card-id，避免与手牌选择器冲突）
+  function miniCardHTML(c) {
+    if (c.joker) {
+      return '<div class="card joker ' + (c.joker === 'BJ' ? 'big' : 'small') + '">' +
+        '<span class="rank">' + (c.joker === 'BJ' ? '大王' : '小王') + '</span></div>';
+    }
+    var cls = 'card ' + (E.SUIT_COLOR[c.suit] === 'red' ? 'red' : 'black');
+    return '<div class="' + cls + '"><span class="rank">' + E.rankLabel(c.rank) + '</span>' +
+      '<span class="suit">' + E.SUIT_SYMBOL[c.suit] + '</span></div>';
+  }
+
+  // 分值 + 具体分牌的明细（侧栏「本局得分」与回顾弹窗共用）
+  // total = 该队实际计入的分，cards = 该队赢到的分牌，mult = 抠底倍数
+  function scoreDetailHTML(total, cards, mult) {
+    if (!cards || !cards.length) return '<div class="sc-empty">尚无分牌</div>';
+    var sum = 0;
+    for (var i = 0; i < cards.length; i++) sum += E.pointValue(cards[i]);
+    var cap = '牌面 ' + sum + ' 分';
+    // 抠底翻倍时实际计入分 > 牌面分，补一句说明
+    if (total > sum && mult > 1) cap += ' · 底牌 ×' + mult + ' +' + (total - sum) + ' 分';
+    return '<div class="sc-list">' + cards.map(miniCardHTML).join('') + '</div>' +
+      '<div class="sc-cap">' + cap + '</div>';
+  }
+
+  function scoreCardsHTML(team) {
+    var r = G.round;
+    return scoreDetailHTML(r.points[team], (r.captured && r.captured[team]) || [], r.kittyMultiplier);
+  }
+
+  // 侧栏「回顾」：所有已经结束的局，点开即可回看
+  function renderReplayList() {
+    var el = $('replayCard');
+    if (!el) return;
+    var hist = G.history || [];
+    var html = '<div class="score-title">回顾 · 已结束的局</div>';
+
+    if (!hist.length) {
+      html += '<div class="rp-empty">还没有已结束的局。<br/>结束后可回看<b>出牌 / 得分 / 扣牌</b>（含扣牌前后底牌）。</div>';
+    } else {
+      for (var i = hist.length - 1; i >= 0; i--) {
+        var rec = hist[i];
+        var win = rec.winnerTeam === 0 ? '我方' : '对方';
+        html += '<button type="button" class="rp-round" data-replay="' + i + '">' +
+          '<span class="rr-no">第 ' + rec.round + ' 局</span>' +
+          '<span class="rr-score">我方 ' + rec.points[0] + ' : ' + rec.points[1] + ' 对方</span>' +
+          '<span class="rr-tag">' + win + ' +' + rec.advance + '</span>' +
+          '<span class="rr-go">回顾</span>' +
+          '</button>';
+      }
+      html += '<div class="score-sub">共 ' + hist.length + ' 局 · 累计胜局 我方 ' +
+        G.stats.teamWins[0] + ' : ' + G.stats.teamWins[1] + ' 对方</div>';
+    }
+    el.innerHTML = html;
+
+    el.querySelectorAll('[data-replay]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var i = Number(b.getAttribute('data-replay'));
+        if (G.history[i]) openReplay(G.history[i]);
+      });
+    });
+  }
+
+  /*
+   * 侧栏是**纯展示**。任何一块出错都只能让那一块空白，
+   * 绝不能让 render() 中断 —— 否则 renderActionbar 不执行、定主弹窗也打不开，
+   * 表现出来就是「定主功能坏了、无法定主」。
+   */
+  function sideSafe(fn) {
+    try { fn(); } catch (e) { if (window.console && console.warn) console.warn('[侧栏渲染]', e); }
+  }
+
   function renderSidePanel() {
     var r = G.round;
-    $('scoreA').textContent = r.points[myTeam()];
-    $('scoreB').textContent = r.points[1 - myTeam()];
-    var sub = '目标：对方 < 80 分' +
-      (r.kittyFaceDown ? ' · 底牌暗置（' + r.kittyPoints + ' 分不入局）'
-        : (r.kittyPoints ? ' · 底牌 +' + r.kittyPoints : ''));
-    $('scoreSub').textContent = sub;
-
-    var order = r.order;
-    var html = '<div class="score-title">出完顺序</div>';
-    if (!order.length) html += '<div style="color:var(--ink-soft)">尚无</div>';
-    order.forEach(function (seat, i) {
-      html += '<div class="ord"><b>' + PLACE_NAMES[i] + '</b> ' + seatName(seat) + '</div>';
+    if (!r) return;
+    sideSafe(function () {
+      $('scoreA').textContent = r.points[myTeam()];
+      $('scoreB').textContent = r.points[1 - myTeam()];
+      var sub = '目标：对方 < 80 分' +
+        (r.kittyFaceDown ? ' · 底牌暗置（' + r.kittyPoints + ' 分不入局）'
+          : (r.kittyPoints ? ' · 底牌 +' + r.kittyPoints : ''));
+      $('scoreSub').textContent = sub;
     });
-    // 累计
-    html += '<div class="score-sub">累计胜局 我方 ' + G.stats.teamWins[0] + ' : ' + G.stats.teamWins[1] + ' 对方</div>';
-    $('orderCard').innerHTML = html;
-
-    var cs = $('counterSub');
-    if (cs) cs.textContent = '已出 ' + G.memory.played.length + ' / 108 张';
+    sideSafe(function () { $('scoreCardsA').innerHTML = scoreCardsHTML(myTeam()); });
+    sideSafe(function () { $('scoreCardsB').innerHTML = scoreCardsHTML(1 - myTeam()); });
+    sideSafe(renderTrumpCard);
+    sideSafe(renderReplayList);
+    sideSafe(function () {
+      var cs = $('counterSub');
+      if (cs) cs.textContent = '已出 ' + G.memory.played.length + ' / 108 张';
+    });
   }
 
   function renderActionbar() {
     var bar = $('actionbar'); var r = G.round;
     var html = '';
 
-    if (G.auto.on) {
+    if (G.thinking) {
+      var thinkTxt = thinkScoreText(r);
+      html += '<span class="hint">🧠 <b>定主思考</b> · 还剩 <b class="think-num">' +
+        G.thinkingSec + '</b> 秒' + (thinkTxt || ' · 四家正在评估手牌…') + '</span>';
+      html += '<div class="spacer"></div>';
+      if (G.auto.on) html += '<button class="btn btn-ghost" id="btnAutoOff">关闭托管</button>';
+      html += '<button class="btn btn-accent" id="btnThinkSkip">立即开始定主</button>';
+    } else if (G.auto.on) {
       html += '<span class="hint">🤖 托管中 · <b>' + strategyLabel() + '</b> · 每 ' + G.auto.intervalMs + ' 毫秒出一张</span>';
       html += '<div class="spacer"></div>';
       html += '<button class="btn btn-accent" id="btnAutoOff">关闭托管</button>';
@@ -1423,6 +1880,15 @@
       html += '<span class="hint">选择 8 张扣底牌，或点“推荐扣牌”…</span>';
     } else if (G.pendingType === 'declare') {
       html += '<span class="hint">请在弹窗中选择定主…（坐庄人不能定主）</span>';
+    } else if (r && r.phase === 'declaring') {
+      /*
+       * 正在定主、但**轮不到你**（你是坐庄人 / 还没排到你）：
+       * 必须把原因写清楚 —— 否则状态条只显示「定主」，看起来就像「定主功能坏了、窗口不弹」。
+       */
+      var declWhy = r.canDeclare(0)
+        ? '定主进行中 · 排到你时会自动弹窗'
+        : '你是<b>坐庄人</b>，本局<b>不能定主</b> · 等其余三家定主…';
+      html += '<span class="hint">' + (G.centerMsg ? G.centerMsg + '　' : '') + declWhy + '</span>';
     } else {
       html += '<span class="hint">' + (G.centerMsg || G.phaseName) + '</span>';
     }
@@ -1430,8 +1896,10 @@
 
     var btnPlay = $('btnPlay'); if (btnPlay) btnPlay.addEventListener('click', confirmHumanPlay);
     var btnHint = $('btnHint'); if (btnHint) btnHint.addEventListener('click', hintPlay);
-    var btnClear = $('btnClear'); if (btnClear) btnClear.addEventListener('click', function () { G.recommendText = ''; G.recommendCards = null; clearSelection(); render(); });
+    var btnClear = $('btnClear'); if (btnClear) btnClear.addEventListener('click', function () { G.recommendText = ''; G.recommendCards = null; G.playEvalSel = -1; clearSelection(); render(); });
     var btnAutoOff = $('btnAutoOff'); if (btnAutoOff) btnAutoOff.addEventListener('click', toggleAuto);
+    var btnThinkSkip = $('btnThinkSkip');
+    if (btnThinkSkip) btnThinkSkip.addEventListener('click', function () { G.thinkingSkip = true; });
   }
 
   // ------------------------------------------------------------------
@@ -1450,11 +1918,52 @@
       '<b>形式一 = 王 + 2 + 一张级数牌</b>；<b>形式二 = 王 + 2 + 同花色两张级数牌（对）</b>。' +
       '<b>形式二可以压过形式一</b>；一旦用<b>形式二</b>定下，<b>他人无法再改定主</b>。' +
       '<b>不再有“用王定无主”</b>，无主只在<b>无人定主</b>时产生。' +
-      '定主时会<b>列出你手里所有可以定主的组合</b>，压不过当前定主的会置灰并标注原因，另有<b>「推荐定主」</b>按钮自动帮你选最强的一种。' +
-      '<b>谁定主、用了哪几张牌</b>，都会显示在该玩家名字旁。</li>' +
+      '定主时会<b>列出你手里所有可以定主的组合</b>（每个都标了<b>评分</b>），压不过当前定主的会置灰并标注原因，' +
+      '另有<b>「推荐定主」</b>按钮自动帮你选<b>评分最高</b>的一种。' +
+      '<b>谁定主、用了哪几张牌</b>，都会显示在该玩家名字旁。' +
+      '<b>状态条会写明为什么这局没弹定主窗</b>：还没轮到你 →「定主进行中 · 排到你时会自动弹窗」；' +
+      '你是坐庄人 →「你是坐庄人，本局不能定主 · 等其余三家定主…」' +
+      '（<b>坐庄连庄</b>时可能连续几局都是后一种状态，属正常）。</li>' +
+      '<li><b>定主思考（定主前阶段）</b>：每局发完牌后<b>先走一段「定主思考」</b>，' +
+      '<b>默认 15 秒</b>，在右侧「设置 → 定主思考」里可改（0 ~ 60000 毫秒，<b>填 0 直接跳过</b>）。' +
+      '期间状态条会<b>倒计时</b>并显示<b>你自己的定主评分</b>，还有<b>「立即开始定主」</b>按钮可随时跳过；' +
+      '<b>倒计时结束后才进入定主阶段，定主顺序与定主逻辑完全不变</b>。</li>' +
+      '<li><b>定主评估（定主评分 0~100）</b>：对<b>每一个可定主组合</b>打分，<b>四位玩家共用</b>。' +
+      '加分项 = <b>主花色张数 / 主花色大牌 A/K/Q/J / 主花色级牌对 / 王 / 常主2 / 缺门 / 形式二锁主</b>；' +
+      '扣分项 = <b>无大牌的长副牌里窝着的分牌敞口</b>。' +
+      '定主弹窗顶部给出<b>评分 + 进度条 + 结论</b>（<b>≥62 适合定主 · 45~61 可定可不定 · &lt;45 手牌偏弱</b>）' +
+      '与<b>简要定主优势分析</b>（✔ 优势 / ✘ 短板），每个组合按钮各标评分；' +
+      '<b>机器人评分 ≥50 才定主、评分低则不定主</b>（简单机器人 45 分 + 30% 概率）。</li>' +
+      '<li><b>扣牌评估（扣牌策略评分 0~100 + 胜率估计）</b>：坐庄人取到底牌要<b>扣下 8 张</b>时，' +
+      '扣牌弹窗顶部会针对<b>这手具体牌</b>给出<b>四种扣牌策略</b>，<b>四位玩家（含三个机器人）共用同一套评估</b>：' +
+      '<b>留主控场</b>（保主保大牌，先把最长的副牌垫短）、' +
+      '<b>造缺门</b>（整门掏空一门弱副牌，制造缺门用主毙牌抢分）、' +
+      '<b>保分避险</b>（绝不把 5/10/K 扣进底牌，避免被抠底翻倍）、' +
+      '<b>均衡不拆对</b>（成对不拆、每门至少留 2 张，垫掉单张孤牌）。' +
+      '每个策略按钮都标出<b>评分（0~100）与胜率估计（10%~88%）</b>，' +
+      '评分 = <b>留下的 25 张的强度</b>（主牌张数 / 主牌顶端 / 缺门 / 副牌大牌 / 成对 / 副牌短套 / 弱副牌分牌敞口）' +
+      '− <b>扣进底牌的分牌风险</b>，<b>最高分者挂「推荐」</b>；' +
+      '<b>点一下按钮就自动选好该策略建议的 8 张</b>，之后仍可手动调整再「确认扣牌」。' +
+      '<b>机器人按难度执行</b>：简单机器人在接近最高分的策略里随机挑一种，中等 / 困难一律取评分最高的。</li>' +
+      '<li><b>出牌评估（出牌策略评分 0~100 + 胜率估计）</b>：<b>轮到你出牌时</b>，操作栏上方会列出' +
+      '<b>六种出牌策略</b>（与「托管」的六个策略<b>同一套</b>：' +
+      '<b>跟牌省牌 / 抢分激进 / 避分防守 / 配合队友 / 控主稳打 / 随机动手</b>），' +
+      '每种策略都针对<b>本轮当前手牌</b>提出一手候选，再由同一把尺子打分，' +
+      '给出<b>评分（0~100）与胜率估计（25%~85%）</b>，<b>四位玩家（含三个机器人）共用同一套评估</b>。' +
+      '评分看的是<b>这一手打完后本轮归我方的概率、能收多少分、会不会白送分、是否浪费大牌</b>，' +
+      '并<b>优先推荐成对与拖拉机</b>（领出对子 / 拖拉机更难被单张压住，同时提示<b>不要拆对</b>）。' +
+      '<b>给出相同出法的策略会合并成一个按钮</b>（如「跟牌省牌 等 3 种」），' +
+      '<b>最高分挂「推荐」</b>；<b>点一下按钮就自动选好那手牌</b>，之后仍可手动调整再「出牌」，' +
+      '<b>「推荐出牌」按钮 = 直接选中评分最高的那一手</b>。' +
+      '<b>记牌器分析只对真人玩家与困难机器人开放</b>：它会用「哪些牌已经出过」算出<b>这手牌到底压不压得住</b>' +
+      '（面板上的「🃏 记牌分析」徽标即表示当前已启用），简单 / 中等机器人不做记牌分析；' +
+      '<b>机器人按难度执行</b>：简单机器人在六种候选里随机挑一种，中等 / 困难取评分最高的那一种。</li>' +
       '<li><b>第一局坐庄</b>：第一局发牌时<b>还没有「庄」，四个人都可以定主</b>；定主结束后，' +
       '<b>谁成功定主（如有改定，以改定为准），谁的对家挂「庄」</b> —— 该对家取底牌、第一个出牌，其所在队即为坐庄方；' +
-      '<b>如果无人定主，则随机选一人挂「庄」</b>。第二局起，由上一局获胜队坐庄。</li>' +
+      '<b>如果无人定主，则随机选一人挂「庄」</b>。' +
+      '<b>坐庄轮转</b>：<b>坐庄方获胜 → 下一局还是同一位坐庄者（连任，不轮转）</b>；' +
+      '<b>闲家夺庄 → 庄位前进一位</b>，落到新坐庄队成员身上；' +
+      '<b>坐庄轮转方向与出牌轮转方向一致，都是逆时针</b>（0→1→2→3）。</li>' +
       '<li><b>底牌暗置</b>：<b>只要有人定主（无论坐庄方还是对方定主），庄家一定拿得到底牌</b>；' +
       '<b>只有「无人定主」（无主局）时，庄家才不能拿和看底牌</b> —— ' +
       '整副 8 张底牌整局保持暗置，谁都不取、不扣，<b>这 8 张的分不计入本局</b>（本局总分回到 200），' +
@@ -1468,7 +1977,13 @@
       '<li><b>拖拉机构成</b>：同花色、大小相邻的联对。副牌按“去掉级牌”后的自然序相邻；' +
       '<b>主牌</b>按主牌梯队相邻，因此 <b>大王对+小王对、小王对+主级牌对、主级牌对+副级牌对、副级牌对+主2对、' +
       '主2对+副2对、副2对+主花色A对</b> 都是拖拉机。</li>' +
-      '<li><b>分牌</b>：5=5，10=10，K=10（双副共 200 分）。</li>' +
+      '<li><b>分牌</b>：5=5，10=10，K=10（双副共 200 分）。' +
+      '侧栏「<b>本局得分</b>」除了分值，还会<b>列出具体是哪些分牌</b>' +
+      '（例如我方得分 15 分 = 一个 ♥10 + 一个 ♠5），并注明<b>牌面合计</b>；' +
+      '抠底翻倍时另注「底牌 ×N +M 分」。</li>' +
+      '<li><b>当前定主展示</b>：侧栏顶部单独一块，用<b>大图标</b>实时展示当前定主 —— ' +
+      '大号花色图标（渐变 + 发光）配<b>级牌徽章</b>，并写明<b>谁定主、用了哪几张牌</b>；' +
+      '无主局显示专属图标；下方常驻「<b>王 恒为主</b>」「<b>常主 2</b>」主牌梯队提示。</li>' +
       '<li><b>抠底（底牌翻倍）</b>：末轮由 <b>闲家</b> 赢 = 抠底，底牌分按末轮<b>最大牌型</b>翻倍：' +
       '<b>单张 ×2 · 对子 ×4 · 2连对 ×8 · 3连对 ×16 · 4连对 ×32</b>（即 2<sup>对数+1</sup>）。' +
       '坐庄方赢末轮为 <b>保底</b>，底牌分按 ×1 计入。</li>' +
@@ -1480,9 +1995,11 @@
       '<b>查看前面若干轮里四方各出了什么牌</b>（谁赢、本轮几分、累计比分一目了然）。' +
       '<b>默认回看 2 轮</b>，弹窗里可切到 <b>1 / 2 / 3 / 5 / 全部</b>，选择会被记住。' +
       '只统计<b>已经打完的轮次</b>，进行中的那轮仍以桌面为准。</li>' +
-      '<li><b>回顾</b>：一局结束时点「回顾」，逐轮展示本局所有出牌，' +
-      '并<b>同时展示“扣牌前的底牌”（原始 8 张）和“扣牌后的底牌”（实际扣下的 8 张）</b>；' +
-      '底牌暗置时只展示原始底牌并注明“无人取牌、无人扣牌”。</li>' +
+      '<li><b>回顾</b>：侧栏「<b>回顾 · 已结束的局</b>」会列出<b>所有已经结束的局</b>，' +
+      '点任意一局即可回看该局的<b>出牌情况、得分情况（含具体是哪些分牌）和扣牌情况</b>；' +
+      '每一局都<b>同时展示“扣牌前的底牌”（原始 8 张）和“扣牌后的底牌”（实际扣下的 8 张）</b>；' +
+      '底牌暗置时只展示原始底牌并注明“无人取牌、无人扣牌”。' +
+      '一局打完时，结算弹窗里同样提供「回顾本局」按钮。</li>' +
       '<li><b>升级分档</b>：庄家方守住（对方 &lt; 80）——0 分 <b>+3</b>(大光)、1~39 <b>+2</b>(小光)、40~79 <b>+1</b>、双上 <b>+3</b>；' +
       '闲家夺庄（≥ 80）——<b>80~119 只上台不升级</b>、120~159 <b>+1</b>、160~199 <b>+2</b>、≥200 <b>每 40 分 +1</b>；闲家双上 <b>+3</b>。</li>' +
       '<li><b>结束</b>：某队达到 <b>A</b> 级并获胜即夺冠。</li>' +

@@ -94,16 +94,22 @@
       </div>
     </section>
 
-    <!-- 侧栏：得分 + 出完顺序 + 设置 -->
+    <!-- 侧栏：定主 + 本局得分 + 回顾 + 记牌 + 设置 -->
     <aside class="side-panel" id="sidePanel">
+      <!-- 当前定主（大图标展示块） -->
+      <div class="trump-card" id="trumpCard"></div>
+
       <div class="score-card">
         <div class="score-title">本局得分</div>
         <div class="score-row"><span class="team team-a">我方</span><b id="scoreA">0</b></div>
+        <div class="score-cards" id="scoreCardsA"></div>
         <div class="score-row"><span class="team team-b">对方</span><b id="scoreB">0</b></div>
+        <div class="score-cards" id="scoreCardsB"></div>
         <div class="score-sub" id="scoreSub"></div>
       </div>
 
-      <div class="order-card" id="orderCard"></div>
+      <!-- 回顾：所有已结束的局 -->
+      <div class="replay-card" id="replayCard"></div>
 
       <div class="counter-card">
         <div class="score-title">记牌</div>
@@ -119,6 +125,13 @@
           <span class="unit">毫秒</span>
         </label>
         <div class="settings-tip">全部出完牌后，先展示本轮出牌再进入下一轮。</div>
+
+        <label class="ctl-row">
+          <span>定主思考</span>
+          <input type="number" id="declareThink" min="0" max="60000" step="1000" value="15000" />
+          <span class="unit">毫秒</span>
+        </label>
+        <div class="settings-tip">每局<b>定主前</b>的思考阶段时长（默认 15 秒），倒计时结束才进入定主；填 <b>0</b> 可跳过。</div>
       </div>
     </aside>
   </main>
@@ -163,6 +176,8 @@
       <div class="hand" id="hand2"></div>
     </div>
 
+    <div class="play-eval" id="playEval" hidden></div>
+
     <div class="actionbar" id="actionbar"></div>
   </section>
 
@@ -195,6 +210,7 @@
     <div class="modal-card">
       <div class="modal-head"><h2>扣底牌</h2><span class="hint" id="kittyHint"></span></div>
       <div class="modal-body">
+        <div class="kitty-strats" id="kittyStrats"></div>
         <div class="kitty-hand" id="kittyHand"></div>
       </div>
       <div class="modal-foot">

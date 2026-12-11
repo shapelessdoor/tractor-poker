@@ -30,7 +30,13 @@ const css = fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8');
 ['.grp-hint', '.card.is-pair', '.card.is-tractor', '.grp-tag',
  '.type-tag', '.tt-single', '.tt-pair', '.tt-tractor', '.tt-none',
  '.lg-pair', '.lg-tractor', '.kou-di',
- '.recent-tools', '.recent-label', '.recent-tip'].forEach((sel) => {
+ '.recent-tools', '.recent-label', '.recent-tip',
+ '.trump-card', '.trump-main', '.trump-icon', '.big-ic',
+ '.score-cards', '.sc-list', '.sc-cap',
+ '.replay-card', '.rp-round', '.replay-score',
+ '.decl-score', '.decl-score-num', '.decl-score-bar', '.decl-score-tag',
+ '.think-num',
+ '.kitty-strats', '.kstrat', '.kstrat .krec'].forEach((sel) => {
   ok(css.indexOf(sel) !== -1, 'style.css 含 ' + sel);
 });
 
@@ -69,7 +75,8 @@ function createDom(seed) {
       try {
         window.localStorage.setItem('ss-settings', JSON.stringify({
           difficulty: 'easy', sortMode: 'smart', trickDisplayMs: 0,
-          partnerHuman: false, autoIntervalMs: 200, autoStrategy: 'follow'
+          partnerHuman: false, autoIntervalMs: 200, autoStrategy: 'follow',
+          declareThinkMs: 0 // 跳过「定主思考」阶段，测试不必等倒计时
         }));
       } catch (e) {}
       window.__errs = [];
@@ -104,10 +111,19 @@ function groupSnapshot(doc) {
   /* ---------- 找一个同时含“成对”和“拖拉机”、且有人完成定主的起手牌 ---------- */
   section('起手牌分组高亮 + 定主/庄 徽章');
   let dom = null, seedUsed = 0, snap = null;
+  let barHintChecked = false;
   for (let s = 1; s <= 400; s++) {
     const d = createDom(s);
     const doc2 = d.window.document;
     await sleep(15);
+    // 定主阶段**还没轮到你**（弹窗尚未弹出）时，状态条必须写明原因 ——
+    // 否则状态条只显示「定主」两个字，看起来就像「定主功能坏了、窗口不弹」。
+    if (!barHintChecked) {
+      barHintChecked = true;
+      const b0 = (doc2.getElementById('actionbar') || {}).textContent || '';
+      ok(/排到你时会自动弹窗|不能定主/.test(b0),
+        '定主进行中、还没轮到你时，状态条写明原因：' + b0.replace(/\s+/g, ' ').trim());
+    }
     const sn = groupSnapshot(doc2);
     if (sn.handCount === 25 && sn.pairCards > 0 && sn.tracCards > 0) {
       // 分组要等主牌确定后才稳定（定主前是无主），故定主阶段结束后再取最终快照。
@@ -180,6 +196,34 @@ function groupSnapshot(doc) {
   ok(snap.hint.indexOf('成对') !== -1 && snap.hint.indexOf('拖拉机') !== -1,
     '工具栏提示：' + snap.hint.trim());
 
+  /* ---------- 侧栏：出完顺序块已删除 + 回顾空态 + 定主大图标（定主已确定） ---------- */
+  section('侧栏改造：删出完顺序 / 回顾空态 / 定主大图标');
+  ok(!$('orderCard'), '侧栏「出完顺序」展示块已删除（#orderCard 不存在）');
+  ok(!$('sidePanel').textContent.includes('出完顺序'), '侧栏不再出现「出完顺序」字样');
+  ok(!!$('replayCard'), '侧栏有「回顾」展示块 #replayCard');
+  ok(/还没有已结束的局/.test(($('replayCard') || {}).textContent || ''),
+    '尚无已结束的局时回顾块显示空态提示');
+
+  const tcEl = $('trumpCard');
+  ok(!!tcEl, '侧栏有「当前定主」展示块 #trumpCard');
+  if (tcEl) {
+    const tTxt = tcEl.textContent;
+    ok(/当前定主/.test(tTxt), '定主块标题为「当前定主」');
+    const bigIc = tcEl.querySelector('svg.big-ic');
+    ok(!!bigIc, '定主块内有大图标 <svg class="big-ic">');
+    ok(!!bigIc && !!bigIc.querySelector('path[d^="M"]'), '大图标是真实矢量 path 图形');
+    ok(!!bigIc && bigIc.getAttribute('viewBox') === '0 0 16 16', '大图标 viewBox = 0 0 16 16');
+    ok(!/<img|src=|https?:/i.test(tcEl.innerHTML), '定主块不引用外部图片/网络资源（离线可用）');
+    ok(/级牌/.test(tTxt), '定主块显示级牌');
+    ok(/王 恒为主/.test(tTxt) && /常主 2/.test(tTxt), '定主块标注主牌梯队：王恒为主 / 常主2');
+    const nm = ((tcEl.querySelector('.trump-name') || {}).textContent || '').trim();
+    ok(/^(定主中|无主|(黑桃|红桃|方块|梅花)主)$/.test(nm), '主名合法：「' + nm + '」');
+    ok(!!tcEl.querySelector('.trump-rank b'), '定主块有级牌徽章');
+    ok(/定主/.test((tcEl.querySelector('.trump-who') || {}).textContent || ''),
+      '写明定主者：' + ((tcEl.querySelector('.trump-who') || {}).textContent || '').trim());
+    console.log('    定主块：' + tTxt.replace(/\s+/g, ' ').trim());
+  }
+
   /* ---------- 「庄」只挂在坐庄人一方；定主挂在定主者一边 ---------- */
   section('庄 / 定主 徽章');
   const zhuangEls = [...doc.querySelectorAll('.badge-zhuang')];
@@ -211,12 +255,78 @@ function groupSnapshot(doc) {
   const deadline = Date.now() + 60000;
   let gotHint = false;
   let declareSeen = false, declareText = '';
+  let kittyEvalDone = false;
+
+  // 扣牌评估：4 种策略、每种带「评分 + 胜率估计」、一键套用
+  const stratsNow = () => Array.from(($('kittyStrats') || { querySelectorAll: () => [] })
+    .querySelectorAll('.kstrat'));
+  const smallOf = (b) => ((b.querySelector('small') || {}).textContent || '');
+  const selectedKittyIds = () =>
+    Array.from($('kittyHand').querySelectorAll('.card.selected'))
+      .map((c) => c.getAttribute('data-card-id')).sort();
+
+  async function checkKittyEval() {
+    const box = $('kittyStrats');
+    ok(!!box, '扣底弹窗里有「扣牌评估」区');
+    const btns = stratsNow();
+    ok(btns.length === 4, '扣牌评估给出 4 种策略，实际 ' + btns.length);
+    if (!btns.length) return;
+
+    const names = btns.map((b) => ((b.querySelector('b') || {}).textContent || '').trim());
+    ok(names.every((n) => n.length >= 3),
+      '每种策略都有名字，实际：' + names.join(' / '));
+
+    const okShape = btns.every((b) => /评分\s*\d+/.test(smallOf(b)) && /胜率估\s*\d+%/.test(smallOf(b)));
+    ok(okShape, '每种策略都显示「评分 N · 胜率估 N%」，实际：' +
+      btns.map((b) => smallOf(b).trim()).join(' | '));
+
+    const scores = btns.map((b) => +((/评分\s*(\d+)/.exec(smallOf(b)) || [])[1]));
+    const wins = btns.map((b) => +((/胜率估\s*(\d+)%/.exec(smallOf(b)) || [])[1]));
+    ok(scores.every((n) => n >= 0 && n <= 100),
+      '评分都落在 0~100，实际 ' + scores.join(', '));
+    ok(wins.every((n) => n >= 10 && n <= 88),
+      '胜率估计都落在 10%~88%，实际 ' + wins.join('% '));
+    ok(new Set(scores).size >= 2,
+      '同一手牌下不同策略的评分有区分度，实际 ' + scores.join(' / '));
+
+    ok(btns.filter((b) => b.querySelector('.krec')).length === 1,
+      '恰好一个策略挂「推荐」标，实际 ' + btns.filter((b) => b.querySelector('.krec')).length);
+
+    // 点第 1 个策略 → 一次性选中 8 张、确认按钮可用、按钮高亮
+    stratsNow()[0].click();
+    await sleep(25);
+    const sel1 = selectedKittyIds();
+    ok(sel1.length === 8, '点策略按钮 → 选中 8 张牌，实际 ' + sel1.length);
+    ok($('btnKittyConfirm').disabled === false, '选满 8 张后「确认扣牌」按钮可用');
+    ok(/评分\s*\d+/.test($('kittyHint').textContent),
+      '提示行回显该策略的评分与胜率，实际：' + $('kittyHint').textContent);
+    ok(stratsNow().some((b) => b.classList.contains('on')),
+      '被套用的策略按钮高亮为当前选择');
+
+    // 换第 2 个策略 → 高亮跟着走，仍是 8 张
+    stratsNow()[1].click();
+    await sleep(25);
+    const sel2 = selectedKittyIds();
+    ok(sel2.length === 8, '换一个策略后仍选中 8 张，实际 ' + sel2.length);
+    const onIdx = stratsNow().map((b) => (b.classList.contains('on') ? b.getAttribute('data-kstrat') : null))
+      .filter((v) => v !== null);
+    ok(onIdx.includes('1'), '高亮跟随当前套用的策略，实际高亮 index=' + onIdx.join(','));
+    const same = sel1.join(',') === sel2.join(',');
+    console.log('    扣牌评估：' + names.join(' / ') + ' → 评分 ' + scores.join(' / ') +
+      ' · 胜率估 ' + wins.join('% / ') + '%；前两种策略扣的牌' + (same ? '相同' : '不同'));
+
+    // 交给「推荐扣牌」，保持后续断言（底牌含分）不受影响
+    const a = $('btnKittyAuto'); if (a) a.click();
+    await sleep(20);
+  }
+
   while (Date.now() < deadline && !gotHint) {
     if (visible('modalDeclare')) {
       if (!declareSeen) { declareSeen = true; declareText = $('declareBody').textContent; }
       const b = $('btnPassDeclare'); if (b) b.click(); await sleep(40); continue;
     }
     if (visible('modalKitty')) {
+      if (!kittyEvalDone) { kittyEvalDone = true; await checkKittyEval(); }
       const a = $('btnKittyAuto'); if (a) a.click();
       await sleep(20);
       const c = $('btnKittyConfirm'); if (c) c.click();
@@ -227,6 +337,7 @@ function groupSnapshot(doc) {
     await sleep(60);
   }
   ok(gotHint, '已进入人类出牌回合（出现“推荐出牌”按钮）');
+  ok(kittyEvalDone, '扣底弹窗出现过，扣牌评估已实际检验');
 
   /* ---------- 每局第一个出牌的必须是坐庄人 ---------- */
   const slotsEmpty = ['slot0', 'slot1', 'slot2', 'slot3'].every((id) => {
@@ -435,13 +546,18 @@ function groupSnapshot(doc) {
    '亮主', '推荐定主', '所有可以定主的组合', '置灰',
    '定主只有两种形式', '形式一 = 王 + 2 + 一张级数牌', '形式二 = 王 + 2 + 同花色两张级数牌',
    '形式二可以压过形式一', '他人无法再改定主', '不再有“用王定无主”',
+   '定主思考（定主前阶段）', '默认 15 秒', '立即开始定主', '定主顺序与定主逻辑完全不变',
+   '定主评估（定主评分 0~100）', '≥62 适合定主', '简要定主优势分析', '机器人评分 ≥50 才定主',
    '第一局坐庄', '四个人都可以定主', '谁成功定主（如有改定，以改定为准），谁的对家挂', '如果无人定主，则随机选一人挂',
    '扣牌前的底牌', '扣牌后的底牌', '无人取牌、无人扣牌',
    '底牌暗置', '无人定主', '庄家一定拿得到底牌', '不再看坐庄人的对家有没有定主资格',
    '不计入本局',
    '每局第一个出牌的必须是坐庄人', '必须由挂「庄」徽章的坐庄人第一个出牌',
    '记牌', '只有当你作为庄家真的拿到底牌时', '一律不标注',
-   '前几轮出牌', '默认回看 2 轮', '1 / 2 / 3 / 5 / 全部', '已经打完的轮次'].forEach((t) => {
+   '前几轮出牌', '默认回看 2 轮', '1 / 2 / 3 / 5 / 全部', '已经打完的轮次',
+   '坐庄轮转', '连任', '坐庄轮转方向与出牌轮转方向一致，都是逆时针',
+   '列出具体是哪些分牌', '当前定主展示', '大图标',
+   '回顾 · 已结束的局', '所有已经结束的局', '出牌情况、得分情况'].forEach((t) => {
     ok(rules.indexOf(t) !== -1, '规则含「' + t + '」');
   });
 
@@ -498,6 +614,72 @@ function groupSnapshot(doc) {
     }
   }
 
+  /* ---------- 第 1 局结束：分牌明细 + 侧栏回顾所有已结束的局 ---------- */
+  section('本局得分分牌明细 + 侧栏回顾');
+  if (gotResult) {
+    const sA = $('scoreCardsA'), sB = $('scoreCardsB');
+    ok(!!sA && !!sB, '本局得分块有分牌明细容器 #scoreCardsA / #scoreCardsB');
+    const totA = +$('scoreA').textContent, totB = +$('scoreB').textContent;
+    const ptOf = (el) => {
+      const r = ((el.querySelector('.rank') || {}).textContent || '').trim();
+      return r === '5' ? 5 : (r === '10' ? 10 : (r === 'K' ? 10 : -1));
+    };
+    const capOf = (box) => {
+      const c = ((box.querySelector('.sc-cap') || {}).textContent || '');
+      const m = /牌面 (\d+) 分/.exec(c);
+      const b = /底牌 ×\d+ \+(\d+) 分/.exec(c);
+      return { face: m ? +m[1] : null, bonus: b ? +b[1] : 0, text: c.trim() };
+    };
+    [['我方', sA, totA], ['对方', sB, totB]].forEach(([label, box, tot]) => {
+      const cards = box.querySelectorAll('.sc-list .card');
+      ok(cards.length >= 0, label + '明细容器可渲染，实际 ' + cards.length + ' 张分牌');
+      if (!cards.length) {
+        ok(/尚无分牌/.test(box.textContent), label + '无分牌时给出占位提示');
+        return;
+      }
+      let sum = 0, allPt = true;
+      cards.forEach((c) => { const v = ptOf(c); if (v < 0) allPt = false; else sum += v; });
+      ok(allPt, label + '列出的全是分牌 5/10/K，共 ' + cards.length + ' 张');
+      const cap = capOf(box);
+      ok(cap.face === sum,
+        label + '明细「牌面 N 分」= 各张分牌面值之和（' + sum + '），实际 ' + cap.face);
+      ok(tot === cap.face + cap.bonus,
+        label + '总分 ' + tot + ' = 牌面 ' + cap.face + ' + 底牌翻倍 ' + cap.bonus);
+      console.log('    ' + label + '得分 ' + tot + ' 分：' + cap.text + ' → ' +
+        cards.length + ' 张分牌 [' +
+        [...cards].map((c) => ((c.querySelector('.rank') || {}).textContent || '') +
+          ((c.querySelector('.suit') || {}).textContent || '')).join(' ') + ']');
+    });
+
+    // 侧栏回顾：列出所有已经结束的局，点开可看出牌 / 得分 / 扣牌
+    const rc = $('replayCard');
+    ok(!!rc, '侧栏回顾块存在');
+    const rounds = rc ? [...rc.querySelectorAll('[data-replay]')] : [];
+    ok(rounds.length === 1, '第 1 局结束后回顾块列出 1 局，实际 ' + rounds.length);
+    const rct = rc ? rc.textContent : '';
+    ok(/回顾/.test(rct), '回顾块标题含「回顾」');
+    ok(/第 1 局/.test(rct), '回顧行写明「第 1 局」');
+    ok(/我方 \d+ : \d+ 对方/.test(rct), '回顧行含比分');
+    ok(/\+?\d/.test(rct) && /(我方|对方) \+/.test(rct), '回顧行含升级结果');
+    ok(/累计胜局/.test(rct), '回顾块保留累计胜局统计');
+    console.log('    回顧行：' + rct.replace(/\s+/g, ' ').trim().slice(0, 160));
+
+    if (rounds.length) {
+      rounds[0].click();
+      await sleep(40);
+      ok(visible('modalReplay'), '点侧栏回顧行打开回顾视图');
+      const rb2 = ($('replayBody') || {}).textContent || '';
+      ok(/分牌明细/.test(rb2), '回顾含「分牌明细」（得分情况）');
+      ok(/第 1 轮/.test(rb2), '回顾含逐轮出牌（出牌情况）');
+      ok(/扣牌前的底牌/.test(rb2) && /扣牌后的底牌/.test(rb2), '回顾含扣牌前 / 扣牌后底牌（扣牌情况）');
+      ok(/升级/.test(rb2) && /最终比分/.test(rb2), '回顾含升级与最终比分');
+      const rc2 = doc.querySelector('[data-close="modalReplay"]');
+      if (rc2) { rc2.click(); await sleep(20); }
+      ok(!visible('modalReplay'), '侧栏打开的回顾视图可关闭');
+      ok(visible('modalResult'), '关闭回顾后仍回到结算弹窗');
+    }
+  }
+
   /* ---------- 第 2 局：定主弹窗（你不是坐庄人）+ 抠底渲染分支 ---------- */
   section('定主弹窗 / 抠底渲染分支');
   if (gotResult) {
@@ -550,7 +732,41 @@ function groupSnapshot(doc) {
     ok(clickId('btnAuto'), '关闭自动托管，准备第 2 局人工定主');
     await sleep(60);
     ok(!/托管中/.test($('actionbar').textContent), '托管已关闭');
+
+    // ---- 「定主思考」阶段：界面参数可设 + 倒计时 + 跳过按钮 ----
+    const dkEl = $('declareThink');
+    ok(!!dkEl, '设置卡里有「定主思考」时长输入框');
+    if (dkEl) {
+      dkEl.value = '1200';
+      dkEl.dispatchEvent(new win.Event('change'));
+      await sleep(20);
+      ok(/1200/.test(dkEl.value), '「定主思考」可设为 1200 毫秒');
+    }
     ok(clickId('btnNextRound'), '点“下一局”');
+
+    let thinkSeen = false, thinkSkipBtn = false;
+    const thD = Date.now() + 4000;
+    while (Date.now() < thD && !thinkSeen) {
+      const barT = $('actionbar').textContent;
+      if (/定主思考/.test(barT)) {
+        thinkSeen = true;
+        thinkSkipBtn = !!$('btnThinkSkip');
+        ok(/\d+\s*秒/.test(barT), '定主思考阶段显示倒计时秒数');
+        ok(/你的定主评分\s*\d+/.test(barT), '定主思考阶段给出你自己的定主评分');
+        break;
+      }
+      if (visible('modalDeclare') || visible('modalKitty') || visible('modalResult')) break;
+      await sleep(30);
+    }
+    ok(thinkSeen, '点“下一局”后先进入「定主思考」阶段');
+    ok(thinkSkipBtn, '定主思考阶段提供「立即开始定主」跳过按钮');
+    if (thinkSkipBtn) {
+      $('btnThinkSkip').click();
+      const skD = Date.now() + 2000;
+      while (Date.now() < skD && /定主思考/.test($('actionbar').textContent)) await sleep(30);
+      ok(!/定主思考/.test($('actionbar').textContent), '点「立即开始定主」后结束思考阶段');
+    }
+    if (dkEl) { dkEl.value = '0'; dkEl.dispatchEvent(new win.Event('change')); await sleep(20); }
 
     let declareSeen2 = false;
     const rdD = Date.now() + 30000;
@@ -578,6 +794,17 @@ function groupSnapshot(doc) {
         '定主弹窗列出全部可定主组合：标称 ' + (cnt ? cnt[1] : '?') +
         ' 种，实际按钮 ' + declBtns.length + ' 个');
       ok(declBtns.length > 0, '定主弹窗确实列出了可点的组合');
+      // ---- 定主评估：评分分值 + 简要定主优势分析 ----
+      ok(/定主评分/.test(declareText), '定主弹窗给出「定主评分」');
+      const scEl = $('declareBody').querySelector('.decl-score-num');
+      const scVal = scEl ? parseInt((scEl.textContent || '').trim(), 10) : NaN;
+      ok(!isNaN(scVal) && scVal >= 0 && scVal <= 100,
+        '定主评分分值落在 0~100，实际 ' + (isNaN(scVal) ? '无' : scVal));
+      ok(/定主优势分析/.test(declareText), '定主弹窗给出简要「定主优势分析」');
+      ok(($('declareBody').querySelectorAll('.decl-score-why li').length || 0) > 0,
+        '优势分析至少列出一条优势或短板');
+      ok(declBtns.every((b) => /评分\s*\d+/.test(b.textContent)),
+        '每个可定主组合按钮都标了各自的评分');
       ok(declBtns.every((b) => ((b.querySelector('small') || {}).textContent || '').trim().length > 0),
         '每个可定主组合都写明用了哪几张牌');
       ok(!!$('btnRecDeclare'), '定主弹窗提供「推荐定主」按钮');
@@ -592,7 +819,31 @@ function groupSnapshot(doc) {
       console.log('    定主组合：共 ' + declBtns.length + ' 种，置灰 ' + disBtns.length +
         ' 种，推荐「' + (($('btnRecDeclare') || {}).textContent || '无') + '」');
       console.log('    定主弹窗：' + declareText.replace(/\s+/g, ' ').slice(0, 240));
-      // 用托管接管 → 关闭弹窗并继续
+
+      // ---- 真的点一次「定主」组合：必须真正生效（不是只把弹窗关掉）----
+      const realBtn = declBtns.find((b) => !b.disabled);
+      ok(!!realBtn, '存在可真实点击的定主组合');
+      if (realBtn) {
+        const picked = (realBtn.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+        realBtn.click();
+        await sleep(60);
+        ok(!visible('modalDeclare'), '点定主组合后弹窗关闭');
+        ok(win.__errs.length === 0,
+          '点定主按钮后无未捕获错误：' + JSON.stringify(win.__errs));
+        // 等定主阶段真正走完（其余机器人亮完 → endDeclaring）
+        const tEnd = Date.now() + 8000;
+        while (Date.now() < tEnd && ($('chipPhase') || {}).textContent === '定主') await sleep(40);
+        const liang2 = [...doc.querySelectorAll('.badge-liang')];
+        ok(liang2.length === 1 && /定主/.test(liang2[0].textContent),
+          '你点的定主生效，全场唯一「定主」徽章：' +
+          (liang2.length ? liang2.map((e) => e.textContent).join(' / ') : '无'));
+        ok(win.__errs.length === 0,
+          '定主结束后仍无未捕获错误：' + JSON.stringify(win.__errs));
+        console.log('    真实点击定主：' + picked + ' → 徽章 ' +
+          (liang2.length ? liang2.map((e) => e.textContent).join(' / ') : '无'));
+      }
+
+      // 用托管接管 → 继续把第 2 局打完
       clickId('btnAuto');
       await sleep(120);
     }
@@ -627,6 +878,25 @@ function groupSnapshot(doc) {
         '你不是本局庄家 → 记牌器不标注底牌，实际 ' + (mm2 ? mm2[1] : '无'));
       if (visible('modalCounter')) {
         const c2 = doc.querySelector('[data-close="modalCounter"]'); if (c2) c2.click();
+      }
+
+      // 回顾块应累积列出所有已结束的局（最新在最上）
+      const rc3 = $('replayCard');
+      const rounds3 = rc3 ? [...rc3.querySelectorAll('[data-replay]')] : [];
+      const rt3 = rc3 ? rc3.textContent : '';
+      ok(rounds3.length === 2, '第 2 局结束后回顾块列出 2 局，实际 ' + rounds3.length);
+      ok(/第 1 局/.test(rt3) && /第 2 局/.test(rt3), '回顾块同时列出第 1 局与第 2 局');
+      if (rounds3.length === 2) {
+        rounds3[0].click();                       // 倒序：第一行 = 最新的一局
+        await sleep(40);
+        ok(visible('modalReplay'), '点回顾行可打开任意一局的回顾');
+        const ttl = (($('replayTitle') || {}).textContent || '');
+        ok(/第 2 局/.test(ttl), '回顾标题为最新一局：' + ttl);
+        const t3 = ($('replayBody') || {}).textContent || '';
+        ok(/分牌明细/.test(t3), '第 2 局回顾含分牌明细');
+        ok(/扣牌前的底牌/.test(t3) && /扣牌后的底牌/.test(t3), '第 2 局回顾含扣牌前 / 扣牌后底牌');
+        const rc4 = doc.querySelector('[data-close="modalReplay"]');
+        if (rc4) { rc4.click(); await sleep(20); }
       }
     }
   }

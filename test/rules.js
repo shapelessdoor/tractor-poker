@@ -157,6 +157,308 @@ assert(!E.declarationRequirement(noLevel, 5).ok, '缺级数牌 → 不能定主'
 assert(E.possibleDeclarations(noLevel, 5).length === 0, '缺级数牌 → 无定主选项');
 console.log('定主缺一不可 OK');
 
+// ---- 定主评估 declarationScore：0~100 分 + 简要优势分析（四位玩家共用）----
+function mk(suit, ranks) { return ranks.map(function (r) { return card(suit, r); }); }
+
+// 强手：主花色 ♠ 很长、有大牌、级牌成对、双王双2，还缺一门
+var strongHand = [joker('BJ'), joker('SJ')]
+  .concat(mk('S', [5, 5, 2, 2, 14, 13, 12, 9, 8, 7, 6, 4]))
+  .concat(mk('D', [3, 4, 6]))
+  .concat(mk('C', [3, 4, 6]));
+var strongOpts = E.possibleDeclarations(strongHand, 5);
+assert(strongOpts.length === 2, '强手给出形式一 + 形式二两个选项，got ' + strongOpts.length);
+var sF1 = E.declarationScore(strongHand, 5, strongOpts.filter(function (o) { return o.strength === 1; })[0]);
+var sF2 = E.declarationScore(strongHand, 5, strongOpts.filter(function (o) { return o.strength === 2; })[0]);
+assert(sF1.score >= 80 && sF1.score <= 100, '强手评分应在 80~100，got ' + sF1.score);
+assert(sF1.verdict === 'high', '强手 verdict = high，got ' + sF1.verdict);
+assert(sF2.score > sF1.score, '形式二（对）评分高于形式一：' + sF2.score + ' > ' + sF1.score);
+assert(Array.isArray(sF1.pros) && sF1.pros.length > 0, '强手给出优势分析，got ' + JSON.stringify(sF1.pros));
+assert(Array.isArray(sF1.cons) && sF1.cons.length > 0, '强手给出短板分析，got ' + JSON.stringify(sF1.cons));
+
+// 弱手：主花色只有 2 张且无大牌、单王单2、没有缺门
+var weakHand = [joker('BJ'), card('C', 2)]
+  .concat(mk('D', [5, 9]))
+  .concat(mk('S', [3, 4, 6, 7, 14]))
+  .concat(mk('H', [3, 4, 6, 7]));
+var wOpt = E.possibleDeclarations(weakHand, 5)[0];
+assert(!!wOpt, '弱手仍有定主选项（有王/2/级牌）');
+var wSc = E.declarationScore(weakHand, 5, wOpt);
+assert(wSc.score <= 25, '弱手评分应在 25 以下，got ' + wSc.score);
+assert(wSc.verdict === 'low', '弱手 verdict = low，got ' + wSc.verdict);
+assert(wSc.score < sF1.score, '强手评分明显高于弱手：' + sF1.score + ' vs ' + wSc.score);
+
+// 分值区间 + 无定主组合 → 0 分
+assert(sF1.score >= 0 && sF1.score <= 100, '评分落在 0~100，got ' + sF1.score);
+var noDecl = E.declarationScore(strongHand, 5, null);
+assert(noDecl.score === 0 && noDecl.verdict === 'low', '没有定主组合 → 0 分 low');
+
+// 单调性：主花色变长 → 评分不降
+var h1 = [joker('BJ'), card('C', 2)].concat(mk('D', [5, 9])).concat(mk('S', [3, 4]));
+var h2 = h1.concat(mk('D', [6, 7]));
+var sc1 = E.declarationScore(h1, 5, E.possibleDeclarations(h1, 5)[0]);
+var sc2 = E.declarationScore(h2, 5, E.possibleDeclarations(h2, 5)[0]);
+assert(sc2.score > sc1.score, '主花色变长评分应上升：' + sc1.score + ' -> ' + sc2.score);
+
+// 分牌敞口：无大牌的长副牌里窝着分牌 → 拉低评分
+var rfHand = [joker('BJ'), card('C', 2)].concat(mk('D', [5, 9])).concat(mk('S', [3, 4, 6, 7, 14]));
+var rpHand = [joker('BJ'), card('C', 2)].concat(mk('D', [5, 9])).concat(mk('S', [3, 4, 6, 7, 10]));
+var rf = E.declarationScore(rfHand, 5, E.possibleDeclarations(rfHand, 5)[0]);
+var rp = E.declarationScore(rpHand, 5, E.possibleDeclarations(rpHand, 5)[0]);
+assert(rf.score > rp.score, '分牌敞口会拉低评分：' + rf.score + ' > ' + rp.score);
+console.log('定主评估 OK（强 ' + sF1.score + ' / 形式二 ' + sF2.score + ' / 弱 ' + wSc.score + '）');
+
+// ---- 机器人按评分定主：高分才定主 ----
+var Bots = require('../js/bots.js');
+assert(Bots.botDeclare(weakHand, 5, null, 'medium', 1, 0) === null, '评分低 → 机器人不定主');
+assert(Bots.botDeclare(weakHand, 5, null, 'hard', 1, 0) === null, '评分低 → 困难机器人也不定主');
+var bMed = Bots.botDeclare(strongHand, 5, null, 'medium', 1, 0);
+var bHard = Bots.botDeclare(strongHand, 5, null, 'hard', 1, 0);
+assert(!!bMed && bMed.strength === 2, '评分高 → 中等机器人定主且选评分最高的形式二');
+assert(!!bHard && bHard.strength === 2, '评分高 → 困难机器人定主且选评分最高的形式二');
+console.log('机器人评分门槛 OK');
+
+// ---- 扣牌评估 evaluateKeptHand / discardStrategies（四位玩家共用）----
+var KEPT_CTX = { trumpRank: 5, trumpSuit: 'H' }; // 级牌=5，主花色=红桃
+
+// 一手 33 张 = 25 张留下 + 8 张扣下。结构刻意分明：
+//   主牌 ♥ 很长（含对2、对级牌）、♠ 有 A/K/Q/J、♣ 是弱副牌带分、♦ 又短又小
+var keepHand = [joker('BJ'), joker('SJ')]
+  .concat(mk('H', [2, 2, 5, 5, 14, 13, 10, 9, 8, 7, 6, 4]))  // 主花色 12 张
+  .concat(mk('S', [14, 13, 12, 11, 10, 9, 8]))                 // 黑桃 7 张（强副牌）
+  .concat(mk('C', [14, 13, 10, 7, 6, 5, 4, 3]))                // 梅花 8 张（弱副牌带分）
+  .concat(mk('D', [3, 4, 6, 7]));                              // 方块 4 张（又短又小）
+assert(keepHand.length === 33, '扣牌评估用例手牌应为 33 张，got ' + keepHand.length);
+
+// 1) evaluateKeptHand：区间 + 单调性
+var keptSample = keepHand.slice(0, 25);
+var evSample = E.evaluateKeptHand(keptSample, KEPT_CTX);
+assert(typeof evSample.score === 'number' && evSample.score >= 0 && evSample.score <= 100,
+  '扣牌评分落在 0~100，got ' + evSample.score);
+assert(evSample.winRate >= 10 && evSample.winRate <= 88,
+  '胜率估计落在 10%~88%，got ' + evSample.winRate);
+assert(!!evSample.features && typeof evSample.features.trumpN === 'number' &&
+  typeof evSample.features.voids === 'number' && typeof evSample.features.pairs === 'number',
+  '返回特征明细：' + JSON.stringify(evSample.features));
+
+// 主牌更多 → 评分更高（两副手牌只差「副牌换主牌」，缺门/对子/大牌都一样）
+var base25 = mk('S', [14, 13, 12, 11, 10, 9, 8]).concat(mk('D', [3, 4, 6, 7, 8, 9]))
+  .concat(mk('C', [3, 4, 6, 7, 8, 9])).concat([joker('BJ'), joker('SJ')])
+  .concat(mk('H', [14, 13, 12, 11]));
+var more25 = mk('S', [14, 13, 12, 11, 10, 9]).concat(mk('D', [3, 4, 6, 7, 8, 9]))
+  .concat(mk('C', [3, 4, 6, 7, 8])).concat([joker('BJ'), joker('SJ')])
+  .concat(mk('H', [14, 13, 12, 11, 10, 9]));
+assert(base25.length === 25 && more25.length === 25,
+  '单调性用例都是 25 张：' + base25.length + '/' + more25.length);
+var evBase = E.evaluateKeptHand(base25, KEPT_CTX);
+var evMore = E.evaluateKeptHand(more25, KEPT_CTX);
+assert(evMore.score > evBase.score,
+  '主牌更多评分应更高：' + evBase.score + ' -> ' + evMore.score +
+  '（主牌 ' + evBase.features.trumpN + ' -> ' + evMore.features.trumpN + '）');
+
+// 2) discardStrategies：4 种策略，每种都是合法的 8 张扣牌
+var strats = E.discardStrategies(keepHand, KEPT_CTX);
+assert(strats.length === 4, '扣牌策略应为 4 种，got ' + strats.length);
+var ids4 = strats.map(function (s) { return s.id; }).join(',');
+assert(ids4 === 'control,ruff,points,balance', '四种策略 id，got ' + ids4);
+assert(new Set(strats.map(function (s) { return s.name; })).size === 4, '四种策略名字互不相同');
+
+var distinctDiscard = 0;
+strats.forEach(function (s) {
+  assert(s.discard.length === 8, s.id + ' 扣 8 张，got ' + s.discard.length);
+  assert(s.kept.length === 25, s.id + ' 留 25 张，got ' + s.kept.length);
+  assert(s.discard.length + s.kept.length === keepHand.length, s.id + ' 扣+留 = 整手');
+  var seen = {};
+  s.discard.forEach(function (c) {
+    assert(!seen[c.id], s.id + ' 扣牌有重复：' + c.id);
+    seen[c.id] = 1;
+    assert(keepHand.some(function (h) { return h.id === c.id; }), s.id + ' 扣的牌不在手里');
+  });
+  s.kept.forEach(function (c) { assert(!seen[c.id], s.id + ' 留下的牌被重复扣掉'); });
+  assert(typeof s.score === 'number' && s.score >= 0 && s.score <= 100,
+    s.id + ' 策略评分落在 0~100，got ' + s.score);
+  assert(s.winRate >= 10 && s.winRate <= 88, s.id + ' 胜率估计落在 10%~88%，got ' + s.winRate);
+  assert(typeof s.desc === 'string' && s.desc.length > 4, s.id + ' 带策略说明');
+  assert(s.dumpPoints >= 0 && typeof s.dumpPoints === 'number', s.id + ' 记录了扣进底牌的分');
+});
+strats.forEach(function (s, i) {
+  strats.forEach(function (t, j) {
+    if (i >= j) return;
+    var a = s.discard.map(function (c) { return c.id; }).sort().join(',');
+    var b = t.discard.map(function (c) { return c.id; }).sort().join(',');
+    if (a !== b) distinctDiscard++;
+  });
+});
+assert(distinctDiscard >= 4,
+  '不同策略扣的牌确实不同（本手 6 对里有 ' + distinctDiscard + ' 对不同）');
+
+// 3) 保分避险：这手牌的非分副牌足够 8 张 → 底牌里一张分都不许有
+var pStrat = strats.filter(function (s) { return s.id === 'points'; })[0];
+assert(pStrat.dumpPoints === 0, '保分避险不往底牌塞分，got ' + pStrat.dumpPoints);
+
+// 4) 造缺门：掏掉最短且无大牌的方块 → 留下的手里 ♦ 变成缺门
+var rStrat = strats.filter(function (s) { return s.id === 'ruff'; })[0];
+assert(rStrat.features.voids >= 1,
+  '造缺门后留下的手里至少有一个缺门，got ' + rStrat.features.voids);
+var dLeft = rStrat.kept.filter(function (c) { return !E.isTrump(c, KEPT_CTX) && c.suit === 'D'; });
+assert(dLeft.length === 0, '被掏空的应是方块，仍剩 ' + dLeft.length + ' 张');
+
+// 5) 手牌太短（≤8 张）时无从扣牌 → 返回空
+assert(E.discardStrategies(keepHand.slice(0, 8), KEPT_CTX).length === 0,
+  '只有 8 张时无扣牌策略可言');
+console.log('扣牌评估 OK（4 种策略 / 评分 ' +
+  strats.map(function (s) { return s.name + ' ' + s.score; }).join('、') + '）');
+
+// ---- 机器人扣底牌：三档难度都复用扣牌评估 ----
+['easy', 'medium', 'hard'].forEach(function (d) {
+  for (var i = 0; i < 50; i++) {
+    var dis = Bots.botDiscardKitty(keepHand, KEPT_CTX, d);
+    assert(dis.length === 8, d + ' 机器人扣 8 张，got ' + dis.length);
+    var seen = {};
+    dis.forEach(function (c) {
+      assert(!seen[c.id], d + ' 机器人扣牌有重复');
+      seen[c.id] = 1;
+      assert(keepHand.some(function (h) { return h.id === c.id; }), d + ' 机器人扣的牌不在手里');
+    });
+  }
+});
+console.log('机器人扣底牌 OK');
+
+// ---- 出牌评估 evaluatePlay / countUnseenBeaters / playStrategies（四位玩家共用）----
+var PE_CTX = { trumpRank: 5, trumpSuit: 'S' }; // 级牌=5，主花色=黑桃
+var peHand = [joker('BJ'), joker('SJ')]
+  .concat(mk('S', [14, 13, 12, 11, 10, 7]))   // 主花色 6 张
+  .concat(mk('H', [14, 14, 10, 7, 6, 5, 3])) // 红桃 7 张（一对 A + 分牌）
+  .concat(mk('D', [8, 8, 7, 7]))               // 方块 4 张（8877 是拖拉机）
+  .concat(mk('C', [3, 4]));                    // 梅花 2 张
+assert(peHand.length === 21, '出牌评估用例手牌应为 21 张，got ' + peHand.length);
+var peLeadInfo = { hand: peHand, trickPlays: [], seat: 0 };
+
+// 1) 单手评估：评分 / 胜率区间 + 特征明细 + 纯函数
+var evLead = E.evaluatePlay([card('H', 3)], PE_CTX, peLeadInfo);
+assert(typeof evLead.score === 'number' && evLead.score >= 0 && evLead.score <= 100,
+  '出牌评分落在 0~100，got ' + evLead.score);
+assert(evLead.winRate >= 25 && evLead.winRate <= 85,
+  '胜率估计落在 25%~85%，got ' + evLead.winRate);
+assert(evLead.features.leading === true && evLead.features.type === 'single',
+  '领出特征明细：' + JSON.stringify(evLead.features));
+assert(typeof evLead.features.raw === 'number', '保留原始分 raw 便于校准');
+assert(E.evaluatePlay([card('H', 3)], PE_CTX, peLeadInfo).score === evLead.score,
+  'evaluatePlay 是纯函数（同输入同评分）');
+// 跟牌局面的特征
+var peLed = [{ seat: 1, cards: [card('H', 14)], type: 'single' }];
+var evFollow = E.evaluatePlay([card('H', 3)], PE_CTX, { hand: peHand, trickPlays: peLed, seat: 0 });
+assert(evFollow.features.leading === false && typeof evFollow.features.willWin === 'boolean',
+  '跟牌特征明细：' + JSON.stringify(evFollow.features));
+
+// 统一刻度的分量
+assert(E.cardTier(joker('BJ'), PE_CTX) === 1, '大王分量 = 1');
+assert(E.cardTier(card('H', 3), PE_CTX) === 0, '副牌最小张分量 = 0');
+assert(E.playTier([card('H', 7), card('H', 3)], PE_CTX) === E.cardTier(card('H', 7), PE_CTX),
+  'playTier 取这手里最强的一张');
+
+// 2) 记牌器分析：不传记牌就不做，传了就数「还没见过的压牌」
+assert(E.countUnseenBeaters([card('H', 3)], PE_CTX, peLeadInfo) === null,
+  '不传记牌 → 不做记牌分析');
+var bEmpty = E.countUnseenBeaters([card('H', 3)], PE_CTX,
+  { hand: peHand, trickPlays: [], seat: 0, memory: { played: [] } });
+assert(typeof bEmpty === 'number' && bEmpty > 0, '传记牌 → 返回未见压牌数，got ' + bEmpty);
+// 把所有能压过 ♥3 的牌都记成「已出」→ 未见压牌数归 0
+var memAll = { played: [] };
+E.buildDeck().forEach(function (c) {
+  if (E.strength(c, PE_CTX) > E.strength(card('H', 3), PE_CTX) &&
+    (E.isTrump(c, PE_CTX) || E.effectiveSuit(c, PE_CTX) === 'H')) memAll.played.push(c);
+});
+assert(E.countUnseenBeaters([card('H', 3)], PE_CTX,
+  { hand: peHand, trickPlays: [], seat: 0, memory: memAll }) === 0,
+  '能压的牌全出完 → 未见压牌数为 0');
+
+// 3) 拆对判断（成对推荐的基础）
+var hA1 = null, hA2 = null;
+peHand.forEach(function (c) {
+  if (c.suit === 'H' && c.rank === 14) { if (!hA1) hA1 = c; else hA2 = c; }
+});
+assert(!!hA1 && !!hA2, '手里有一对红桃 A');
+assert(E.breaksPair([hA1], peHand) === true, '只出一张 A → 拆散了对子');
+assert(E.breaksPair([hA1, hA2], peHand) === false, '两张一起出 → 没拆对');
+
+// 4) playStrategies：六种托管策略各提一手合法候选 + 评分 + 胜率
+function peDistinct(list) {
+  var u = {};
+  list.forEach(function (s) { u[s.play.map(function (c) { return c.id; }).sort().join('|')] = 1; });
+  return Object.keys(u).length;
+}
+function checkPeStrats(list, led, hand, tag) {
+  list.forEach(function (s) {
+    assert(!!s.play && s.play.length > 0, tag + ' ' + s.id + ' 有候选出牌');
+    assert(E.isLegalPlay(hand, s.play, led, PE_CTX), tag + ' ' + s.id + ' 候选出牌合法');
+    s.play.forEach(function (c) {
+      assert(hand.some(function (h) { return h.id === c.id; }), tag + ' ' + s.id + ' 出的牌在手里');
+    });
+    assert(s.score >= 0 && s.score <= 100, tag + ' ' + s.id + ' 评分 0~100，got ' + s.score);
+    assert(s.winRate === Math.max(25, Math.min(85, Math.round(42 + s.score * 0.4))),
+      tag + ' ' + s.id + ' 胜率由评分推出，got ' + s.winRate);
+    assert(typeof s.name === 'string' && s.name.length >= 3 && typeof s.desc === 'string',
+      tag + ' ' + s.id + ' 带名称与说明');
+  });
+}
+
+var peStrats = Bots.playStrategies(peHand, [], PE_CTX, 0, {});
+assert(peStrats.length === 6, '出牌策略应为 6 种，got ' + peStrats.length);
+assert(peStrats.map(function (s) { return s.id; }).join(',') === 'follow,grab,defend,team,control,random',
+  '六种策略与托管一一对应，got ' + peStrats.map(function (s) { return s.id; }).join(','));
+checkPeStrats(peStrats, [], peHand, '领出');
+assert(peDistinct(peStrats) >= 3, '领出时至少给出 3 种不同出法，got ' + peDistinct(peStrats));
+peStrats.forEach(function (s) {
+  assert(s.features.beaters === null, '领出 ' + s.id + ' 未传记牌 → beaters 为 null');
+});
+
+// 5) 跟牌场景同样给 6 种策略，且记牌分析已生效
+var peFollow = Bots.playStrategies(peHand, peLed, PE_CTX, 0, { memory: { played: [] } });
+assert(peFollow.length === 6, '跟牌时同样给出 6 种策略，got ' + peFollow.length);
+checkPeStrats(peFollow, peLed, peHand, '跟牌');
+assert(peDistinct(peFollow) >= 3, '跟牌时至少给出 3 种不同出法，got ' + peDistinct(peFollow));
+peFollow.forEach(function (s) {
+  assert(typeof s.features.beaters === 'number', '跟牌 ' + s.id + ' 传了记牌 → 做记牌分析');
+});
+
+// 6) 记牌分析会修正评分（同一手牌、同一局面，只差记牌）
+var peMemStrats = Bots.playStrategies(peHand, peLed, PE_CTX, 0, { memory: { played: memAll.played } });
+var changed = peMemStrats.filter(function (s, i) { return s.score !== peFollow[i].score; }).length;
+assert(changed > 0, '记牌分析会修正评分，实际 ' + changed + ' / 6 种策略评分变化');
+
+// 7) 成对 / 拖拉机的推荐
+var teamLead = peStrats.filter(function (s) { return s.id === 'team'; })[0];
+assert(E.playType(teamLead.play, PE_CTX) === 'pair',
+  '配合队友领出成对牌，实际 ' + teamLead.play.length + ' 张');
+var peT = [joker('BJ'), joker('SJ')]
+  .concat(mk('S', [14, 13, 12, 11, 10, 7]))
+  .concat(mk('H', [6, 5, 3]))
+  .concat(mk('D', [8, 8, 7, 7]))
+  .concat(mk('C', [3, 4, 9]));
+var peTStrats = Bots.playStrategies(peT, [], PE_CTX, 0, {});
+checkPeStrats(peTStrats, [], peT, '拖拉机手牌');
+var grabT = peTStrats.filter(function (s) { return s.id === 'grab'; })[0];
+assert(E.playType(grabT.play, PE_CTX) === 'tractor', '抢分激进领出 8877 拖拉机');
+assert(peDistinct(peTStrats) >= 3, '拖拉机手牌同样至少 3 种出法，got ' + peDistinct(peTStrats));
+
+// 8) 记牌器只对真人与困难机器人开放
+assert(Bots.memoryFor('easy', { played: [] }) === null, '简单机器人不做记牌分析');
+assert(Bots.memoryFor('medium', { played: [] }) === null, '中等机器人不做记牌分析');
+assert(!!Bots.memoryFor('hard', { played: [] }), '困难机器人可以做记牌分析');
+assert(Bots.memoryFor('hard', null) === null, '没有记牌记录时就是 null');
+
+// 9) 三档机器人都走同一套出牌评估，出牌永远合法
+['easy', 'medium', 'hard'].forEach(function (d) {
+  for (var i = 0; i < 30; i++) {
+    var p = Bots.botChoosePlay(peHand, [], PE_CTX, 0, d, { played: [] });
+    assert(!!p && E.isLegalPlay(peHand, p, [], PE_CTX), d + ' 机器人领出合法');
+    var q = Bots.botChoosePlay(peHand, peLed, PE_CTX, 0, d, { played: [] });
+    assert(!!q && E.isLegalPlay(peHand, q, peLed, PE_CTX), d + ' 机器人跟牌合法');
+  }
+});
+console.log('出牌评估 OK（6 种策略 / 评分 ' +
+  peStrats.map(function (s) { return s.name + ' ' + s.score; }).join('、') + '）');
+
 // ---- 定主阶段：坐庄人不能定主，其余三人都可以；底牌归坐庄人 ----
 function mkRound(defTeam, dealer) {
   var r = new E.Round({ defendingTeam: defTeam, trumpRank: 3, dealer: dealer });
@@ -521,5 +823,36 @@ fr1.endDeclaring();
 assert(fr1.skipKitty() === true, '暗置局 skipKitty');
 assert(fr1.turn === 1 && fr1.leadSeat === 1, '暗置局首出同样是坐庄人, got ' + fr1.turn);
 console.log('首出 = 坐庄人 OK');
+
+// ---- 坐庄轮转：坐庄方获胜 → 同一位坐庄者连任；闲家夺庄 → 沿出牌方向（逆时针 +1）前进 ----
+// 出牌顺序是 turn = (turn + 1) % 4，即 0→1→2→3（逆时针）；庄位轮转必须与之同向。
+assert(E.nextDealerSeat(0, 0, 0) === 0, '坐庄方(队0)获胜 → 坐庄者 0 连任');
+assert(E.nextDealerSeat(2, 1, 1) === 2, '坐庄方(队1)获胜 → 坐庄者 2 连任');
+assert(E.nextDealerSeat(3, 0, 0) === 3, '任意座位的坐庄者获胜都不轮转');
+assert(E.nextDealerSeat(0, 0, 1) === 1, '夺庄 → 庄位 +1（0→1）');
+assert(E.nextDealerSeat(1, 1, 0) === 2, '夺庄 → 庄位 +1（1→2）');
+assert(E.nextDealerSeat(2, 0, 1) === 3, '夺庄 → 庄位 +1（2→3）');
+assert(E.nextDealerSeat(3, 1, 0) === 0, '夺庄 → 庄位 +1（3→0，绕回）');
+assert(E.nextDealerSeat(7, 0, 0) === 3, '非法座位号会被归一化, got ' + E.nextDealerSeat(7, 0, 0));
+// 新庄位必须落在**新坐庄队**内（坐庄者必然在坐庄队内，故只取合法输入）
+[[0, 0, 1], [2, 0, 1], [1, 1, 0], [3, 1, 0]].forEach(function (c) {
+  var nd = E.nextDealerSeat(c[0], c[1], c[2]);
+  assert(nd % 2 === c[2], '夺庄后新庄位 ' + nd + ' 必须属于新坐庄队 ' + c[2]);
+});
+// 连续夺庄：庄位走 0→1→2→3，与出牌轮转方向完全一致（都是逆时针）
+var ndSeq = [], ndD = 0, ndTeam = 0;
+for (var ndi = 0; ndi < 4; ndi++) {
+  var ndNext = 1 - ndTeam;
+  ndD = E.nextDealerSeat(ndD, ndTeam, ndNext);
+  ndSeq.push(ndD);
+  ndTeam = ndNext;
+}
+assert(ndSeq.join(',') === '1,2,3,0',
+  '连续夺庄时庄位沿 0→1→2→3（逆时针，与出牌同向）轮转, got ' + ndSeq.join(','));
+// 连续坐庄方获胜：庄位一动不动
+var kkD = 2, kkSeq = [];
+for (var kki = 0; kki < 3; kki++) { kkD = E.nextDealerSeat(kkD, 1, 1); kkSeq.push(kkD); }
+assert(kkSeq.join(',') === '2,2,2', '坐庄方连赢 3 局 → 庄位始终是 2, got ' + kkSeq.join(','));
+console.log('坐庄轮转 OK');
 
 console.log('\nALL RULE UNIT TESTS PASSED');

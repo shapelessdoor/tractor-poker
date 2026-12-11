@@ -106,6 +106,39 @@ function runRound(defendingTeam, trumpRank, dealer, rng, difficulty, forceKitty)
       '底牌', r.kittyPoints, '→ 计入', r.kittyAwarded, '末轮牌型', r.lastTrickType);
   }
 
+  // ---- 分牌明细：各队赢到的**具体**分牌（5 / 10 / K），供侧栏「本局得分」展示 ----
+  var capFace = 0, offTable = 0;
+  (r.kittyFaceDown ? r.kittyOriginal : r.discarded).forEach(function (c) {
+    offTable += E.pointValue(c);
+  });
+  [0, 1].forEach(function (t) {
+    var list = r.captured[t] || [];
+    var face = 0;
+    list.forEach(function (c) {
+      assert(E.pointValue(c) > 0, 'captured 只应存分牌，got ' + JSON.stringify(c));
+      face += E.pointValue(c);
+    });
+    capFace += face;
+    if (forceKitty == null) {
+      var diff = r.points[t] - face;
+      assert(diff >= 0,
+        '分牌牌面和不得超过该队得分, team=' + t + ' face=' + face + ' pts=' + r.points[t]);
+      if (diff > 0) {
+        assert(r.kittyMultiplier > 1 && diff === r.kittyAwarded - r.kittyPoints,
+          '得分差额只能来自底牌翻倍, team=' + t + ' diff=' + diff +
+          ' mult=' + r.kittyMultiplier + ' awarded=' + r.kittyAwarded);
+      }
+    }
+  });
+  // 底牌暗置时那 8 张从未入局，仍算「桌面上没有的分」；正常扣下的底牌
+  // 会连同分牌一起计入 captured（末轮赢家拿到底牌分），所以不必再扣一次。
+  var stillOffTable = r.kittyFaceDown ? offTable : 0;
+  assert(capFace === E.TOTAL_POINTS - stillOffTable,
+    'captured 分牌牌面和 = 全部分牌 - 未入局的分, got ' + capFace +
+    ' 期望 ' + (E.TOTAL_POINTS - stillOffTable));
+  var capN = (r.captured[0] || []).length + (r.captured[1] || []).length;
+  assert(capN > 0, '本局至少记到一张分牌, got ' + capN);
+
   return r;
 }
 
