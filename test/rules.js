@@ -658,26 +658,40 @@ assert(E.findPairs(sampleHand, C5).length === 6, '样本手牌应有 6 对，got
   E.findPairs(sampleHand, C5).length);
 console.log('tractorRuns 一致性 OK');
 
-// ---- 抠底倍数（单张×2 / 对子×4 / 2连对×8 / 3连对×16 / 4连对×32） ----
+// ---- 抠底倍数 = 末轮出牌张数（单张×1 / 对子×2 / 2连对×4 / 3连对×6 / 4连对×8） ----
 function only(cards) { return [{ seat: 0, cards: cards, type: E.playType(cards, CTX5S) }]; }
-assert(E.kittyMultiplier(only([card('S', 9)]), CTX5S) === 2, '单张抠底 ×2');
-assert(E.kittyMultiplier(only(pair(7, 'S')), CTX5S) === 4, '对子抠底 ×4');
-assert(E.kittyMultiplier(only(tractor466), CTX5S) === 8, '2连对拖拉机抠底 ×8');
-assert(E.kittyMultiplier(only([card('S', 6), card('S', 6), card('S', 7), card('S', 7), card('S', 8), card('S', 8)]), CTX5S) === 16,
-  '3连对拖拉机抠底 ×16');
+assert(E.kittyMultiplier(only([card('S', 9)]), CTX5S) === 1, '单张抠底 ×1');
+assert(E.kittyMultiplier(only(pair(7, 'S')), CTX5S) === 2, '对子抠底 ×2');
+assert(E.kittyMultiplier(only(tractor466), CTX5S) === 4, '2连对拖拉机抠底 ×4（几张算几倍）');
+assert(E.kittyMultiplier(only([card('S', 6), card('S', 6), card('S', 7), card('S', 7), card('S', 8), card('S', 8)]), CTX5S) === 6,
+  '3连对拖拉机抠底 ×6');
 assert(E.kittyMultiplier(only([card('S', 6), card('S', 6), card('S', 7), card('S', 7), card('S', 8), card('S', 8),
-  card('S', 9), card('S', 9)]), CTX5S) === 32, '4连对拖拉机抠底 ×32');
-// 末轮按“该圈最大牌型”算：领出拖拉机，其余三家只跟单（不成牌型）→ 仍按拖拉机
+  card('S', 9), card('S', 9)]), CTX5S) === 8, '4连对拖拉机抠底 ×8');
+// 倍数恒等于张数：对子 2 张 → ×2，n 连对拖拉机 2n 张 → ×2n
+var SEQ5 = [3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14]; // 级牌 5 已从自然序移除
+function tractorN(pairs) {
+  var cs = [];
+  for (var i = 0; i < pairs; i++) cs.push(card('S', SEQ5[i]), card('S', SEQ5[i]));
+  return cs;
+}
+[1, 2, 3, 4, 5].forEach(function (pairs) {
+  var cs = tractorN(pairs);
+  assert(E.playType(cs, CTX5S) === (pairs === 1 ? 'pair' : 'tractor'),
+    pairs + ' 连对能识别为' + (pairs === 1 ? '对子' : '拖拉机'));
+  assert(E.kittyMultiplier(only(cs), CTX5S) === cs.length,
+    pairs + ' 连对（' + cs.length + ' 张）→ ×' + cs.length);
+});
+// 末轮按“该圈最大牌型”算：领出拖拉机，其余三家只跟单（不成牌型）→ 仍按拖拉机张数
 var lastTrick = [
   { seat: 0, cards: tractor466, type: 'tractor' },
   { seat: 1, cards: [card('H', 3), card('H', 3), card('H', 6), card('H', 7)], type: null },
   { seat: 2, cards: [card('D', 3), card('D', 3), card('D', 6), card('D', 7)], type: null },
   { seat: 3, cards: [card('C', 3), card('C', 3), card('C', 6), card('C', 7)], type: null }
 ];
-assert(E.kittyMultiplier(lastTrick, CTX5S) === 8, '领拖拉机、他人不成牌型 → 仍按拖拉机 ×8');
+assert(E.kittyMultiplier(lastTrick, CTX5S) === 4, '领拖拉机、他人不成牌型 → 仍按拖拉机 4 张 ×4');
 assert(E.kittyMultiplierForTrick(lastTrick, CTX5S).type === 'tractor', '最大牌型识别为拖拉机');
 assert(E.kittyMultiplier([], CTX5S) === 1, '空轮次倍数 1');
-console.log('抠底倍数 OK');
+console.log('抠底倍数 OK（= 末轮出牌张数）');
 
 // ---- 升级分档 ----
 var LV = { 0: 3, 1: 3 };
@@ -736,7 +750,7 @@ assert(fd.phase === 'playing', '暗置后直接进入出牌, got ' + fd.phase);
 assert(fd.turn === ks0, '暗置后由坐庄人先出, got ' + fd.turn);
 assert(fd.hands[ks0].length === 25, '暗置时手牌仍是 25 张, got ' + fd.hands[ks0].length);
 assert(fd.kittyAwarded === 0 && fd.kittyMultiplier === 1 && fd.kouDi === false,
-  '暗置时底牌分不计入 / 不翻倍 / 不抠底');
+  '暗置时底牌分不计入 / 不按末轮张数计 / 不抠底');
 assert(fd.discarded.length === 0, '暗置时没有扣下的底牌');
 assert(fd.skipKitty() === false, 'skipKitty 只能用一次');
 
@@ -854,5 +868,102 @@ var kkD = 2, kkSeq = [];
 for (var kki = 0; kki < 3; kki++) { kkD = E.nextDealerSeat(kkD, 1, 1); kkSeq.push(kkD); }
 assert(kkSeq.join(',') === '2,2,2', '坐庄方连赢 3 局 → 庄位始终是 2, got ' + kkSeq.join(','));
 console.log('坐庄轮转 OK');
+
+// ---- 发牌牌风（dealing style）----
+(function () {
+  var styles = E.dealStyles;
+  assert(styles.length === 5, '发牌牌风共 5 种, got ' + styles.length);
+  var ids = styles.map(function (s) { return s.id; });
+  ['balanced', 'tractor', 'points', 'trump', 'single'].forEach(function (id) {
+    assert(ids.indexOf(id) !== -1, '缺少牌风 ' + id + ', got ' + ids.join(','));
+  });
+  assert(ids[0] === 'balanced', '默认牌风必须排在首位且为 balanced, got ' + ids[0]);
+  styles.forEach(function (s) {
+    assert(s.name && s.desc && s.tip, '牌风 ' + s.id + ' 缺少 name/desc/tip');
+  });
+  assert(E.dealStyleInfo('tractor').id === 'tractor', 'dealStyleInfo(tractor)');
+  assert(E.dealStyleInfo('nope').id === 'balanced', '未知牌风回落 balanced');
+  assert(E.dealStyleInfo().id === 'balanced', '缺省牌风回落 balanced');
+
+  var CTX = { trumpRank: 3, trumpSuit: null };
+  function deal(style, seed) {
+    return new E.Round({ rng: seeded(seed), trumpRank: 3, dealStyle: style });
+  }
+  function handKey(r) {
+    return r.hands.map(function (h) {
+      return h.map(function (c) { return c.id; }).join(',');
+    }).join('|');
+  }
+
+  // 结构不变量：4×25 + 8 底牌，108 张一张不缺一张不重
+  ids.forEach(function (st, i) {
+    var r = deal(st, 1000 + i * 37);
+    r.hands.forEach(function (h, s) {
+      assert(h.length === 25, st + ' 第' + s + '家应为 25 张, got ' + h.length);
+    });
+    assert(r.kitty.length === 8, st + ' 底牌应为 8 张, got ' + r.kitty.length);
+    var seen = {};
+    r.hands.concat([r.kitty]).forEach(function (h) {
+      h.forEach(function (c) { assert(!seen[c.id], st + ' 牌 ' + c.id + ' 重复出现'); seen[c.id] = true; });
+    });
+    assert(Object.keys(seen).length === 108, st + ' 共 108 张, got ' + Object.keys(seen).length);
+    assert(r.dealStyleApplied && r.dealStyleApplied.style === st, st + ' 应记录已应用的牌风');
+  });
+
+  // 确定性：同种子同牌风 → 逐张一致；balanced 与「不传牌风」逐张一致
+  assert(handKey(deal('tractor', 42)) === handKey(deal('tractor', 42)), '同种子同牌风结果一致');
+  assert(handKey(deal('single', 42)) === handKey(deal('single', 42)), 'single 牌风同样确定');
+  var noStyle = new E.Round({ rng: seeded(42), trumpRank: 3 });
+  assert(handKey(noStyle) === handKey(new E.Round({ rng: seeded(42), trumpRank: 3, dealStyle: 'balanced' })),
+    'balanced 必须与不传牌风逐张一致');
+
+  // 评分基本性质
+  var h0 = deal('balanced', 7).hands[0];
+  assert(E.dealStyleScore([], CTX, 'tractor') === 0, '空手评分 0');
+  var pts = 0; h0.forEach(function (c) { pts += E.pointValue(c); });
+  assert(E.dealStyleScore(h0, CTX, 'points') === pts * pts, 'points 评分 = 分牌数平方');
+  var tn = 0; h0.forEach(function (c) { if (E.isTrump(c, CTX)) tn++; });
+  assert(E.dealStyleScore(h0, CTX, 'trump') === tn * tn, 'trump 评分 = 常主张数平方');
+  assert(E.dealStyleScore(h0, CTX, 'single') <= 0, 'single 评分不为正');
+  assert(E.dealStyleScore(h0, CTX, 'unknown-style') === 0, '未知牌风评分 0');
+
+  // ---- 方向性：同一批种子，各牌风相对「均衡」必须朝目标方向移动 ----
+  var N = 40;
+  function measure(style, metric) {
+    var sum = 0;
+    for (var i = 0; i < N; i++) {
+      var r = new E.Round({ rng: seeded(70000 + i * 131), trumpRank: 3, dealStyle: style });
+      for (var s = 0; s < 4; s++) sum += metric(r.hands[s], CTX);
+    }
+    return sum / N;
+  }
+  function pairsOf(h) { return E.findPairs(h, CTX).length; }
+  function tractorScore(h) {
+    var inT = 0;
+    E.tractorRuns(h, CTX).forEach(function (run) { inT += run.length; });
+    return 2 * inT + pairsOf(h);
+  }
+  function ptsSq(h) { var p = 0; h.forEach(function (c) { p += E.pointValue(c); }); return p * p; }
+  function trumpSq(h) {
+    var n = 0;
+    h.forEach(function (c) { if (E.isTrump(c, CTX)) n++; });
+    return n * n;
+  }
+
+  var bTrac = measure('balanced', tractorScore), sTrac = measure('tractor', tractorScore);
+  assert(sTrac > bTrac * 2, '拖拉机牌风显著提高成对/连对量: ' + bTrac.toFixed(1) + ' → ' + sTrac.toFixed(1));
+  var bPr = measure('balanced', pairsOf), sPr = measure('single', pairsOf);
+  assert(sPr < bPr * 0.6, '单牌牌风显著降低对子数: ' + bPr.toFixed(1) + ' → ' + sPr.toFixed(1));
+  assert(sPr <= 6, '单牌牌风每局对子总数应很少（评分以每家留 1 对为上限）, got ' + sPr.toFixed(1));
+  var bPts = measure('balanced', ptsSq), sPts = measure('points', ptsSq);
+  assert(sPts > bPts * 1.8, '分数牌风显著提高分牌集中度: ' + bPts.toFixed(0) + ' → ' + sPts.toFixed(0));
+  var bTru = measure('balanced', trumpSq), sTru = measure('trump', trumpSq);
+  assert(sTru > bTru * 1.8, '常主牌风显著提高常主集中度: ' + bTru.toFixed(0) + ' → ' + sTru.toFixed(0));
+
+  console.log('发牌牌风 OK（5 种 · 拖拉机 ' + bTrac.toFixed(1) + '→' + sTrac.toFixed(1) +
+    ' · 对子 ' + bPr.toFixed(1) + '→' + sPr.toFixed(1) +
+    ' · 分集中 ' + bPts.toFixed(0) + '→' + sPts.toFixed(0) +
+    ' · 常主集中 ' + bTru.toFixed(0) + '→' + sTru.toFixed(0) + '）');
+})();
 
 console.log('\nALL RULE UNIT TESTS PASSED');

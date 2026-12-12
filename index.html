@@ -132,6 +132,18 @@
           <span class="unit">毫秒</span>
         </label>
         <div class="settings-tip">每局<b>定主前</b>的思考阶段时长（默认 15 秒），倒计时结束才进入定主；填 <b>0</b> 可跳过。</div>
+
+        <label class="ctl-row">
+          <span>发牌牌风</span>
+          <select id="dealStyle" title="只改变四家手牌的分布，不偏袒任何一家">
+            <option value="balanced" selected>均衡（纯随机）</option>
+            <option value="tractor">拖拉机多</option>
+            <option value="points">分数集中</option>
+            <option value="trump">常主集中</option>
+            <option value="single">单牌为主</option>
+          </select>
+        </label>
+        <div class="settings-tip" id="dealStyleTip">与不启用牌风时完全一致：四家机会均等。</div>
       </div>
     </aside>
   </main>
@@ -147,6 +159,7 @@
           <select id="sortMode">
             <option value="suit" selected>按花色</option>
             <option value="smart">主牌优先</option>
+            <option value="group">成对优先</option>
             <option value="rank">按点数</option>
           </select>
         </label>

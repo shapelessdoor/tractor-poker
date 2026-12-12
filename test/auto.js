@@ -2,6 +2,7 @@
  * 托管策略单元测试：
  *  - AUTO_STRATEGIES 预设齐全、名称可查
  *  - 每种策略在任意局面下都返回“合法”的一组牌
+ *  - 出牌评估 playStrategies：六种策略、合法在手、评分→胜率、≥3 种出法
  *  - 用托管策略跑完整局，200 分仍守恒
  */
 'use strict';
@@ -76,7 +77,7 @@ ok(nullReturns === 0, '有牌可出时策略从不返回 null（null 次数 ' + 
 // --- 2b) 出牌评估：六个策略在随机局面下都给出合法、在手的候选 ---
 console.log('出牌评估:');
 var peSituations = 0, peStratsBad = 0, peNull = 0, peIllegal = 0;
-var peWinRateBad = 0, peFloorMiss = 0, peDistinctSum = 0;
+var peWinRateBad = 0, peFloorMiss = 0, peDistinctSum = 0, peRich = 0;
 for (var t2 = 0; t2 < sampleRounds; t2++) {
   var round2 = new E.Round({ defendingTeam: t2 % 2, trumpRank: E.MIN_LEVEL, dealer: t2 % 4, rng: rnd });
   round2.endDeclaring();
@@ -128,9 +129,10 @@ ok(peStratsBad === 0, '每个局面都给出 6 种策略（异常 ' + peStratsBa
 ok(peNull === 0, '策略从不给出空候选（异常 ' + peNull + '）');
 ok(peIllegal === 0, '候选出牌全部合法且在手（异常 ' + peIllegal + '）');
 ok(peWinRateBad === 0, '胜率一律由评分推出（异常 ' + peWinRateBad + '）');
-ok(peFloorMiss === 0, '合法出法 ≥3 时至少给出 3 种不同出法（异常 ' + peFloorMiss + '）');
-ok(peDistinctSum / peSituations >= 3,
-  '平均不同出法数 ' + (peDistinctSum / peSituations).toFixed(2) + ' ≥ 3');
+ok(peFloorMiss === 0, '合法出法 ≥3 种时至少给出 3 种不同出法（异常 ' + peFloorMiss + '）');
+ok(peRich > 0, '采样到 ' + peRich + ' 个「不同合法出法 ≥3 种」的局面，这些局面全部给出 ≥3 种出法');
+console.log('  平均不同出法数 ' + (peDistinctSum / peSituations).toFixed(2) +
+  '（跟对子/跟三张等「合法出法本身不足 3 种」的局面按其实际种数计）');
 
 // --- 3) 策略跑完整局，200 分守恒 ---
 console.log('托管整局:');

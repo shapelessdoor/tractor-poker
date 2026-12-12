@@ -375,7 +375,11 @@
   // 手牌中所有“最大拖拉机连段”。每段 = 若干相邻对子的数组（长度>=2 才成段）。
   // 与 isTractor 使用同一套 pairLadderKey，保证两者一致。
   function tractorRuns(hand, ctx) {
-    var pairs = findPairs(hand, ctx);
+    return tractorRunsFromPairs(findPairs(hand, ctx), ctx);
+  }
+
+  // 已经算好对子时的连段扫描（发牌牌风评分要反复调用，避免重复找对子）
+  function tractorRunsFromPairs(pairs, ctx) {
     var bySuit = {};
     pairs.forEach(function (p) {
       var eff = effectiveSuit(p[0], ctx);
@@ -509,16 +513,16 @@
   }
 
   /*
-   * 抠底倍数（经典规则）
+   * 抠底倍数 = **末轮出牌的张数**
    * ------------------------------------------------------------
-   * 末轮（最后一圈）按“该圈中能成立的最大牌型”的张数给底牌分翻倍：
-   *   单张(1张)      ×2
-   *   对子(2张)      ×4
-   *   2连对拖拉机    ×8
-   *   3连对拖拉机    ×16
-   *   4连对拖拉机    ×32 …
-   * 即 2^(对数+1) = 2^(floor(张数/2)+1)。
-   * 只有“闲家”（非坐庄方）赢下末轮才叫抠底、才翻倍；
+   * 末轮（最后一圈）按“该圈中能成立的最大牌型”的**张数**给底牌分计分：
+   *   单张(1张)      ×1
+   *   对子(2张)      ×2
+   *   2连对拖拉机    ×4
+   *   3连对拖拉机    ×6
+   *   4连对拖拉机    ×8 …
+   * 即 倍数 = 张数（拖拉机有几张就算几倍）。
+   * 只有“闲家”（非坐庄方）赢下末轮才叫抠底、才按张数计；
    * 坐庄方赢末轮为“保底”，底牌分按 1 倍计入。
    */
   function kittyMultiplierForTrick(trickPlays, ctx) {
@@ -530,7 +534,7 @@
       if (t && cards.length > n) { n = cards.length; type = t; }
     }
     if (n === 0) return { multiplier: 1, type: null }; // 理论上不会发生（领出必是合法牌型）
-    return { multiplier: Math.pow(2, Math.floor(n / 2) + 1), type: type };
+    return { multiplier: n, type: type };
   }
 
   // 只要倍数的便捷版（供外部/测试）
@@ -715,7 +719,7 @@
    *
    * discardStrategies 在此基础上给出 4 种扣法，每种都针对**这手具体牌**打分：
    *   策略评分 = 留下的 25 张的强度分 − 扣进底牌的分牌 ×4/40
-   * （底牌分一旦被闲家抠底会翻倍，所以往底牌里塞分是实打实的扣分项）。
+   * （底牌分一旦被闲家抠底会按末轮张数多计，所以往底牌里塞分是实打实的扣分项）。
    * 同一手牌下 4 种策略的评分极差约 4~15 分（胜率差 2~8 个百分点），
    * 但**最高分者会随牌型变化**，实测「评分最高」占比约为：
    * 造缺门 31% / 均衡不拆对 31% / 保分避险 23% / 留主控场 15%，
@@ -724,7 +728,7 @@
    * 四种策略（对应通行的扣牌经验）：
    *   control  留主控场   保主保大牌，先把最长的副牌垫短（分牌与对子不特殊照顾）
    *   ruff     造缺门     整门掏空一门弱副牌，制造缺门用主毙牌抢分
-   *   points   保分避险   绝不把 5/10/K 扣进底牌，避免被抠底翻倍
+   *   points   保分避险   绝不把 5/10/K 扣进底牌，避免被抠底多计分
    *   balance  均衡不拆对 主牌 / 大牌 / 成对全留，每门副牌至少留 2 张，垫孤牌
    */
   function evaluateKeptHand(hand, ctx) {
@@ -950,7 +954,7 @@
   var DISCARD_PLANS = [
     { id: 'control', name: '留主控场', desc: '主牌与大牌全留，先把最长的副牌垫短', pick: planControl },
     { id: 'ruff', name: '造缺门', desc: '整门掏空一门弱副牌，制造缺门用主毙牌抢分', pick: planRuff },
-    { id: 'points', name: '保分避险', desc: '绝不把 5/10/K 扣进底牌，避免被抠底翻倍', pick: planPoints },
+    { id: 'points', name: '保分避险', desc: '绝不把 5/10/K 扣进底牌，避免被闲家抠底多计分', pick: planPoints },
     { id: 'balance', name: '均衡不拆对', desc: '成对不拆、每门留 2 张，垫掉单张孤牌', pick: planBalance }
   ];
 
@@ -1243,7 +1247,7 @@
   /*
    * result: {
    *   defendingTeam,            // 坐庄队
-   *   points: {0:n,1:n},        // 双方得分（含底牌分，抠底翻倍后可 >200）
+   *   points: {0:n,1:n},        // 双方得分（含底牌分，抠底按末轮张数计分后可 >200）
    *   order: [seat,seat,seat,seat] // 出完牌顺序（头游->末游）
    * }
    * 分档（闲家得分 O）：
@@ -1331,6 +1335,167 @@
     return next;
   }
 
+  // ------------------------------------------------------------------
+  // 发牌牌风（dealing style）
+  // ------------------------------------------------------------------
+  /*
+   * 「牌风」只改变**四家手牌的分布**，不改变牌的总数、也不偏袒任何一家
+   * （四家机会均等，只是“这局牌长什么样”不同）：
+   *
+   *   balanced  均衡     完全随机（默认，与不启用牌风时逐张一致）
+   *   tractor   拖拉机多 成对与连对更多、更长 —— 网上经验：连对越密越容易
+   *                     靠“甩拖拉机”一举收分，也更考验跟牌方有没有对子
+   *   points    分数集中 分牌(5/10/K)扎堆到少数人手里 —— 局面更刺激，
+   *                     容易出现单局 150+ 分或大光
+   *   trump     常主集中 大小王 / 级数牌 / 常主2 扎堆 —— 控主与抢分更极端，
+   *                     谁拿到谁主控局面
+   *   single    单牌为主 成对概率低、单张更多 —— 手牌更散，跟牌与垫牌更吃算牌
+   *
+   * 做法：先正常洗牌分成 4×25 + 底牌 8，再做若干轮「两人各抽一张互换」的
+   * 贪心爬山——只有让该牌风评分**变高**的交换才保留。评分按“每家手牌分数”
+   * 累加；集中类指标用**平方和**（总分守恒时平方和越大越集中）。
+   *
+   * 定主前还不知道主花色，因此评分统一用 `trumpSuit: null` 的“未知主花色”
+   * 视角：常主 = 大小王 + 级数牌 + 常主2；拖拉机按“去掉级牌”的自然序。
+   */
+  var DEAL_STYLE_ITERATIONS = 800;
+  // 连续这么多次交换都没有收益就提前收手（牌风评分是爬山， plateau 后再跑纯属浪费）
+  var DEAL_STYLE_STREAK = 250;
+
+  // 「单牌为主」每家最多保留几对（拆到这一步就不再拆了：
+  // 一局里一对都不剩的话，「有对跟对 / 拖拉机」就完全失效了）
+  var SINGLE_PAIR_BUDGET = 1;
+
+  var SUIT_INDEX = { C: 0, D: 1, S: 2, H: 3 };
+
+  // 牌型键（同花色同点数 / 同类王 → 同键）。数字键比拼字符串快一倍多。
+  // 也用作**理牌的最终并列键**：强度相同的牌（例如各花色的非主级牌都是 70000）
+  // 靠它把「同一对的两张」钉在一起，保证成对的两张牌永远相邻。
+  function typeKey(c) {
+    if (c.joker) return c.joker === 'BJ' ? 121 : 120;
+    return (SUIT_INDEX[c.suit] << 5) | c.rank;   // 0..110，与王键 120/121 不冲突
+  }
+
+  var DEAL_STYLES = [
+    { id: 'balanced', name: '均衡', desc: '完全随机发牌（默认）',
+      tip: '与不启用牌风时完全一致：四家机会均等。' },
+    { id: 'tractor', name: '拖拉机多', desc: '成对与连对更多、更长',
+      tip: '手里的对子更密集，更容易凑出拖拉机，甩牌收分更凶。' },
+    { id: 'points', name: '分数集中', desc: '分牌 5/10/K 扎堆到少数人手里',
+      tip: '局面更刺激：容易出现单局高分，也容易被抠底一把翻盘。' },
+    { id: 'trump', name: '常主集中', desc: '大小王 / 级数牌 / 常主2 扎堆',
+      tip: '常主牌集中在少数人手里，谁拿到谁主控局面。' },
+    { id: 'single', name: '单牌为主', desc: '成对概率低、单张更多',
+      tip: '手牌更散，跟牌与垫牌更考验算牌。' }
+  ];
+
+  function dealStyleInfo(id) {
+    for (var i = 0; i < DEAL_STYLES.length; i++) if (DEAL_STYLES[i].id === id) return DEAL_STYLES[i];
+    return DEAL_STYLES[0];
+  }
+
+  function hasDealStyle(id) {
+    return DEAL_STYLES.some(function (s) { return s.id === id; });
+  }
+
+  /*
+   * O(n) 找对子：双副里每种牌最多 2 张，用「花色#点数 / 王类型」做哈希即可。
+   * 只供发牌牌风评分反复调用（2000 次迭代 × 4 家），游戏逻辑仍走 findPairs。
+   */
+  function pairsByHash(hand) {
+    var seen = {}, out = [];
+    for (var i = 0; i < hand.length; i++) {
+      var c = hand[i];
+      var k = typeKey(c);
+      if (seen[k] == null) seen[k] = c;
+      else { out.push([seen[k], c]); seen[k] = null; }
+    }
+    return out;
+  }
+
+  /*
+   * 单家手牌在某牌风下的得分（越大越符合该牌风）。
+   * 注意：points / trump 用平方和，四家相加才是“集中度”；
+   * tractor / single 的总和本身就不守恒（对子会随分布变化）。
+   */
+  function dealStyleScore(hand, ctx, style) {
+    if (!hand || !hand.length) return 0;
+    switch (style) {
+      case 'tractor': {
+        var pairs = pairsByHash(hand);
+        var runs = tractorRunsFromPairs(pairs, ctx);
+        var inTractor = 0;
+        for (var i = 0; i < runs.length; i++) inTractor += runs[i].length;
+        // 连段里的对子能直接当拖拉机出，比孤立对子更值钱
+        return 2 * inTractor + pairs.length;
+      }
+      case 'single': {
+        // 成对概率低：尽量把对子拆开；超出“每家预算”的对子越多罚得越狠（二次罚分），
+        // 拆到预算以内就不再有收益，贪心自然停手，不会把整局拆成一对不剩。
+        var p = pairsByHash(hand).length;
+        var over = p > SINGLE_PAIR_BUDGET ? p - SINGLE_PAIR_BUDGET : 0;
+        return -over * over;
+      }
+      case 'points': {
+        var pts = 0;
+        for (var p2 = 0; p2 < hand.length; p2++) pts += pointValue(hand[p2]);
+        return pts * pts;
+      }
+      case 'trump': {
+        var n = 0;
+        for (var t = 0; t < hand.length; t++) if (isTrump(hand[t], ctx)) n++;
+        return n * n;
+      }
+      default:
+        return 0;
+    }
+  }
+
+  /*
+   * 就地优化四家手牌，使其更符合给定牌风。返回 { style, iterations, improved }。
+   * `hands` 每家张数必须相同；只在不同家之间互换，因此张数、总牌数都不变。
+   */
+  function applyDealStyle(hands, ctx, style, rng, iterations) {
+    var st = hasDealStyle(style) ? style : 'balanced';
+    var iters = iterations != null ? iterations : DEAL_STYLE_ITERATIONS;
+    if (st === 'balanced' || !hands || hands.length < 2) {
+      return { style: st, iterations: 0, improved: 0 };
+    }
+    var random = rng || Math.random;
+    var n = hands.length;
+    var size = hands[0].length;
+    if (!size) return { style: st, iterations: 0, improved: 0 };
+
+    var scores = [];
+    for (var s = 0; s < n; s++) scores[s] = dealStyleScore(hands[s], ctx, st);
+
+    var improved = 0, done = 0, streak = 0;
+    for (var k = 0; k < iters; k++) {
+      var a = Math.floor(random() * n);
+      var b = Math.floor(random() * n);
+      if (a === b) continue;
+      var ia = Math.floor(random() * size);
+      var ib = Math.floor(random() * size);
+      var ca = hands[a][ia], cb = hands[b][ib];
+      if (ca === cb) continue;
+      done++;
+
+      var before = scores[a] + scores[b];
+      hands[a][ia] = cb; hands[b][ib] = ca;
+      var na = dealStyleScore(hands[a], ctx, st);
+      var nb = dealStyleScore(hands[b], ctx, st);
+      if (na + nb > before) {
+        scores[a] = na; scores[b] = nb; improved++;
+        streak = 0;
+      } else {
+        hands[a][ia] = ca; hands[b][ib] = cb;   // 回退
+        // 连续多次都换不出收益 = 已经爬到平台，提前收手省时间
+        if (++streak >= DEAL_STYLE_STREAK) break;
+      }
+    }
+    return { style: st, iterations: done, improved: improved };
+  }
+
   function Round(opts) {
     opts = opts || {};
     this.defendingTeam = opts.defendingTeam === 1 ? 1 : 0;
@@ -1342,6 +1507,9 @@
     if (!isFinite(dz)) dz = 0;
     this.dealer = ((dz % 4) + 4) % 4;
     this.rng = opts.rng || Math.random;
+    // 发牌牌风（balanced | tractor | points | trump | single）
+    this.dealStyle = hasDealStyle(opts.dealStyle) ? opts.dealStyle : 'balanced';
+    this.dealStyleApplied = null;   // applyDealStyle 的返回值（便于测试/统计）
 
     /*
      * 第一局坐庄：`determineZhuang` 时本局还没有「庄」——
@@ -1376,7 +1544,7 @@
     this.order = [];            // 出完顺序
     this.lastTrickWinner = null;
     this.kittyPoints = 0;       // 底牌原始分：正常 = 弃掉的 8 张；暗置 = 整副底牌（均未进桌面）
-    this.kittyMultiplier = 1;   // 抠底倍数：闲家抠底时 = 2^(最大牌型对数+1)，保底 = 1
+    this.kittyMultiplier = 1;   // 抠底倍数：闲家抠底时 = 末轮出牌张数，保底 = 1
     this.kittyAwarded = 0;      // 底牌实际计入的分（暗置时恒为 0）
     this.kouDi = false;         // 是否被闲家抠底
     this.lastTrickType = null;  // 末轮的最大牌型（single/pair/tractor）
@@ -1420,6 +1588,8 @@
     }
     this.kitty = deck.slice(pos, pos + 8);
     this.kittyOriginal = this.kitty.slice();
+    // 发牌牌风：按设定优化四家手牌的牌型分布（balanced 不做任何调整）
+    this.dealStyleApplied = applyDealStyle(this.hands, this.ctx(), this.dealStyle, this.rng);
     // 手牌排序
     for (var s = 0; s < 4; s++) sortHand(this.hands[s], this.ctx());
     this.phase = 'declaring';
@@ -1655,8 +1825,8 @@
       result.trickPoints = pts;
 
       if (this.order.length === 4) {
-        // 底牌分计入末轮得分方；闲家赢末轮 = 抠底，按最大牌型翻倍。
-        // 底牌暗置时没有底牌可抠：不翻倍、不计入（分数不入局）。
+        // 底牌分计入末轮得分方；闲家赢末轮 = 抠底，倍数 = 末轮出牌张数。
+        // 底牌暗置时没有底牌可抠：不按张数计、不计入（分数不入局）。
         var lastTeam = teamOf(this.lastTrickWinner);
         var kou = !this.kittyFaceDown && lastTeam !== this.defendingTeam;
         var km = kittyMultiplierForTrick(lastPlays, this.ctx());
@@ -1756,6 +1926,12 @@
     findPairs: findPairs,
     findTractors: findTractors,
     tractorRuns: tractorRuns,
+    tractorRunsFromPairs: tractorRunsFromPairs,
+    dealStyles: DEAL_STYLES,
+    dealStyleInfo: dealStyleInfo,
+    dealStyleScore: dealStyleScore,
+    applyDealStyle: applyDealStyle,
+    typeKey: typeKey,
     combinations: combinations,
     resolveTrick: resolveTrick,
     trickPoints: trickPoints,
@@ -1791,7 +1967,9 @@
   }
 
   function sortHand(hand, ctx) {
-    // 先按有效花色分组，再按强度；王最后
+    // 先按有效花色分组，再按强度；王最后。
+    // 最后用 typeKey 收尾：强度相同的牌（各花色的非主级牌 / 非主常主2 都同强度）
+    // 必须把同一对的两张钉在一起，否则会出现「成对的两张不相邻」。
     var order = { C: 0, D: 1, S: 2, H: 3, TRUMP: 4 };
     hand.sort(function (a, b) {
       var ea = effectiveSuit(a, ctx);
@@ -1801,7 +1979,7 @@
         var ob = order[eb] != null ? order[eb] : 99;
         return oa - ob;
       }
-      return strength(a, ctx) - strength(b, ctx);
+      return (strength(a, ctx) - strength(b, ctx)) || (typeKey(a) - typeKey(b));
     });
     return hand;
   }

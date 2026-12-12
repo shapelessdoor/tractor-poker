@@ -1,4 +1,5 @@
-/* jsdom DOM 测试：成对/拖拉机理牌提示、推荐出牌牌型标签、规则/结算文案
+/* jsdom DOM 测试：成对/拖拉机理牌提示、出牌评估（六策略 + 评分/胜率 + 一键选牌）、
+ * 推荐出牌牌型标签、规则/结算文案
  *
  *   npm i jsdom      # 仅本测试需要，站点本身无任何构建/依赖
  *   node test/dom.js
@@ -36,7 +37,10 @@ const css = fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8');
  '.replay-card', '.rp-round', '.replay-score',
  '.decl-score', '.decl-score-num', '.decl-score-bar', '.decl-score-tag',
  '.think-num',
- '.kitty-strats', '.kstrat', '.kstrat .krec'].forEach((sel) => {
+ '.kitty-strats', '.kstrat', '.kstrat .krec',
+ '.settings-card select',
+ '.play-eval', '.pev-head', '.pev-mem', '.pev-list',
+ '.pstrat', '.pstrat.best', '.pstrat.on', '.pstrat .prec'].forEach((sel) => {
   ok(css.indexOf(sel) !== -1, 'style.css 含 ' + sel);
 });
 
@@ -65,7 +69,7 @@ function lcg(seed) {
   return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
 }
 
-function createDom(seed) {
+function createDom(seed, extraSettings) {
   return new JSDOM(inlined, {
     runScripts: 'dangerously',
     pretendToBeVisual: true,
@@ -73,11 +77,11 @@ function createDom(seed) {
     beforeParse(window) {
       window.Math.random = lcg(seed);
       try {
-        window.localStorage.setItem('ss-settings', JSON.stringify({
+        window.localStorage.setItem('ss-settings', JSON.stringify(Object.assign({
           difficulty: 'easy', sortMode: 'smart', trickDisplayMs: 0,
           partnerHuman: false, autoIntervalMs: 200, autoStrategy: 'follow',
           declareThinkMs: 0 // 跳过「定主思考」阶段，测试不必等倒计时
-        }));
+        }, extraSettings || {})));
       } catch (e) {}
       window.__errs = [];
       window.addEventListener('error', (e) => window.__errs.push(String(e.message || e.error)));
@@ -195,6 +199,130 @@ function groupSnapshot(doc) {
     '每组恰好一个标签');
   ok(snap.hint.indexOf('成对') !== -1 && snap.hint.indexOf('拖拉机') !== -1,
     '工具栏提示：' + snap.hint.trim());
+
+  /* ---------- 理牌方式（4 种）+ 发牌牌风 ---------- */
+  section('理牌方式 / 发牌牌风');
+
+  // —— 发牌牌风设置 ——
+  const dsSel = $('dealStyle');
+  ok(!!dsSel, '侧栏「设置」里有 #dealStyle 下拉');
+  const dsOpts = dsSel ? [...dsSel.options].map((o) => o.value) : [];
+  ok(dsOpts.join(',') === 'balanced,tractor,points,trump,single',
+    '发牌牌风 5 个选项：' + dsOpts.join(','));
+  ok(dsSel && dsSel.value === 'balanced', '默认牌风 = 均衡（纯随机）');
+  ok(/四家机会均等/.test(($('dealStyleTip') || {}).textContent || ''),
+    '牌风说明已渲染：' + ($('dealStyleTip') || {}).textContent);
+
+  dsSel.value = 'tractor';
+  dsSel.dispatchEvent(new win.Event('change', { bubbles: true }));
+  await sleep(20);
+  const savedStyle = JSON.parse(win.localStorage.getItem('ss-settings') || '{}');
+  ok(savedStyle.dealStyle === 'tractor', '切换牌风写入 localStorage：' + savedStyle.dealStyle);
+  ok(/拖拉机多/.test(($('dealStyleTip') || {}).textContent || ''), '牌风说明随选择更新');
+  const styleToasts = [...doc.querySelectorAll('.toast')].map((t) => t.textContent).join(' | ');
+  ok(/发牌牌风：拖拉机多/.test(styleToasts) && /下一局生效/.test(styleToasts),
+    '牌风提示文案：' + styleToasts);
+
+  // 同一 seed、只差 dealStyle：起手牌必须不同 —— 证明 G.dealStyle 真的传进了 new E.Round
+  async function waitMinHand(d, n) {
+    const dd = d.window.document;
+    for (let i = 0; i < 200; i++) {
+      if (dd.querySelectorAll('#hand0 .card').length >= n) return true;
+      await sleep(10);
+    }
+    return false;
+  }
+  const dA = createDom(77, { dealStyle: 'balanced' });
+  const dB = createDom(77, { dealStyle: 'tractor' });
+  const gotA = await waitMinHand(dA, 25), gotB = await waitMinHand(dB, 25);
+  const handOf = (d) => [...d.window.document.querySelectorAll('#hand0 .card')];
+  const keysOf = (cards) => cards.map((c) => c.dataset.cardId).join(',');
+  const pairCountOf = (cards) => cards.filter(
+    (c) => c.classList.contains('is-pair') || c.classList.contains('is-tractor')).length;
+  const cardsA = handOf(dA), cardsB = handOf(dB);
+  ok(gotA && gotB, '两个对照页面都发到了起手牌（' + cardsA.length + ' / ' + cardsB.length + ' 张）');
+  ok(keysOf(cardsA) !== keysOf(cardsB),
+    '同一 seed 下「拖拉机多」与「均衡」起手牌不同 → 牌风确实生效');
+  ok(pairCountOf(cardsB) >= pairCountOf(cardsA),
+    '拖拉机多的成对数(' + pairCountOf(cardsB) + ') >= 均衡(' + pairCountOf(cardsA) + ')');
+  ok(dA.window.__errs.length === 0 && dB.window.__errs.length === 0,
+    '牌风页面无运行时错误：' + JSON.stringify(dA.window.__errs.concat(dB.window.__errs)));
+  dA.window.close(); dB.window.close();
+
+  // 改回默认牌风，后续用例不受影响
+  dsSel.value = 'balanced';
+  dsSel.dispatchEvent(new win.Event('change', { bubbles: true }));
+  await sleep(10);
+  ok(JSON.parse(win.localStorage.getItem('ss-settings') || '{}').dealStyle === 'balanced',
+    '牌风可改回「均衡」');
+
+  // —— 理牌方式 4 种 ——
+  const smSel = $('sortMode');
+  const smOpts = [...smSel.options].map((o) => o.value);
+  ok(smOpts.join(',') === 'suit,smart,group,rank', '理牌 4 个选项：' + smOpts.join(','));
+  ok(smSel.value === 'smart', '当前理牌方式 = 主牌优先');
+
+  // 同一花色点数的两张牌（= 一副里仅有的两张）必须相邻
+  function splitPairs(d) {
+    const cards = [...d.window.document.querySelectorAll('#hand0 .card')];
+    const keyOf = (c) => c.querySelector('.rank').textContent + '|' + c.querySelector('.suit').textContent;
+    const pos = {};
+    cards.forEach((c, i) => { const k = keyOf(c); (pos[k] = pos[k] || []).push(i); });
+    const bad = [];
+    Object.keys(pos).forEach((k) => {
+      if (pos[k].length === 2 && Math.abs(pos[k][0] - pos[k][1]) !== 1) bad.push(k);
+    });
+    return { n: cards.length, bad };
+  }
+  async function setSort(mode) {
+    smSel.value = mode;
+    smSel.dispatchEvent(new win.Event('change', { bubbles: true }));
+    await sleep(20);
+  }
+  for (const mode of ['suit', 'smart', 'group', 'rank']) {
+    await setSort(mode);
+    const r = splitPairs(dom);
+    ok(r.n > 0 && r.bad.length === 0,
+      '理牌「' + mode + '」下同一对的两张始终相邻（共 ' + r.n + ' 张，散开的对：' +
+      (r.bad.join(',') || '无') + '）');
+  }
+
+  // 成对优先：拖拉机 → 对子 → 单张，块内主牌在前
+  await setSort('group');
+  {
+    const cards = [...doc.querySelectorAll('#hand0 .card')];
+    const kindOf = (c) => (c.classList.contains('is-tractor') ? 0
+      : (c.classList.contains('is-pair') ? 1 : 2));
+    const kinds = cards.map(kindOf);
+    let mono = true;
+    for (let i = 1; i < kinds.length; i++) if (kinds[i] < kinds[i - 1]) mono = false;
+    ok(mono, '成对优先：按「拖拉机 → 对子 → 单张」分块，实际 ' +
+      kinds.map((k) => ['拖', '对', '单'][k]).join(''));
+    ok(kinds.indexOf(0) !== -1 && kinds.indexOf(1) !== -1 && kinds.indexOf(2) !== -1,
+      '本手同时含拖拉机 / 对子 / 单张三类');
+    let trumpFirst = true;
+    let i = 0;
+    while (i < kinds.length) {
+      const k = kinds[i];
+      let j = i;
+      while (j < kinds.length && kinds[j] === k) j++;
+      const flags = cards.slice(i, j).map((c) => c.classList.contains('is-trump'));
+      for (let t = 1; t < flags.length; t++) if (flags[t] && !flags[t - 1]) trumpFirst = false;
+      i = j;
+    }
+    ok(trumpFirst, '成对优先：每个块内主牌（.is-trump）都排在副牌前面');
+  }
+
+  // 主牌优先：整手主牌都在副牌前面
+  await setSort('smart');
+  {
+    const flags = [...doc.querySelectorAll('#hand0 .card')].map((c) => c.classList.contains('is-trump'));
+    let seenOff = false, okSmart = true;
+    flags.forEach((f) => { if (!f) seenOff = true; else if (seenOff) okSmart = false; });
+    ok(okSmart, '主牌优先：整手主牌都排在副牌前面');
+  }
+  await setSort('smart');   // 还原，后续用例维持原状
+  ok(smSel.value === 'smart', '理牌方式已还原为「主牌优先」');
 
   /* ---------- 侧栏：出完顺序块已删除 + 回顾空态 + 定主大图标（定主已确定） ---------- */
   section('侧栏改造：删出完顺序 / 回顾空态 / 定主大图标');
@@ -360,6 +488,55 @@ function groupSnapshot(doc) {
   }
   if (!gotHint) { console.log('\nFAILED ' + fail + '/' + (pass + fail)); process.exit(1); }
 
+  /* ---------- 出牌评估：六个托管策略 + 评分/胜率 + 一键选牌 ---------- */
+  section('出牌评估');
+  {
+    const panel = $('playEval');
+    ok(!!panel, '操作栏上方有出牌评估面板 #playEval');
+    ok(!!panel && !panel.hidden, '轮到你出牌时面板可见');
+    const head = panel ? ((panel.querySelector('.pev-head') || {}).textContent || '') : '';
+    ok(/出牌评估/.test(head), '面板标题含「出牌评估」，实际：' + head);
+    ok(/6 种策略/.test(head), '面板标题标明「6 种策略」（与托管的六个策略一致），实际：' + head);
+    ok(/记牌分析/.test(head), '真人玩家 → 面板标出「记牌分析」，实际：' + head);
+
+    const chips = panel ? [...panel.querySelectorAll('.pstrat')] : [];
+    ok(chips.length >= 3, '首出局面至少给出 3 个出牌策略按钮，实际 ' + chips.length);
+    ok(chips.every((b) => /评分\s*\d+/.test(b.textContent) && /胜率\s*\d+%/.test(b.textContent)),
+      '每个策略按钮都带「评分」与「胜率估计」');
+    ok(chips.every((b) => !!b.querySelector('.type-tag')), '每个策略按钮都带牌型标签');
+    ok(panel.querySelectorAll('.pstrat.best').length === 1, '恰好一个最高分档（.best）');
+    ok(panel.querySelectorAll('.pstrat .prec').length === 1, '恰好一个「推荐」徽标');
+    ok(chips[0] && /推荐/.test(chips[0].textContent), '「推荐」徽标挂在评分最高的那一组上');
+    ok(panel.querySelectorAll('.pstrat.on').length === 0, '刚进入回合时还没点选任何策略');
+
+    // 点第 2 个策略 → 自动选好那手牌并高亮
+    if (chips.length >= 2) {
+      chips[1].click();
+      await sleep(25);
+      const panel2 = $('playEval');
+      const onEl = panel2 ? panel2.querySelector('.pstrat.on') : null;
+      ok(!!onEl, '点策略按钮后该按钮高亮（.pstrat.on）');
+      const selN = doc.querySelectorAll('#hand0 .card.selected').length;
+      ok(selN >= 1, '点策略按钮 → 手牌里自动选中那手牌，实际选中 ' + selN + ' 张');
+      const onTxt = onEl ? (onEl.querySelector('small') || {}).textContent || '' : '';
+      ok(/评分\s*\d+/.test(onTxt) && /胜率\s*\d+%/.test(onTxt),
+        '被点中的按钮仍显示评分与胜率：' + onTxt);
+    }
+
+    // 「推荐出牌」= 直接选中评分最高的那一组
+    ok(clickId('btnClear'), '点“清空”');
+    await sleep(25);
+    const pCleared = $('playEval');
+    ok(!!pCleared && pCleared.querySelectorAll('.pstrat.on').length === 0, '清空后策略高亮也一并清掉');
+    ok(clickId('btnHint'), '点「推荐出牌」');
+    await sleep(30);
+    const p3 = $('playEval');
+    const best3 = p3 ? p3.querySelector('.pstrat.best') : null;
+    ok(!!best3 && best3.classList.contains('on'), '「推荐出牌」= 选中评分最高的那一组');
+    const nSel3 = doc.querySelectorAll('#hand0 .card.selected').length;
+    ok(nSel3 >= 1, '「推荐出牌」后手牌已选中 ' + nSel3 + ' 张');
+  }
+
   // 1) 推荐出牌
   $('btnHint').click();
   await sleep(30);
@@ -437,27 +614,43 @@ function groupSnapshot(doc) {
   ok(!!$('modalRecent') && $('modalRecent').classList.contains('hidden'), '前几轮弹窗初始隐藏');
   ok(!!doc.querySelector('[data-close="modalRecent"]'), '前几轮弹窗带关闭按钮');
 
-  // 打完至少 2 轮（每轮 4 家 = 8 张）再查看
+  // 打完至少 2 轮再查看。
+  // 注意：一手可以出对子 / 拖拉机（一次出 2~8 张），所以**不能只数张牌**，
+  // 必须直接数「本局已打完几轮」（开一次「前几轮出牌」弹窗读标题即可）。
   ok(clickId('btnClear'), '清空当前选牌');
   await sleep(20);
   const prd = Date.now() + 60000;
-  while (Date.now() < prd && +($('playedCount').textContent || 0) < 8) {
+  let roundsDone = 0;
+  const closeRecent = () => {
+    const x = doc.querySelector('[data-close="modalRecent"]');
+    if (x && visible('modalRecent')) { x.click(); return true; }
+    return false;
+  };
+  while (Date.now() < prd && roundsDone < 2) {
     if (visible('modalDeclare')) { const b = $('btnPassDeclare'); if (b) b.click(); await sleep(30); continue; }
     if (visible('modalKitty')) {
       const a = $('btnKittyAuto'); if (a) a.click(); await sleep(20);
       const c = $('btnKittyConfirm'); if (c) c.click(); await sleep(30); continue;
     }
     if (visible('modalResult')) break;
+
     const h = $('btnHint');
     if (h) {
       h.click(); await sleep(20);
       const p = $('btnPlay'); if (p && !p.disabled) p.click();
-      await sleep(60); continue;
+      await sleep(60);
+    } else {
+      await sleep(40);
     }
-    await sleep(40);
+
+    closeRecent();
+    $('chipRecent').click();                       // 打开即重新统计已完成轮数
+    await sleep(10);
+    const mm = /已打完 (\d+) 轮/.exec(($('recentTitle') || {}).textContent || '');
+    roundsDone = mm ? +mm[1] : 0;
+    closeRecent();
   }
-  const playedN = +($('playedCount').textContent || 0);
-  ok(playedN >= 8, '已打完至少 2 轮（已出 ' + playedN + ' 张牌）');
+  ok(roundsDone >= 2, '已打完至少 2 轮，实际 ' + roundsDone + ' 轮');
 
   $('chipRecent').click();
   await sleep(40);
@@ -537,10 +730,16 @@ function groupSnapshot(doc) {
   await sleep(30);
   const rules = $('rulesBody').textContent;
   ok(visible('modalRules'), '规则弹窗已打开');
-  ['抠底（底牌翻倍）', '单张 ×2', '对子 ×4', '2连对 ×8', '3连对 ×16', '4连对 ×32',
+  ['抠底（底牌按末轮张数计分）', '单张 ×1', '对子 ×2', '2连对 ×4', '3连对 ×6', '4连对 ×8',
+   '拖拉机有几张就算几倍',
    '保底', '升级分档', '80~119', '只上台不升级', '每 40 分 +1',
    '拖拉机构成', '大王对+小王对', '小王对+主级牌对', '副2对+主花色A对',
    '成对 · 拖拉机提示', '常主2',
+   '理牌方式', '按花色', '主牌优先', '成对优先', '按点数',
+   '同一对的两张牌都始终相邻', '成对优先（先按「拖拉机 → 对子 → 单张」分块',
+   '发牌牌风', '下一局生效', '不偏袒任何一家',
+   '均衡（完全随机发牌（默认））', '拖拉机多（成对与连对更多、更长）',
+   '单牌为主（成对概率低、单张更多）',
    '定主', '坐庄人不能定主，其余三人都可以', '王 / 2 / 级数牌', '缺一不可',
    '谁定主、用了哪几张牌', '坐庄人',
    '亮主', '推荐定主', '所有可以定主的组合', '置灰',
@@ -548,6 +747,10 @@ function groupSnapshot(doc) {
    '形式二可以压过形式一', '他人无法再改定主', '不再有“用王定无主”',
    '定主思考（定主前阶段）', '默认 15 秒', '立即开始定主', '定主顺序与定主逻辑完全不变',
    '定主评估（定主评分 0~100）', '≥62 适合定主', '简要定主优势分析', '机器人评分 ≥50 才定主',
+   '出牌评估（出牌策略评分 0~100 + 胜率估计）',
+   '跟牌省牌 / 抢分激进 / 避分防守 / 配合队友 / 控主稳打 / 随机动手',
+   '优先推荐成对与拖拉机', '不要拆对',
+   '最高分挂「推荐」', '记牌器分析只对真人玩家与困难机器人开放',
    '第一局坐庄', '四个人都可以定主', '谁成功定主（如有改定，以改定为准），谁的对家挂', '如果无人定主，则随机选一人挂',
    '扣牌前的底牌', '扣牌后的底牌', '无人取牌、无人扣牌',
    '底牌暗置', '无人定主', '庄家一定拿得到底牌', '不再看坐庄人的对家有没有定主资格',
@@ -644,7 +847,7 @@ function groupSnapshot(doc) {
       ok(cap.face === sum,
         label + '明细「牌面 N 分」= 各张分牌面值之和（' + sum + '），实际 ' + cap.face);
       ok(tot === cap.face + cap.bonus,
-        label + '总分 ' + tot + ' = 牌面 ' + cap.face + ' + 底牌翻倍 ' + cap.bonus);
+        label + '总分 ' + tot + ' = 牌面 ' + cap.face + ' + 底牌计入 ' + cap.bonus);
       console.log('    ' + label + '得分 ' + tot + ' 分：' + cap.text + ' → ' +
         cards.length + ' 张分牌 [' +
         [...cards].map((c) => ((c.querySelector('.rank') || {}).textContent || '') +
@@ -684,15 +887,16 @@ function groupSnapshot(doc) {
   section('定主弹窗 / 抠底渲染分支');
   if (gotResult) {
     // 第 1 局是保底分支；第 2 局在 scoringResult 里强制成一条抠底记录，
-    // 只为验证 showResult 的「+N × M（牌型抠底）= +X」渲染。
+    // 只为验证 showResult 的「+N × M（牌型抠底 · 按末轮出牌 M 张）= +X」渲染。
+    // 新规则下 M = 末轮出牌张数，故 ×8 对应「8 张 = 4 连对拖拉机」。
     const origSR = win.ShuangShengEngine.Round.prototype.scoringResult;
     win.ShuangShengEngine.Round.prototype.scoringResult = function (teamLevels) {
       if (this.kittyPoints > 0) {
-        // 强制走「取了底牌 + 抠底翻倍」这条渲染分支（含底牌暗置的局）
+        // 强制走「取了底牌 + 抠底按末轮张数计分」这条渲染分支（含底牌暗置的局）
         this.kittyFaceDown = false;
         if (!this.discarded.length) this.discarded = this.kittyOriginal.slice();
         this.kouDi = true;
-        this.kittyMultiplier = 8;
+        this.kittyMultiplier = 8;              // 末轮 8 张（4 连对拖拉机）
         this.kittyAwarded = this.kittyPoints * 8;
         this.lastTrickType = 'tractor';
       }
@@ -863,6 +1067,8 @@ function groupSnapshot(doc) {
       ok(/抠底/.test(b2), '结算含「抠底」');
       ok(/× 8/.test(b2), '结算显示倍数「× 8」');
       ok(/拖拉机抠底/.test(b2), '结算显示末轮牌型「拖拉机抠底」');
+      ok(/按末轮出牌 8 张/.test(b2), '抠底倍数写明「按末轮出牌张数」，实际：' +
+        (/[^（]*抠底[^）]*）/.exec(b2) || ['无'])[0]);
       ok(!/保底/.test(b2), '抠底分支不再显示「保底」');
       ok(!!kd, '存在 .kou-di 高亮元素');
       ok(!!kd && /^\+\d+$/.test(kd.textContent.trim()), '抠底加分文案 = +N，实际 ' + (kd ? kd.textContent : '无'));

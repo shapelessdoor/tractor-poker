@@ -9,6 +9,8 @@
 
   var SEAT_NAMES = ['你', '右家', '对家', '左家'];
   var SEAT_NAMES_2P = ['玩家1', '右家', '玩家2', '左家'];
+  // 理牌方式（与 index.html 的 #sortMode 一一对应）
+  var SORT_MODE_NAMES = { suit: '按花色', smart: '主牌优先', group: '成对优先', rank: '按点数' };
   var PLACE_NAMES = ['头游', '二游', '三游', '末游'];
   var TYPE_LABEL = { single: '单张', pair: '对子', tractor: '拖拉机' };
 
@@ -43,7 +45,8 @@
     lastTrickWinner: null,
     centerMsg: '',
     phaseName: '准备中',
-    sortMode: 'suit',        // 'suit' | 'smart' | 'rank' 理牌方式
+    sortMode: 'suit',        // 'suit' | 'smart' | 'group' | 'rank' 理牌方式
+    dealStyle: 'balanced',   // 发牌牌风：balanced | tractor | points | trump | single
     trickDisplayMs: 2000,    // 每轮出完后展示时长（可配置）
     declareThinkMs: 15000,   // 每局「定主思考」阶段时长（可配置，0 = 跳过）
     recentTricks: 2,         // 「前几轮出牌」默认回看几轮（0 = 全部）
@@ -237,7 +240,8 @@
       if (raw) {
         var s = JSON.parse(raw);
         if (s.difficulty) G.difficulty = s.difficulty;
-        if (s.sortMode) G.sortMode = s.sortMode;
+        if (s.sortMode && ['suit', 'smart', 'group', 'rank'].indexOf(s.sortMode) !== -1) G.sortMode = s.sortMode;
+        if (s.dealStyle && E.dealStyles.some(function (d) { return d.id === s.dealStyle; })) G.dealStyle = s.dealStyle;
         if (typeof s.trickDisplayMs === 'number') G.trickDisplayMs = s.trickDisplayMs;
         if (typeof s.partnerHuman === 'boolean') G.partnerHuman = s.partnerHuman;
         if (typeof s.autoIntervalMs === 'number') G.auto.intervalMs = s.autoIntervalMs;
@@ -262,6 +266,9 @@
 
     $('difficulty').value = G.difficulty;
     $('sortMode').value = G.sortMode;
+    var ds = $('dealStyle');
+    if (ds) ds.value = G.dealStyle;
+    updateDealStyleTip();
     $('trickDelay').value = G.trickDisplayMs;
     $('autoInterval').value = G.auto.intervalMs;
     $('partnerBot').value = G.partnerHuman ? 'human' : 'bot';
@@ -271,10 +278,18 @@
     if (rn) rn.textContent = G.recentTricks === 0 ? '全部' : G.recentTricks + ' 轮';
   }
 
+  // 设置里「发牌牌风」的说明文字
+  function updateDealStyleTip() {
+    var tip = $('dealStyleTip');
+    if (!tip) return;
+    var info = E.dealStyleInfo(G.dealStyle);
+    tip.innerHTML = '<b>' + info.name + '</b>：' + info.desc + '。' + info.tip;
+  }
+
   function persistSettings() {
     try {
       localStorage.setItem('ss-settings', JSON.stringify({
-        difficulty: G.difficulty, sortMode: G.sortMode,
+        difficulty: G.difficulty, sortMode: G.sortMode, dealStyle: G.dealStyle,
         trickDisplayMs: G.trickDisplayMs, partnerHuman: G.partnerHuman,
         autoIntervalMs: G.auto.intervalMs, autoStrategy: G.auto.strategy,
         recentTricks: G.recentTricks, declareThinkMs: G.declareThinkMs
@@ -303,10 +318,22 @@
       G.sortMode = $('sortMode').value;
       persistSettings();
       render();
+      toast('理牌方式：' + SORT_MODE_NAMES[G.sortMode]);
     });
     $('btnSortHand').addEventListener('click', function () {
       render();
-      toast('已自动理牌：' + { suit: '按花色', smart: '主牌优先', rank: '按点数' }[G.sortMode]);
+      toast('已自动理牌：' + SORT_MODE_NAMES[G.sortMode]);
+    });
+
+    // 发牌牌风（下一局生效）
+    var dsEl = $('dealStyle');
+    if (dsEl) dsEl.addEventListener('change', function () {
+      G.dealStyle = E.dealStyleInfo(dsEl.value).id;   // 非法值回落到「均衡」
+      dsEl.value = G.dealStyle;
+      persistSettings();
+      updateDealStyleTip();
+      var info = E.dealStyleInfo(G.dealStyle);
+      toast('发牌牌风：' + info.name + ' · ' + info.desc + '（下一局生效）');
     });
 
     // 每轮展示时长（可配置）
@@ -394,6 +421,7 @@
       defendingTeam: G.defendingTeam,
       trumpRank: trumpRank,
       dealer: G.dealer,
+      dealStyle: G.dealStyle,
       determineZhuang: G.roundNo === 1
     });
     G.memory = { played: [] };
@@ -1115,7 +1143,7 @@
         ' <span class="badge badge-team-' + (teamOf(seat) === myTeam() ? 'a' : 'b') + '">' + (teamOf(seat) === myTeam() ? '我方' : '对方') + '</span></span>';
     }).join('');
 
-    // 底牌分 / 抠底翻倍 / 底牌暗置
+    // 底牌分 / 抠底按末轮张数计分 / 底牌暗置
     var kp = rec.kittyPoints || 0, mult = rec.kittyMultiplier || 1, award = rec.kittyAwarded || kp;
     var kittyLine;
     if (rec.kittyFaceDown) {
@@ -1123,10 +1151,11 @@
     } else if (!kp) {
       kittyLine = '<b>0 · 底牌没有分</b>';
     } else if (rec.kouDi) {
-      kittyLine = '<b>+' + kp + ' × ' + mult + '（' + (TYPE_LABEL[rec.lastTrickType] || '单张') + '抠底）' +
+      kittyLine = '<b>+' + kp + ' × ' + mult + '（' + (TYPE_LABEL[rec.lastTrickType] || '单张') +
+        '抠底 · 按末轮出牌 ' + mult + ' 张）' +
         ' = <span class="kou-di">+' + award + '</span></b>';
     } else {
-      kittyLine = '<b>+' + kp + '（保底 · 不翻倍）</b>';
+      kittyLine = '<b>+' + kp + '（保底 · 按 ×1 计入）</b>';
     }
 
     // 局末展示本局底牌
@@ -1518,13 +1547,16 @@
   }
 
   // 按当前理牌方式返回一个排序后的手牌副本（不改动引擎内部顺序）
+  // 所有分支最后都用 E.typeKey 收尾 —— 强度相同的牌（各花色非主级牌同为 70000 等）
+  // 靠它把同一对的两张钉在一起，保证「成对的两张牌永远相邻」。
   function sortedHand(seat) {
     var r = G.round; var ctx = r.ctx();
     var arr = r.hands[seat].slice();
     if (G.sortMode === 'rank') {
       arr.sort(function (a, b) {
         return (E.strength(a, ctx) - E.strength(b, ctx)) ||
-          (suitOrder(E.effectiveSuit(a, ctx)) - suitOrder(E.effectiveSuit(b, ctx)));
+          (suitOrder(E.effectiveSuit(a, ctx)) - suitOrder(E.effectiveSuit(b, ctx))) ||
+          (E.typeKey(a) - E.typeKey(b));
       });
     } else if (G.sortMode === 'smart') {
       // 主牌优先：主牌放最左，其余按花色，组内按大小（对子/连对自然相邻）
@@ -1534,7 +1566,24 @@
         if (ta !== tb) return ta - tb;
         var sa = suitOrder(ea), sb = suitOrder(eb);
         if (sa !== sb) return sa - sb;
-        return E.strength(a, ctx) - E.strength(b, ctx);
+        return (E.strength(a, ctx) - E.strength(b, ctx)) || (E.typeKey(a) - E.typeKey(b));
+      });
+    } else if (G.sortMode === 'group') {
+      // 成对优先：先按“拖拉机 → 对子 → 单张”分块，
+      // 块内仍是“先主/副 → 再花色 → 再大小”，因此同对的两张必然相邻、连对也连在一起。
+      var kind = {};
+      var gr = handGroups(seat);
+      Object.keys(gr.byId).forEach(function (id) { kind[id] = gr.byId[id].kind === 'tractor' ? 0 : 1; });
+      arr.sort(function (a, b) {
+        var ga = kind[a.id] != null ? kind[a.id] : 2;
+        var gb = kind[b.id] != null ? kind[b.id] : 2;
+        if (ga !== gb) return ga - gb;
+        var ea = E.effectiveSuit(a, ctx), eb = E.effectiveSuit(b, ctx);
+        var ta = ea === 'TRUMP' ? 0 : 1, tb = eb === 'TRUMP' ? 0 : 1;
+        if (ta !== tb) return ta - tb;
+        var sa = suitOrder(ea), sb = suitOrder(eb);
+        if (sa !== sb) return sa - sb;
+        return (E.strength(a, ctx) - E.strength(b, ctx)) || (E.typeKey(a) - E.typeKey(b));
       });
     } else {
       E.sortHand(arr, ctx);
@@ -1771,7 +1820,7 @@
     var sum = 0;
     for (var i = 0; i < cards.length; i++) sum += E.pointValue(cards[i]);
     var cap = '牌面 ' + sum + ' 分';
-    // 抠底翻倍时实际计入分 > 牌面分，补一句说明
+    // 抠底按末轮张数计分时实际计入分 > 牌面分，补一句说明
     if (total > sum && mult > 1) cap += ' · 底牌 ×' + mult + ' +' + (total - sum) + ' 分';
     return '<div class="sc-list">' + cards.map(miniCardHTML).join('') + '</div>' +
       '<div class="sc-cap">' + cap + '</div>';
@@ -1905,6 +1954,13 @@
   // ------------------------------------------------------------------
   // 规则 / 统计 文案
   // ------------------------------------------------------------------
+  // 「发牌牌风」列表文案（与 engine 的 DEAL_STYLES 同源，避免两处写死）
+  function dealStyleListText() {
+    return (E.dealStyles || []).map(function (s) {
+      return '<b>' + s.name + '</b>（' + s.desc + '）';
+    }).join(' · ');
+  }
+
   function buildRules() {
     $('rulesBody').innerHTML =
       '<ul class="rules-list">' +
@@ -1938,7 +1994,7 @@
       '扣牌弹窗顶部会针对<b>这手具体牌</b>给出<b>四种扣牌策略</b>，<b>四位玩家（含三个机器人）共用同一套评估</b>：' +
       '<b>留主控场</b>（保主保大牌，先把最长的副牌垫短）、' +
       '<b>造缺门</b>（整门掏空一门弱副牌，制造缺门用主毙牌抢分）、' +
-      '<b>保分避险</b>（绝不把 5/10/K 扣进底牌，避免被抠底翻倍）、' +
+      '<b>保分避险</b>（绝不把 5/10/K 扣进底牌，避免被闲家抠底多计分）、' +
       '<b>均衡不拆对</b>（成对不拆、每门至少留 2 张，垫掉单张孤牌）。' +
       '每个策略按钮都标出<b>评分（0~100）与胜率估计（10%~88%）</b>，' +
       '评分 = <b>留下的 25 张的强度</b>（主牌张数 / 主牌顶端 / 缺门 / 副牌大牌 / 成对 / 副牌短套 / 弱副牌分牌敞口）' +
@@ -1977,16 +2033,26 @@
       '<li><b>拖拉机构成</b>：同花色、大小相邻的联对。副牌按“去掉级牌”后的自然序相邻；' +
       '<b>主牌</b>按主牌梯队相邻，因此 <b>大王对+小王对、小王对+主级牌对、主级牌对+副级牌对、副级牌对+主2对、' +
       '主2对+副2对、副2对+主花色A对</b> 都是拖拉机。</li>' +
+      '<li><b>理牌方式</b>（工具栏「理牌」下拉，随时可切）：' +
+      '<b>按花色</b>（副牌在前、主牌在最后） · ' +
+      '<b>主牌优先</b>（主牌放最左，再按花色、大小） · ' +
+      '<b>成对优先</b>（先按「拖拉机 → 对子 → 单张」分块，块内仍是「主/副 → 花色 → 大小」） · ' +
+      '<b>按点数</b>（全局从小到大）。' +
+      '<b>四种方式下同一对的两张牌都始终相邻</b>，拖拉机的联对也连在一起；' +
+      '「成对优先」最适合一眼看清自己有几对、几段拖拉机。</li>' +
+      '<li><b>发牌牌风</b>（侧栏「设置」里可选，<b>下一局生效</b>）：' +
+      '只改变四家手牌的<b>分布</b>，不改变牌的总数，也<b>不偏袒任何一家</b> —— ' +
+      dealStyleListText() + '。</li>' +
       '<li><b>分牌</b>：5=5，10=10，K=10（双副共 200 分）。' +
       '侧栏「<b>本局得分</b>」除了分值，还会<b>列出具体是哪些分牌</b>' +
       '（例如我方得分 15 分 = 一个 ♥10 + 一个 ♠5），并注明<b>牌面合计</b>；' +
-      '抠底翻倍时另注「底牌 ×N +M 分」。</li>' +
+      '抠底按末轮张数计分时另注「底牌 ×N +M 分」。</li>' +
       '<li><b>当前定主展示</b>：侧栏顶部单独一块，用<b>大图标</b>实时展示当前定主 —— ' +
       '大号花色图标（渐变 + 发光）配<b>级牌徽章</b>，并写明<b>谁定主、用了哪几张牌</b>；' +
       '无主局显示专属图标；下方常驻「<b>王 恒为主</b>」「<b>常主 2</b>」主牌梯队提示。</li>' +
-      '<li><b>抠底（底牌翻倍）</b>：末轮由 <b>闲家</b> 赢 = 抠底，底牌分按末轮<b>最大牌型</b>翻倍：' +
-      '<b>单张 ×2 · 对子 ×4 · 2连对 ×8 · 3连对 ×16 · 4连对 ×32</b>（即 2<sup>对数+1</sup>）。' +
-      '坐庄方赢末轮为 <b>保底</b>，底牌分按 ×1 计入。</li>' +
+      '<li><b>抠底（底牌按末轮张数计分）</b>：末轮由 <b>闲家</b> 赢 = 抠底，底牌分按末轮<b>出牌张数</b>计：' +
+      '<b>单张 ×1 · 对子 ×2 · 2连对 ×4 · 3连对 ×6 · 4连对 ×8</b>（<b>拖拉机有几张就算几倍</b>）。' +
+      '坐庄方赢末轮为 <b>保底</b>，底牌分同样按 ×1 计入。</li>' +
       '<li><b>记牌</b>：点状态条“记牌”查看 108 张牌的出没情况。' +
       '<b>只有当你作为庄家真的拿到底牌时</b>，才会把扣下的 8 张标成“底牌”；' +
       '其他情况（你不是庄家、或底牌暗置）<b>一律不标注</b>，这 8 张按“未见”处理，' +
@@ -2007,7 +2073,7 @@
       '<div class="rules-note"><b>说明（简化变体）</b>：本实现为“简化但忠实”的双升。相对严格赛事规则，简化了：' +
       '<b>定主</b>须同时持有王/2/级数牌、且坐庄人不能定主，机器人不会覆盖玩家已做的定主；不做“甩牌/丢牌”(throwing)；跟牌只强制“跟花色+跟张数+（有对跟对）”，' +
       '未完整实现严格的“全截/全墩”；底牌分按弃掉的 8 张计。' +
-      '核心（双副、级牌、常主2、主牌梯队、单/对/拖拉机、成对与拖拉机提示、抠底翻倍、分牌、升级分档、双上）完整保留。</div>';
+      '核心（双副、级牌、常主2、主牌梯队、单/对/拖拉机、成对与拖拉机提示、抠底按末轮张数计分、分牌、升级分档、双上）完整保留。</div>';
   }
 
   function buildScoreModal() {
