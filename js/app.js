@@ -9,8 +9,8 @@
 
   var SEAT_NAMES = ['你', '右家', '对家', '左家'];
   var SEAT_NAMES_2P = ['玩家1', '右家', '玩家2', '左家'];
-  // 理牌方式（与 index.html 的 #sortMode 一一对应）
-  var SORT_MODE_NAMES = { suit: '按花色', smart: '主牌优先', group: '成对优先', rank: '按点数' };
+  // 分组顺序的显示名（与 engine 的 DEFAULT_GROUP_ORDER 一一对应）
+  var GROUP_NAMES = { const: '常主', main: '花色主', C: '♣', D: '♦', S: '♠', H: '♥' };
   var PLACE_NAMES = ['头游', '二游', '三游', '末游'];
   var TYPE_LABEL = { single: '单张', pair: '对子', tractor: '拖拉机' };
 
@@ -45,7 +45,8 @@
     lastTrickWinner: null,
     centerMsg: '',
     phaseName: '准备中',
-    sortMode: 'suit',        // 'suit' | 'smart' | 'group' | 'rank' 理牌方式
+    sortDir: 'desc',                     // 组内大小方向：'desc' 从大到小 | 'asc' 从小到大
+    groupOrder: E.DEFAULT_GROUP_ORDER.slice(), // 分组先后（常主 → 花色主 → 各花色辅牌），可用鼠标拖动调换
     dealStyle: 'balanced',   // 发牌牌风：balanced | tractor | points | trump | single
     trickDisplayMs: 2000,    // 每轮出完后展示时长（可配置）
     declareThinkMs: 15000,   // 每局「定主思考」阶段时长（可配置，0 = 跳过）
@@ -102,6 +103,26 @@
     return Math.max(0, Math.min(60000, v));
   }
 
+  // 分组顺序必须是默认六组的一个完整排列（**保留传入的先后**），
+  // 缺组 / 全是未知键时才回落到默认；重复键与未知键直接忽略。
+  function normalizeGroupOrder(arr) {
+    var def = E.DEFAULT_GROUP_ORDER;
+    if (!Array.isArray(arr)) return def.slice();
+    var seen = {}, out = [];
+    for (var i = 0; i < arr.length; i++) {
+      var k = arr[i];
+      if (def.indexOf(k) === -1 || seen[k]) continue;
+      seen[k] = true;
+      out.push(k);
+    }
+    return out.length === def.length ? out : def.slice();
+  }
+
+  // 当前分组顺序的可读文本，例如「常主 → 花色主 → ♣ → ♦ → ♠ → ♥」
+  function groupOrderText() {
+    return G.groupOrder.map(function (k) { return GROUP_NAMES[k] || k; }).join(' → ');
+  }
+
   // ------------------------------------------------------------------
   // 卡牌渲染
   // ------------------------------------------------------------------
@@ -120,6 +141,7 @@
     if (ctx && E.isTrump(card, ctx)) cls += ' is-trump';
     if (opts.group === 'pair') cls += ' is-pair grp';
     if (opts.group === 'tractor') cls += ' is-tractor grp';
+    if (opts.grpStart) cls += ' grp-start';
 
     var inner;
     if (card.joker === 'BJ') {
@@ -133,7 +155,10 @@
         '<span class="corner">' + sym + '</span>';
     }
     if (opts.tag) inner += '<i class="grp-tag">' + opts.tag + '</i>';
-    return '<div class="' + cls + '" data-card-id="' + card.id + '" data-seat="' + (opts.seat != null ? opts.seat : '') + '">' + inner + '</div>';
+    // 手牌卡带 data-grp + draggable：拖动任意一张即可调换「它所在那一组」的先后
+    var attrs = ' data-card-id="' + card.id + '" data-seat="' + (opts.seat != null ? opts.seat : '') + '"';
+    if (opts.grp) attrs += ' data-grp="' + opts.grp + '" draggable="true"';
+    return '<div class="' + cls + '"' + attrs + '>' + inner + '</div>';
   }
 
   function backHTML(mini) { return '<div class="card-back' + (mini ? ' mini' : '') + '"></div>'; }
@@ -240,7 +265,8 @@
       if (raw) {
         var s = JSON.parse(raw);
         if (s.difficulty) G.difficulty = s.difficulty;
-        if (s.sortMode && ['suit', 'smart', 'group', 'rank'].indexOf(s.sortMode) !== -1) G.sortMode = s.sortMode;
+        if (s.sortDir === 'asc' || s.sortDir === 'desc') G.sortDir = s.sortDir;
+        if (s.groupOrder) G.groupOrder = normalizeGroupOrder(s.groupOrder);
         if (s.dealStyle && E.dealStyles.some(function (d) { return d.id === s.dealStyle; })) G.dealStyle = s.dealStyle;
         if (typeof s.trickDisplayMs === 'number') G.trickDisplayMs = s.trickDisplayMs;
         if (typeof s.partnerHuman === 'boolean') G.partnerHuman = s.partnerHuman;
@@ -265,7 +291,8 @@
     if (sel) sel.value = G.auto.strategy;
 
     $('difficulty').value = G.difficulty;
-    $('sortMode').value = G.sortMode;
+    var sd = $('sortDir');
+    if (sd) sd.value = G.sortDir;
     var ds = $('dealStyle');
     if (ds) ds.value = G.dealStyle;
     updateDealStyleTip();
@@ -289,7 +316,7 @@
   function persistSettings() {
     try {
       localStorage.setItem('ss-settings', JSON.stringify({
-        difficulty: G.difficulty, sortMode: G.sortMode, dealStyle: G.dealStyle,
+        difficulty: G.difficulty, sortDir: G.sortDir, groupOrder: G.groupOrder, dealStyle: G.dealStyle,
         trickDisplayMs: G.trickDisplayMs, partnerHuman: G.partnerHuman,
         autoIntervalMs: G.auto.intervalMs, autoStrategy: G.auto.strategy,
         recentTricks: G.recentTricks, declareThinkMs: G.declareThinkMs
@@ -313,17 +340,24 @@
     $('btnKittyAuto').addEventListener('click', recommendKitty);
     $('btnKittyConfirm').addEventListener('click', confirmKitty);
 
-    // 理牌
-    $('sortMode').addEventListener('change', function () {
-      G.sortMode = $('sortMode').value;
+    // 组内大小方向（设置里只提供「从大到小 / 从小到大」两种）
+    var sdEl = $('sortDir');
+    if (sdEl) sdEl.addEventListener('change', function () {
+      G.sortDir = sdEl.value === 'asc' ? 'asc' : 'desc';
+      sdEl.value = G.sortDir;
       persistSettings();
       render();
-      toast('理牌方式：' + SORT_MODE_NAMES[G.sortMode]);
+      toast('组内顺序：' + (G.sortDir === 'asc' ? '从小到大' : '从大到小'));
     });
+    // 重置分组顺序（把拖乱的组恢复成 默认顺序）
     $('btnSortHand').addEventListener('click', function () {
+      G.groupOrder = E.DEFAULT_GROUP_ORDER.slice();
+      persistSettings();
       render();
-      toast('已自动理牌：' + SORT_MODE_NAMES[G.sortMode]);
+      toast('已重置分组顺序：' + groupOrderText());
     });
+    // 拖动手牌调换「组与组」的先后（事件委托到 #handDock，重渲染后依然有效）
+    wireHandDrag();
 
     // 发牌牌风（下一局生效）
     var dsEl = $('dealStyle');
@@ -1541,53 +1575,26 @@
   }
 
   // ---- 下方手牌区 ----
-  function suitOrder(eff) {
-    var m = { C: 0, D: 1, S: 2, H: 3, TRUMP: 4 };
-    return m[eff] != null ? m[eff] : 9;
-  }
-
-  // 按当前理牌方式返回一个排序后的手牌副本（不改动引擎内部顺序）
-  // 所有分支最后都用 E.typeKey 收尾 —— 强度相同的牌（各花色非主级牌同为 70000 等）
-  // 靠它把同一对的两张钉在一起，保证「成对的两张牌永远相邻」。
+  // 唯一的理牌策略：
+  //   1) 按「常主组 → 花色主组 → 各花色辅牌组」分块，块的先后可由用户拖动调换（G.groupOrder）；
+  //   2) 辅牌组先按花色区分（一个花色一组），组内再按大小排；
+  //   3) 组内方向只有两种：从大到小（默认）/ 从小到大（G.sortDir，设置里可切）；
+  //   4) 最后一律用 E.typeKey 收尾 —— 强度相同的牌（各花色非主级牌同为 70000 等）
+  //      靠它把同一对的两张钉在一起，保证「成对的两张牌永远相邻」。
   function sortedHand(seat) {
     var r = G.round; var ctx = r.ctx();
     var arr = r.hands[seat].slice();
-    if (G.sortMode === 'rank') {
-      arr.sort(function (a, b) {
-        return (E.strength(a, ctx) - E.strength(b, ctx)) ||
-          (suitOrder(E.effectiveSuit(a, ctx)) - suitOrder(E.effectiveSuit(b, ctx))) ||
-          (E.typeKey(a) - E.typeKey(b));
-      });
-    } else if (G.sortMode === 'smart') {
-      // 主牌优先：主牌放最左，其余按花色，组内按大小（对子/连对自然相邻）
-      arr.sort(function (a, b) {
-        var ea = E.effectiveSuit(a, ctx), eb = E.effectiveSuit(b, ctx);
-        var ta = ea === 'TRUMP' ? 0 : 1, tb = eb === 'TRUMP' ? 0 : 1;
-        if (ta !== tb) return ta - tb;
-        var sa = suitOrder(ea), sb = suitOrder(eb);
-        if (sa !== sb) return sa - sb;
-        return (E.strength(a, ctx) - E.strength(b, ctx)) || (E.typeKey(a) - E.typeKey(b));
-      });
-    } else if (G.sortMode === 'group') {
-      // 成对优先：先按“拖拉机 → 对子 → 单张”分块，
-      // 块内仍是“先主/副 → 再花色 → 再大小”，因此同对的两张必然相邻、连对也连在一起。
-      var kind = {};
-      var gr = handGroups(seat);
-      Object.keys(gr.byId).forEach(function (id) { kind[id] = gr.byId[id].kind === 'tractor' ? 0 : 1; });
-      arr.sort(function (a, b) {
-        var ga = kind[a.id] != null ? kind[a.id] : 2;
-        var gb = kind[b.id] != null ? kind[b.id] : 2;
-        if (ga !== gb) return ga - gb;
-        var ea = E.effectiveSuit(a, ctx), eb = E.effectiveSuit(b, ctx);
-        var ta = ea === 'TRUMP' ? 0 : 1, tb = eb === 'TRUMP' ? 0 : 1;
-        if (ta !== tb) return ta - tb;
-        var sa = suitOrder(ea), sb = suitOrder(eb);
-        if (sa !== sb) return sa - sb;
-        return (E.strength(a, ctx) - E.strength(b, ctx)) || (E.typeKey(a) - E.typeKey(b));
-      });
-    } else {
-      E.sortHand(arr, ctx);
-    }
+    var pos = {};
+    G.groupOrder.forEach(function (k, i) { if (pos[k] == null) pos[k] = i; });
+    var dir = G.sortDir === 'asc' ? 1 : -1; // asc: 小 → 大；desc: 大 → 小
+    arr.sort(function (a, b) {
+      var oa = pos[E.sortGroupOf(a, ctx)];
+      var ob = pos[E.sortGroupOf(b, ctx)];
+      if (oa == null) oa = 99;
+      if (ob == null) ob = 99;
+      if (oa !== ob) return oa - ob;
+      return (E.strength(a, ctx) - E.strength(b, ctx)) * dir || (E.typeKey(a) - E.typeKey(b));
+    });
     return arr;
   }
 
@@ -1644,14 +1651,21 @@
       tags[c.id] = g.kind === 'tractor' ? ('拖' + g.len) : '对';
     });
 
+    var prevGrp = null;
     return sorted.map(function (c) {
       var g = groups.byId[c.id];
+      // 分组键 + 组首标记：组首牌加 .grp-start（画分隔线），并作为拖拽换序的落点提示
+      var grp = E.sortGroupOf(c, ctx);
+      var grpStart = grp !== prevGrp;
+      prevGrp = grp;
       return cardHTML(c, {
         ctx: ctx,
         selected: selectedIds.indexOf(c.id) !== -1,
         seat: seat,
         group: g ? g.kind : null,
-        tag: tags[c.id] || null
+        tag: tags[c.id] || null,
+        grp: grp,
+        grpStart: grpStart
       });
     }).join('');
   }
@@ -1664,6 +1678,87 @@
     if (g.pairs) parts.push('成对 <b>' + g.pairs + '</b>');
     if (g.tractors) parts.push('拖拉机 <b>' + g.tractors + '</b>（最长 ' + g.longest + ' 连对）');
     return parts.join(' · ');
+  }
+
+  // ---- 分组拖拽换序：用鼠标拖动手牌，即可调换「组与组」的先后 ----
+  var dragGrp = null, dropGrp = null;
+
+  function markGroup(gid, cls, on) {
+    if (!gid || !document.querySelectorAll) return;
+    var list = document.querySelectorAll('#handDock .card[data-grp="' + gid + '"]');
+    for (var i = 0; i < list.length; i++) list[i].classList.toggle(cls, !!on);
+  }
+
+  function clearDragMarks() {
+    markGroup(dragGrp, 'dragging', false);
+    markGroup(dropGrp, 'drop-target', false);
+    dragGrp = null;
+    dropGrp = null;
+  }
+
+  // 把 from 组整体挪到 to 组现在所在的位置（to 不动，其余依次顺延）
+  function moveGroup(from, to) {
+    if (!from || !to || from === to) return false;
+    var order = G.groupOrder.slice();
+    var fi = order.indexOf(from);
+    var ti = order.indexOf(to);
+    if (fi === -1 || ti === -1 || fi === ti) return false;
+    order.splice(fi, 1);
+    ti = order.indexOf(to);
+    if (ti === -1) return false;
+    order.splice(ti, 0, from);
+    G.groupOrder = normalizeGroupOrder(order);
+    persistSettings();
+    render();
+    toast('分组顺序：' + groupOrderText());
+    return true;
+  }
+
+  function wireHandDrag() {
+    var dock = $('handDock');
+    if (!dock) return;
+
+    function cardOf(ev) {
+      var t = ev.target;
+      return (t && t.closest) ? t.closest('#handDock .card[data-grp]') : null;
+    }
+
+    dock.addEventListener('dragstart', function (ev) {
+      var el = cardOf(ev);
+      if (!el) return;
+      dragGrp = el.getAttribute('data-grp');
+      dropGrp = null;
+      if (ev.dataTransfer) {
+        ev.dataTransfer.effectAllowed = 'move';
+        try { ev.dataTransfer.setData('text/plain', dragGrp); } catch (e) {}
+      }
+      markGroup(dragGrp, 'dragging', true);
+    }, false);
+
+    dock.addEventListener('dragover', function (ev) {
+      if (!dragGrp) return;
+      var el = cardOf(ev);
+      if (!el) return;
+      var tgt = el.getAttribute('data-grp');
+      if (!tgt || tgt === dragGrp) return;
+      if (ev.preventDefault) ev.preventDefault();
+      if (ev.dataTransfer) { try { ev.dataTransfer.dropEffect = 'move'; } catch (e) {} }
+      if (dropGrp !== tgt) {
+        markGroup(dropGrp, 'drop-target', false);
+        dropGrp = tgt;
+        markGroup(dropGrp, 'drop-target', true);
+      }
+    }, false);
+
+    dock.addEventListener('drop', function (ev) {
+      if (!dragGrp || !dropGrp) return;
+      if (ev.preventDefault) ev.preventDefault();
+      var from = dragGrp, to = dropGrp;
+      clearDragMarks();
+      moveGroup(from, to);
+    }, false);
+
+    dock.addEventListener('dragend', clearDragMarks, false);
   }
 
   function renderDock() {
@@ -2033,13 +2128,13 @@
       '<li><b>拖拉机构成</b>：同花色、大小相邻的联对。副牌按“去掉级牌”后的自然序相邻；' +
       '<b>主牌</b>按主牌梯队相邻，因此 <b>大王对+小王对、小王对+主级牌对、主级牌对+副级牌对、副级牌对+主2对、' +
       '主2对+副2对、副2对+主花色A对</b> 都是拖拉机。</li>' +
-      '<li><b>理牌方式</b>（工具栏「理牌」下拉，随时可切）：' +
-      '<b>按花色</b>（副牌在前、主牌在最后） · ' +
-      '<b>主牌优先</b>（主牌放最左，再按花色、大小） · ' +
-      '<b>成对优先</b>（先按「拖拉机 → 对子 → 单张」分块，块内仍是「主/副 → 花色 → 大小」） · ' +
-      '<b>按点数</b>（全局从小到大）。' +
-      '<b>四种方式下同一对的两张牌都始终相邻</b>，拖拉机的联对也连在一起；' +
-      '「成对优先」最适合一眼看清自己有几对、几段拖拉机。</li>' +
+      '<li><b>理牌方式</b>（唯一策略，手牌固定分块显示）：' +
+      '<b>常主组</b>（大小王 + 级数牌 + 常主2） → <b>花色主组</b>（主花色普通牌） → ' +
+      '<b>各花色辅牌组</b>（♣ / ♦ / ♠ / ♥ 各一组，<b>先按花色区分、再按大小排列</b>）。' +
+      '组内大小方向在<b>侧栏「设置 → 组内顺序」</b>里二选一：<b>从大到小</b>（默认）/ <b>从小到大</b>；' +
+      '<b>用鼠标拖动手牌里的任意一张，就能把那一整组换到别的组的位置</b>，' +
+      '拖完工具栏会显示新的分组顺序，点「<b>重置分组</b>」可恢复默认顺序。' +
+      '<b>任何分组顺序、任何方向下，同一对的两张牌都始终相邻</b>，每一对都不会被拆开。</li>' +
       '<li><b>发牌牌风</b>（侧栏「设置」里可选，<b>下一局生效</b>）：' +
       '只改变四家手牌的<b>分布</b>，不改变牌的总数，也<b>不偏袒任何一家</b> —— ' +
       dealStyleListText() + '。</li>' +

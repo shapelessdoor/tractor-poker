@@ -39,6 +39,8 @@ const css = fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8');
  '.think-num',
  '.kitty-strats', '.kstrat', '.kstrat .krec',
  '.settings-card select',
+ '.card.grp-start', '.hand .card.dragging', '.hand .card.drop-target',
+ '.hand .card[draggable="true"]',
  '.play-eval', '.pev-head', '.pev-mem', '.pev-list',
  '.pstrat', '.pstrat.best', '.pstrat.on', '.pstrat .prec'].forEach((sel) => {
   ok(css.indexOf(sel) !== -1, 'style.css 含 ' + sel);
@@ -78,7 +80,7 @@ function createDom(seed, extraSettings) {
       window.Math.random = lcg(seed);
       try {
         window.localStorage.setItem('ss-settings', JSON.stringify(Object.assign({
-          difficulty: 'easy', sortMode: 'smart', trickDisplayMs: 0,
+          difficulty: 'easy', trickDisplayMs: 0,
           partnerHuman: false, autoIntervalMs: 200, autoStrategy: 'follow',
           declareThinkMs: 0 // 跳过「定主思考」阶段，测试不必等倒计时
         }, extraSettings || {})));
@@ -200,8 +202,8 @@ function groupSnapshot(doc) {
   ok(snap.hint.indexOf('成对') !== -1 && snap.hint.indexOf('拖拉机') !== -1,
     '工具栏提示：' + snap.hint.trim());
 
-  /* ---------- 理牌方式（4 种）+ 发牌牌风 ---------- */
-  section('理牌方式 / 发牌牌风');
+  /* ---------- 理牌分组（常主 / 花色主 / 各花色辅牌）+ 发牌牌风 ---------- */
+  section('理牌分组 / 发牌牌风');
 
   // —— 发牌牌风设置 ——
   const dsSel = $('dealStyle');
@@ -256,11 +258,23 @@ function groupSnapshot(doc) {
   ok(JSON.parse(win.localStorage.getItem('ss-settings') || '{}').dealStyle === 'balanced',
     '牌风可改回「均衡」');
 
-  // —— 理牌方式 4 种 ——
-  const smSel = $('sortMode');
-  const smOpts = [...smSel.options].map((o) => o.value);
-  ok(smOpts.join(',') === 'suit,smart,group,rank', '理牌 4 个选项：' + smOpts.join(','));
-  ok(smSel.value === 'smart', '当前理牌方式 = 主牌优先');
+  // —— 理牌分组：常主组 → 花色主组 → 各花色辅牌组 ——
+  const DEFAULT_GROUPS = ['const', 'main', 'C', 'D', 'S', 'H'];
+  const sdSel = $('sortDir');
+  ok(!$('sortMode'), '旧的 #sortMode（4 种理牌方式）已移除');
+  ok(!!sdSel, '侧栏「设置」里有 #sortDir（组内顺序）下拉');
+  const sdOpts = sdSel ? [...sdSel.options].map((o) => o.value) : [];
+  ok(sdOpts.join(',') === 'desc,asc', '组内顺序只有 2 个选项：' + sdOpts.join(','));
+  ok(sdSel && [...sdSel.options].map((o) => o.textContent).join(',') === '从大到小,从小到大',
+    '设置里只提示「从大到小 / 从小到大」：' +
+    (sdSel ? [...sdSel.options].map((o) => o.textContent).join(' / ') : ''));
+  ok(sdSel && sdSel.value === 'desc', '默认组内顺序 = 从大到小');
+  ok(/常主组.*花色主组.*各花色辅牌组/.test(($('sortDir') || {}).parentElement.parentElement.textContent),
+    '设置里写明分组结构：常主组 → 花色主组 → 各花色辅牌组');
+
+  const handCards = () => [...doc.querySelectorAll('#hand0 .card')];
+  const grpSeq = () => handCards().map((c) => c.dataset.grp);
+  const blk = (a) => a.filter((g, i) => i === 0 || g !== a[i - 1]);
 
   // 同一花色点数的两张牌（= 一副里仅有的两张）必须相邻
   function splitPairs(d) {
@@ -274,55 +288,176 @@ function groupSnapshot(doc) {
     });
     return { n: cards.length, bad };
   }
-  async function setSort(mode) {
-    smSel.value = mode;
-    smSel.dispatchEvent(new win.Event('change', { bubbles: true }));
-    await sleep(20);
-  }
-  for (const mode of ['suit', 'smart', 'group', 'rank']) {
-    await setSort(mode);
-    const r = splitPairs(dom);
-    ok(r.n > 0 && r.bad.length === 0,
-      '理牌「' + mode + '」下同一对的两张始终相邻（共 ' + r.n + ' 张，散开的对：' +
-      (r.bad.join(',') || '无') + '）');
-  }
 
-  // 成对优先：拖拉机 → 对子 → 单张，块内主牌在前
-  await setSort('group');
-  {
-    const cards = [...doc.querySelectorAll('#hand0 .card')];
-    const kindOf = (c) => (c.classList.contains('is-tractor') ? 0
-      : (c.classList.contains('is-pair') ? 1 : 2));
-    const kinds = cards.map(kindOf);
-    let mono = true;
-    for (let i = 1; i < kinds.length; i++) if (kinds[i] < kinds[i - 1]) mono = false;
-    ok(mono, '成对优先：按「拖拉机 → 对子 → 单张」分块，实际 ' +
-      kinds.map((k) => ['拖', '对', '单'][k]).join(''));
-    ok(kinds.indexOf(0) !== -1 && kinds.indexOf(1) !== -1 && kinds.indexOf(2) !== -1,
-      '本手同时含拖拉机 / 对子 / 单张三类');
-    let trumpFirst = true;
-    let i = 0;
-    while (i < kinds.length) {
-      const k = kinds[i];
+  // 每张手牌都挂了分组键 + 可拖拽
+  ok(handCards().length > 0 && handCards().every((c) => c.dataset.grp && c.getAttribute('draggable') === 'true'),
+    '手牌每张都带 data-grp 且 draggable（共 ' + handCards().length + ' 张）');
+
+  // 默认分组顺序：常主 → 花色主 → ♣ ♦ ♠ ♥（按实际出现的组过滤）
+  const blocksDefault = blk(grpSeq());
+  const gi = (g) => DEFAULT_GROUPS.indexOf(g);
+  ok(blocksDefault[0] === 'const' &&
+     blocksDefault.every((g, i) => i === 0 || gi(g) > gi(blocksDefault[i - 1])),
+    '默认分组顺序 = ' + blocksDefault.join(' → '));
+  ok(blocksDefault.length >= 3, '本手至少分出 3 组（实际 ' + blocksDefault.length + ' 组）');
+
+  // 组首标记
+  const firstOfBlk = handCards().filter((c, i, a) => i === 0 || a[i - 1].dataset.grp !== c.dataset.grp);
+  const marked = handCards().filter((c) => c.classList.contains('grp-start'));
+  ok(marked.map((c) => c.dataset.cardId).join(',') === firstOfBlk.map((c) => c.dataset.cardId).join(','),
+    '每组第一张牌带 .grp-start（' + marked.length + ' / ' + firstOfBlk.length + '）');
+
+  // 组内方向：非「常主组」的组，点数必须单调
+  const RANK_V = { J: 11, Q: 12, K: 13, A: 14 };
+  const rankVal = (t) => (RANK_V[t] != null ? RANK_V[t] : parseInt(t, 10));
+  function dirOK(dir) {
+    const cs = handCards();
+    let good = true, checked = 0, i = 0;
+    while (i < cs.length) {
+      const g = cs[i].dataset.grp;
       let j = i;
-      while (j < kinds.length && kinds[j] === k) j++;
-      const flags = cards.slice(i, j).map((c) => c.classList.contains('is-trump'));
-      for (let t = 1; t < flags.length; t++) if (flags[t] && !flags[t - 1]) trumpFirst = false;
+      while (j < cs.length && cs[j].dataset.grp === g) j++;
+      if (g !== 'const') {
+        const v = cs.slice(i, j).map((c) => rankVal(c.querySelector('.rank').textContent));
+        for (let k = 1; k < v.length; k++) {
+          if (dir === 'desc' ? v[k] > v[k - 1] : v[k] < v[k - 1]) good = false;
+        }
+        checked++;
+      }
       i = j;
     }
-    ok(trumpFirst, '成对优先：每个块内主牌（.is-trump）都排在副牌前面');
+    return { good, checked };
+  }
+  ok(dirOK('desc').good, '默认「从大到小」：花色主组 / 各辅牌组内点数递减');
+
+  async function setDir(v) {
+    sdSel.value = v;
+    sdSel.dispatchEvent(new win.Event('change', { bubbles: true }));
+    await sleep(20);
   }
 
-  // 主牌优先：整手主牌都在副牌前面
-  await setSort('smart');
+  await setDir('asc');
+  const ascR = dirOK('asc');
+  ok(ascR.good && ascR.checked > 0,
+    '切到「从小到大」后组内点数递增（检查了 ' + ascR.checked + ' 组）');
+  ok(sdSel.value === 'asc', '设置控件显示 = 从小到大');
+  ok(JSON.parse(win.localStorage.getItem('ss-settings') || '{}').sortDir === 'asc',
+    '组内顺序写入 localStorage');
+  const dirToasts = [...doc.querySelectorAll('.toast')].map((t) => t.textContent).join(' | ');
+  ok(/组内顺序：从小到大/.test(dirToasts), '方向提示文案：' + dirToasts);
   {
-    const flags = [...doc.querySelectorAll('#hand0 .card')].map((c) => c.classList.contains('is-trump'));
-    let seenOff = false, okSmart = true;
-    flags.forEach((f) => { if (!f) seenOff = true; else if (seenOff) okSmart = false; });
-    ok(okSmart, '主牌优先：整手主牌都排在副牌前面');
+    const r = splitPairs(dom);
+    ok(r.n > 0 && r.bad.length === 0,
+      '「从小到大」下同一对的两张始终相邻（共 ' + r.n + ' 张，散开的对：' + (r.bad.join(',') || '无') + '）');
   }
-  await setSort('smart');   // 还原，后续用例维持原状
-  ok(smSel.value === 'smart', '理牌方式已还原为「主牌优先」');
+  // 组的先后不随方向改变
+  ok(blk(grpSeq()).join(',') === blocksDefault.join(','), '切换方向不改变分组先后');
+
+  await setDir('desc');
+  ok(sdSel.value === 'desc' && dirOK('desc').good, '可切回「从大到小」');
+
+  /* —— 鼠标拖动调换「组与组」的先后 —— */
+  const dragEv = (type) => new win.Event(type, { bubbles: true, cancelable: true });
+  function doDrag(srcId, dstId) {
+    const src = doc.querySelector('#hand0 .card[data-card-id="' + srcId + '"]');
+    const dst = doc.querySelector('#hand0 .card[data-card-id="' + dstId + '"]');
+    if (!src || !dst) return false;
+    src.dispatchEvent(dragEv('dragstart'));
+    dst.dispatchEvent(dragEv('dragover'));
+    dst.dispatchEvent(dragEv('drop'));
+    // 真实浏览器在 drop 之后才在源元素上派发 dragend（这里源节点已被重渲染替换）
+    $('handDock').dispatchEvent(dragEv('dragend'));
+    return true;
+  }
+
+  const beforeOrder = blk(grpSeq());
+  if (beforeOrder.length >= 2) {
+    const srcGrp = beforeOrder[0];
+    const dstGrp = beforeOrder[beforeOrder.length - 1];
+    const srcEl = handCards().find((c) => c.dataset.grp === srcGrp);
+    const dstEl = handCards().find((c) => c.dataset.grp === dstGrp);
+    ok(doDrag(srcEl.dataset.cardId, dstEl.dataset.cardId), '派发 dragstart → dragover → drop');
+
+    // 拖拽过程中要能看到「正在拖」和「落点」高亮，结束后必须清干净
+    const draggingN = doc.querySelectorAll('#handDock .card.dragging').length;
+    const targetN = doc.querySelectorAll('#handDock .card.drop-target').length;
+    ok(draggingN === 0 && targetN === 0,
+      '拖拽结束高亮已清理（dragging=' + draggingN + ', drop-target=' + targetN + '）');
+
+    const afterOrder = blk(grpSeq());
+    const expectOrder = (() => {
+      const o = beforeOrder.filter((g) => g !== srcGrp);
+      o.splice(o.indexOf(dstGrp), 0, srcGrp);
+      return o;
+    })();
+    ok(afterOrder.join(',') === expectOrder.join(','),
+      '把「' + srcGrp + '」拖到「' + dstGrp + '」→ 分组顺序 ' + afterOrder.join(' → ') +
+      '（期望 ' + expectOrder.join(' → ') + '）');
+    ok(afterOrder.indexOf(srcGrp) === afterOrder.indexOf(dstGrp) - 1,
+      '被拖的组现在紧挨在落点组之前');
+
+    const savedOrder = JSON.parse(win.localStorage.getItem('ss-settings') || '{}').groupOrder;
+    ok(Array.isArray(savedOrder) && savedOrder.length === 6 &&
+       savedOrder.slice().sort().join(',') === DEFAULT_GROUPS.slice().sort().join(','),
+      '拖动后仍是六组的完整排列：' + (Array.isArray(savedOrder) ? savedOrder.join(',') : savedOrder));
+    const dragToasts = [...doc.querySelectorAll('.toast')].map((t) => t.textContent).join(' | ');
+    ok(/分组顺序：/.test(dragToasts), '拖动提示新顺序：' + dragToasts);
+    {
+      const r = splitPairs(dom);
+      ok(r.bad.length === 0, '拖动分组后同一对的两张仍相邻（散开的对：' + (r.bad.join(',') || '无') + '）');
+    }
+    ok(dirOK('desc').good, '拖动分组后组内仍是「从大到小」');
+
+    // 在同一组内部拖动 → 分组顺序不变
+    const g0 = afterOrder[0];
+    const g0cards = handCards().filter((c) => c.dataset.grp === g0);
+    if (g0cards.length >= 2) {
+      doDrag(g0cards[0].dataset.cardId, g0cards[1].dataset.cardId);
+      await sleep(20);
+      ok(blk(grpSeq()).join(',') === afterOrder.join(','),
+        '在同一组内拖动不会改变分组顺序');
+    }
+
+    // 把最后一组拖到最前 → 顺序整体前移
+    const lastG = afterOrder[afterOrder.length - 1];
+    const firstG = afterOrder[0];
+    const lastEl = handCards().find((c) => c.dataset.grp === lastG);
+    const firstEl = handCards().find((c) => c.dataset.grp === firstG);
+    doDrag(lastEl.dataset.cardId, firstEl.dataset.cardId);
+    await sleep(20);
+    const moved = blk(grpSeq());
+    ok(moved[0] === lastG && moved.join(',') !== afterOrder.join(','),
+      '把最后一组「' + lastG + '」拖到最前：' + moved.join(' → '));
+  } else {
+    ok(false, '手牌至少分成 2 组才能测拖拽，实际 ' + beforeOrder.length);
+  }
+
+  // —— 重置分组 ——
+  ok(!!$('btnSortHand'), '工具栏有「重置分组」按钮');
+  ok(($('btnSortHand') || {}).textContent === '重置分组', '按钮文案 = 重置分组');
+  $('btnSortHand').click();
+  await sleep(30);
+  ok(blk(grpSeq()).join(',') === blocksDefault.join(','),
+    '点「重置分组」恢复默认顺序：' + blk(grpSeq()).join(' → '));
+  ok(JSON.parse(win.localStorage.getItem('ss-settings') || '{}').groupOrder.join(',') ===
+     DEFAULT_GROUPS.join(','),
+    '重置后 localStorage 组序 = 默认 ' + DEFAULT_GROUPS.join(','));
+  const resetToasts = [...doc.querySelectorAll('.toast')].map((t) => t.textContent).join(' | ');
+  ok(/已重置分组顺序/.test(resetToasts), '重置提示文案：' + resetToasts);
+  {
+    const r = splitPairs(dom);
+    ok(r.bad.length === 0, '重置分组后同一对的两张仍相邻');
+  }
+
+  // 用新设置重新开一页：组内顺序要能从 localStorage 读回来
+  const dAsc = createDom(31, { sortDir: 'asc' });
+  await waitMinHand(dAsc, 25);
+  const ascSel = dAsc.window.document.getElementById('sortDir');
+  ok(!!ascSel && ascSel.value === 'asc', '重开页面后组内顺序恢复为「从小到大」');
+  ok(dAsc.window.__errs.length === 0,
+    '新页面无运行时错误：' + JSON.stringify(dAsc.window.__errs));
+  dAsc.window.close();
+
 
   /* ---------- 侧栏：出完顺序块已删除 + 回顾空态 + 定主大图标（定主已确定） ---------- */
   section('侧栏改造：删出完顺序 / 回顾空态 / 定主大图标');
@@ -735,8 +870,8 @@ function groupSnapshot(doc) {
    '保底', '升级分档', '80~119', '只上台不升级', '每 40 分 +1',
    '拖拉机构成', '大王对+小王对', '小王对+主级牌对', '副2对+主花色A对',
    '成对 · 拖拉机提示', '常主2',
-   '理牌方式', '按花色', '主牌优先', '成对优先', '按点数',
-   '同一对的两张牌都始终相邻', '成对优先（先按「拖拉机 → 对子 → 单张」分块',
+   '理牌方式', '常主组', '花色主组', '各花色辅牌组', '组内顺序',
+   '从大到小', '从小到大', '重置分组', '同一对的两张牌都始终相邻', '每一对都不会被拆开',
    '发牌牌风', '下一局生效', '不偏袒任何一家',
    '均衡（完全随机发牌（默认））', '拖拉机多（成对与连对更多、更长）',
    '单牌为主（成对概率低、单张更多）',

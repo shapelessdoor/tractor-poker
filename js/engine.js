@@ -149,6 +149,23 @@
     return effectiveSuit(card, ctx) === TRUMP;
   }
 
+  // ------------------------------------------------------------------
+  // 理牌分组（唯一理牌策略：主 / 辅 严格分块）
+  // ------------------------------------------------------------------
+  // 分组键只有 6 个：
+  //   'const' —— 常主组：大小王 + 级数牌 + 常主2（永远是主牌）
+  //   'main'  —— 花色主组：已定主时的主花色普通牌
+  //   'C'/'D'/'S'/'H' —— 各花色辅牌组（先按花色区分，再按大小排列）
+  // 分组只回答「这张牌属于哪一组」；组内大小一律由 strength() 决定，
+  // 顺序（从大到小 / 从小到大）与组与组的先后由应用层控制。
+  var DEFAULT_GROUP_ORDER = ['const', 'main', 'C', 'D', 'S', 'H'];
+  function sortGroupOf(card, ctx) {
+    if (!card) return null;
+    if (card.joker || card.rank === 2 || isLevelCard(card, ctx.trumpRank)) return 'const';
+    if (ctx.trumpSuit && card.suit === ctx.trumpSuit) return 'main';
+    return card.suit; // 'C' | 'D' | 'S' | 'H'
+  }
+
   // 在“去掉级牌、且不含常主2”后的自然序中的下标 0..10（joker/级牌/2 不参与）
   function natRankIndex(rank, trumpRank) {
     var list = ORDER_RANKS.filter(function (r) { return r !== trumpRank; });
@@ -1907,6 +1924,8 @@
     isLevelCard: isLevelCard,
     effectiveSuit: effectiveSuit,
     isTrump: isTrump,
+    sortGroupOf: sortGroupOf,
+    DEFAULT_GROUP_ORDER: DEFAULT_GROUP_ORDER,
     natRankIndex: natRankIndex,
     strength: strength,
     identical: identical,

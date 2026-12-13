@@ -144,6 +144,15 @@
           </select>
         </label>
         <div class="settings-tip" id="dealStyleTip">与不启用牌风时完全一致：四家机会均等。</div>
+
+        <label class="ctl-row">
+          <span>组内顺序</span>
+          <select id="sortDir" title="每个分组内部，牌按从大到小还是从小到大排列">
+            <option value="desc" selected>从大到小</option>
+            <option value="asc">从小到大</option>
+          </select>
+        </label>
+        <div class="settings-tip">手牌固定分为 <b>常主组 → 花色主组 → 各花色辅牌组</b>；<b>用鼠标拖动手牌</b>即可调换组的先后，这里只决定<b>组内</b>牌的大小方向。</div>
       </div>
     </aside>
   </main>
@@ -153,17 +162,8 @@
     <div class="hand-toolbar">
       <div class="my-info" id="myInfo"></div>
       <div class="hand-tools">
-        <span class="grp-hint" id="grpHint" title="理牌分组提示：琥珀色=成对，紫色=拖拉机"></span>
-        <label class="ctl">
-          <span>理牌</span>
-          <select id="sortMode">
-            <option value="suit" selected>按花色</option>
-            <option value="smart">主牌优先</option>
-            <option value="group">成对优先</option>
-            <option value="rank">按点数</option>
-          </select>
-        </label>
-        <button class="btn btn-ghost" id="btnSortHand" title="重新整理手牌">自动理牌</button>
+        <span class="grp-hint" id="grpHint" title="理牌分组提示：琥珀色=成对，紫色=拖拉机；用鼠标拖动手牌即可调换组的先后"></span>
+        <button class="btn btn-ghost" id="btnSortHand" title="把手牌分组恢复成默认顺序：常主 → 花色主 → ♣ → ♦ → ♠ → ♥">重置分组</button>
 
         <span class="auto-tools">
           <button class="btn btn-ghost" id="btnAuto" title="自动托管：由程序按所选策略自动出牌">🤖 托管</button>

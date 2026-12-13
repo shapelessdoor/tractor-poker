@@ -966,4 +966,155 @@ console.log('坐庄轮转 OK');
     ' · 常主集中 ' + bTru.toFixed(0) + '→' + sTru.toFixed(0) + '）');
 })();
 
+// ---- 理牌分组：常主组 / 花色主组 / 各花色辅牌组 ----
+var GC5 = { trumpRank: 5, trumpSuit: 'S' };   // 级牌5、主花色黑桃
+var GNT = { trumpRank: 5, trumpSuit: null };  // 无主
+
+assert(typeof E.sortGroupOf === 'function', '导出 sortGroupOf');
+assert(E.DEFAULT_GROUP_ORDER.join(',') === 'const,main,C,D,S,H',
+  '默认分组顺序 = ' + E.DEFAULT_GROUP_ORDER.join(','));
+
+// 常主组：大小王 / 级数牌 / 常主2 —— 不论花色、不论有没有主花色
+assert(E.sortGroupOf(joker('BJ'), GC5) === 'const', '大王 → 常主组');
+assert(E.sortGroupOf(joker('SJ'), GNT) === 'const', '小王 → 常主组（无主局同样）');
+assert(E.sortGroupOf(card('S', 5), GC5) === 'const', '主花色级牌 → 常主组');
+assert(E.sortGroupOf(card('H', 5), GC5) === 'const', '副花色级牌 → 常主组');
+assert(E.sortGroupOf(card('C', 5), GNT) === 'const', '无主局级牌 → 常主组');
+assert(E.sortGroupOf(card('S', 2), GC5) === 'const', '主2 → 常主组');
+assert(E.sortGroupOf(card('C', 2), GC5) === 'const', '副2 → 常主组');
+assert(E.sortGroupOf(card('H', 2), GNT) === 'const', '无主局 2 仍是常主组');
+
+// 花色主组：只有「已定主 + 主花色 + 普通牌」才进
+assert(E.sortGroupOf(card('S', 14), GC5) === 'main', '主花色A → 花色主组');
+assert(E.sortGroupOf(card('S', 9), GC5) === 'main', '主花色9 → 花色主组');
+// 优先级：常主 先于 花色主 —— 主花色的级牌/2 仍归常主组
+assert(E.sortGroupOf(card('S', 5), GC5) !== 'main', '主花色级牌不进花色主组（先判常主）');
+assert(E.sortGroupOf(card('S', 2), GC5) !== 'main', '主2 不进花色主组（先判常主）');
+// 无主局没有「花色主组」
+assert(E.sortGroupOf(card('S', 14), GNT) === 'S', '无主局 ♠A → ♠辅牌组');
+
+// 各花色辅牌组：先按花色区分
+assert(E.sortGroupOf(card('C', 14), GC5) === 'C', '♣A → ♣辅牌组');
+assert(E.sortGroupOf(card('C', 3), GC5) === 'C', '♣3 → ♣辅牌组（同花色同组）');
+assert(E.sortGroupOf(card('D', 3), GC5) === 'D', '♦3 → ♦辅牌组');
+assert(E.sortGroupOf(card('H', 9), GC5) === 'H', '♥9 → ♥辅牌组');
+assert(E.sortGroupOf(card('H', 9), GNT) === 'H', '无主局 ♥9 → ♥辅牌组');
+assert(E.sortGroupOf(null, GC5) === null, 'null → null');
+console.log('理牌分组键 OK');
+
+// 整副牌按应用层同一套比较器排序后的性质
+function sortLikeApp(hand, ctx, order, dir) {
+  var pos = {};
+  order.forEach(function (k, i) { if (pos[k] == null) pos[k] = i; });
+  var d = dir === 'asc' ? 1 : -1; // asc: 小 → 大；desc: 大 → 小
+  return hand.slice().sort(function (a, b) {
+    var oa = pos[E.sortGroupOf(a, ctx)];
+    var ob = pos[E.sortGroupOf(b, ctx)];
+    if (oa == null) oa = 99;
+    if (ob == null) ob = 99;
+    if (oa !== ob) return oa - ob;
+    return (E.strength(a, ctx) - E.strength(b, ctx)) * d || (E.typeKey(a) - E.typeKey(b));
+  });
+}
+
+function blocksOf(hand, ctx) {
+  var out = [], prev = null;
+  hand.forEach(function (c) {
+    var k = E.sortGroupOf(c, ctx);
+    if (k !== prev) { out.push(k); prev = k; }
+  });
+  return out;
+}
+
+function pairPositions(hand) {
+  var pos = {}, i;
+  for (i = 0; i < hand.length; i++) {
+    var k = hand[i].joker ? hand[i].joker : hand[i].suit + hand[i].rank;
+    (pos[k] = pos[k] || []).push(i);
+  }
+  var split = [];
+  Object.keys(pos).forEach(function (k) {
+    if (pos[k].length === 2 && Math.abs(pos[k][0] - pos[k][1]) !== 1) split.push(k);
+  });
+  return split;
+}
+
+function withinBlocksSorted(hand, ctx, dir) {
+  var i = 0, okAll = true;
+  while (i < hand.length) {
+    var g = E.sortGroupOf(hand[i], ctx), j = i;
+    while (j < hand.length && E.sortGroupOf(hand[j], ctx) === g) j++;
+    for (var t = i + 1; t < j; t++) {
+      var d = E.strength(hand[t], ctx) - E.strength(hand[t - 1], ctx);
+      if (dir === 'asc' ? d < 0 : d > 0) okAll = false;
+    }
+    i = j;
+  }
+  return okAll;
+}
+
+var DECK = E.buildDeck();
+assert(DECK.length === 108, '整副 108 张, got ' + DECK.length);
+
+var ORDERS = [
+  E.DEFAULT_GROUP_ORDER.slice(),
+  ['H', 'S', 'D', 'C', 'main', 'const'],       // 用户拖出来的自定义顺序
+  ['main', 'const', 'H', 'C', 'S', 'D'],
+  ['const', 'H', 'main', 'S', 'C', 'D']
+];
+
+ORDERS.forEach(function (order, oi) {
+  ['desc', 'asc'].forEach(function (dir) {
+    var sorted = sortLikeApp(shuffleDeck(oi * 31 + 7), GC5, order, dir);
+    var blocks = blocksOf(sorted, GC5);
+
+    // 1) 分组块连续且不重复，出现顺序 = order 的子序列
+    var uniq = blocks.slice();
+    assert(uniq.length === new Set(uniq).size, 'order' + oi + '/' + dir + '：每个组只出现一次');
+    var expect = order.filter(function (k) { return uniq.indexOf(k) !== -1; });
+    assert(uniq.join(',') === expect.join(','),
+      'order' + oi + '/' + dir + '：分块顺序 = ' + uniq.join(',') + '，应为 ' + expect.join(','));
+
+    // 2) 组内方向正确
+    assert(withinBlocksSorted(sorted, GC5, dir),
+      'order' + oi + '/' + dir + '：组内' + (dir === 'asc' ? '从小到大' : '从大到小') + '单调');
+
+    // 3) 成对的两张永远相邻
+    var sp = pairPositions(sorted);
+    assert(sp.length === 0,
+      'order' + oi + '/' + dir + '：成对相邻，散开的对 = ' + (sp.join(',') || '无'));
+
+    // 4) 分组键覆盖：108 张里没有落不进任何组的牌
+    var allKnown = sorted.every(function (c) {
+      var k = E.sortGroupOf(c, GC5);
+      return k && order.indexOf(k) !== -1;
+    });
+    assert(allKnown, 'order' + oi + '/' + dir + '：每张牌都有分组');
+  });
+});
+
+// 无主局（没有花色主组）同样成立
+(function () {
+  var sorted = sortLikeApp(shuffleDeck(4242), GNT, E.DEFAULT_GROUP_ORDER.slice(), 'desc');
+  var blocks = blocksOf(sorted, GNT);
+  assert(blocks.indexOf('main') === -1, '无主局不出现花色主组：' + blocks.join(','));
+  assert(pairPositions(sorted).length === 0, '无主局成对相邻');
+})();
+
+// 25 张小样本（真实手牌规模）也逐一手验
+for (var hi = 0; hi < 200; hi++) {
+  var hand25 = shuffleDeck(1000 + hi).slice(0, 25);
+  ['desc', 'asc'].forEach(function (dir) {
+    var s25 = sortLikeApp(hand25, GC5, E.DEFAULT_GROUP_ORDER.slice(), dir);
+    assert(pairPositions(s25).length === 0, '手牌样本 ' + hi + '/' + dir + ' 成对相邻');
+    assert(withinBlocksSorted(s25, GC5, dir), '手牌样本 ' + hi + '/' + dir + ' 组内有序');
+  });
+}
+
+function shuffleDeck(seed) {
+  return E.shuffle(DECK, seeded(seed));
+}
+
+console.log('理牌分组排序 OK（' + ORDERS.length + ' 种组序 × 2 方向 · 整副 108 张 + 200 手样本）');
+
 console.log('\nALL RULE UNIT TESTS PASSED');
