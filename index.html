@@ -26,7 +26,7 @@
         </select>
       </label>
 
-      <label class="ctl">
+      <label class="ctl" id="ctlPartner">
         <span>对家</span>
         <select id="partnerBot">
           <option value="bot" selected>机器人搭档</option>
@@ -37,6 +37,7 @@
       <button id="btnRestart" class="btn btn-ghost" title="重新开始一局">重新开始</button>
       <button id="btnRules" class="btn btn-ghost" title="游戏规则">规则</button>
       <button id="btnScore" class="btn btn-ghost" title="得分统计">统计</button>
+      <button id="btnOnline" class="btn btn-ghost" title="开一个房间，和朋友联网打双升（吉庆房间名开桌，真人 / 机器人都行）">🌐 在线多人</button>
     </div>
   </header>
 
@@ -47,14 +48,42 @@
     <span class="chip" id="chipLevel">级牌：2</span>
     <span class="chip" id="chipDefending">坐庄：--</span>
     <span class="chip" id="chipPhase">准备中</span>
+    <span class="chip net-chip off" id="chipRoom" title="在线房间状态"></span>
     <span class="chip chip-turn" id="chipTurn"></span>
     <span class="chip chip-auto" id="chipAuto"></span>
-    <button class="chip chip-btn" id="chipRecent" title="查看前面几轮各方的出牌情况（默认 2 轮，可在弹窗里改）">前几轮出牌 · <b id="recentN">2 轮</b></button>
     <button class="chip chip-btn" id="chipCounter" title="记牌：查看 108 张牌的出牌情况">记牌 · 已出 <b id="playedCount">0</b>/108</button>
   </div>
 
-  <!-- 牌桌 + 侧栏 -->
+  <!-- 主体：左（状态 / 记牌）· 中（牌桌）· 右（设置 / 回顾） -->
   <main class="board">
+    <!-- ============ 左栏：状态类 + 记牌类 ============ -->
+    <aside class="side-panel side-left" id="sidePanel">
+      <!-- 当前定主（大图标展示块） -->
+      <div class="trump-card" id="trumpCard"></div>
+
+      <div class="score-card">
+        <div class="score-title">本局得分</div>
+        <div class="score-row"><span class="team team-a">我方</span><b id="scoreA">0</b></div>
+        <div class="score-cards" id="scoreCardsA"></div>
+        <div class="score-row"><span class="team team-b">对方</span><b id="scoreB">0</b></div>
+        <div class="score-cards" id="scoreCardsB"></div>
+        <div class="score-sub" id="scoreSub"></div>
+      </div>
+
+      <div class="counter-card">
+        <div class="score-title">记牌</div>
+        <div class="counter-sub" id="counterSub">已出 0 / 108</div>
+        <button class="btn btn-primary" id="btnCounter" style="width:100%;margin-top:8px">打开记牌器</button>
+      </div>
+
+      <!-- 同房看客（在线才有；**在座真人与看客都看得到**，单机隐藏） -->
+      <div class="counter-card spec-card" id="specCard" hidden>
+        <div class="score-title">👥 同房看客 <span class="sb-count" id="specCount"></span></div>
+        <div class="spec-row" id="specList"></div>
+      </div>
+    </aside>
+
+    <!-- ============ 中栏：牌桌 ============ -->
     <section class="table-wrap">
       <div class="table" id="table">
         <!-- 顶部：对家 -->
@@ -63,13 +92,13 @@
           <div class="seat-hand-back"></div>
         </div>
 
-        <!-- 左：下家 -->
+        <!-- 左：上家 -->
         <div class="seat seat-left" id="seat3">
           <div class="seat-info"></div>
           <div class="seat-hand-back vertical"></div>
         </div>
 
-        <!-- 右：上家 -->
+        <!-- 右：下家 -->
         <div class="seat seat-right" id="seat1">
           <div class="seat-info"></div>
           <div class="seat-hand-back vertical"></div>
@@ -94,44 +123,23 @@
       </div>
     </section>
 
-    <!-- 侧栏：定主 + 本局得分 + 回顾 + 记牌 + 设置 -->
-    <aside class="side-panel" id="sidePanel">
-      <!-- 当前定主（大图标展示块） -->
-      <div class="trump-card" id="trumpCard"></div>
-
-      <div class="score-card">
-        <div class="score-title">本局得分</div>
-        <div class="score-row"><span class="team team-a">我方</span><b id="scoreA">0</b></div>
-        <div class="score-cards" id="scoreCardsA"></div>
-        <div class="score-row"><span class="team team-b">对方</span><b id="scoreB">0</b></div>
-        <div class="score-cards" id="scoreCardsB"></div>
-        <div class="score-sub" id="scoreSub"></div>
-      </div>
-
-      <!-- 回顾：所有已结束的局 -->
-      <div class="replay-card" id="replayCard"></div>
-
-      <div class="counter-card">
-        <div class="score-title">记牌</div>
-        <div class="counter-sub" id="counterSub">已出 0 / 108</div>
-        <button class="btn btn-primary" id="btnCounter" style="width:100%;margin-top:8px">打开记牌器</button>
-      </div>
-
+    <!-- ============ 右栏：设置类 + 回顾类（含「前几轮出牌」） ============ -->
+    <aside class="side-panel side-right" id="sidePanelRight">
       <div class="settings-card">
         <div class="score-title">设置</div>
-        <label class="ctl-row">
+        <label class="ctl-row" id="ctlTrick">
           <span>每轮展示</span>
           <input type="number" id="trickDelay" min="0" max="10000" step="250" value="2000" />
           <span class="unit">毫秒</span>
         </label>
-        <div class="settings-tip">全部出完牌后，先展示本轮出牌再进入下一轮。</div>
+        <div class="settings-tip" id="tipTrick">全部出完牌后，先展示本轮出牌再进入下一轮。</div>
 
-        <label class="ctl-row">
+        <label class="ctl-row" id="ctlThink">
           <span>定主思考</span>
           <input type="number" id="declareThink" min="0" max="60000" step="1000" value="15000" />
           <span class="unit">毫秒</span>
         </label>
-        <div class="settings-tip">每局<b>定主前</b>的思考阶段时长（默认 15 秒），倒计时结束才进入定主；填 <b>0</b> 可跳过。</div>
+        <div class="settings-tip" id="tipThink">每局<b>定主前</b>的思考阶段时长（默认 15 秒），倒计时结束才进入定主；填 <b>0</b> 可跳过。</div>
 
         <label class="ctl-row">
           <span>发牌牌风</span>
@@ -153,6 +161,13 @@
           </select>
         </label>
         <div class="settings-tip">手牌固定分为 <b>常主组 → 花色主组 → 各花色辅牌组</b>；<b>用鼠标拖动手牌</b>即可调换组的先后，这里只决定<b>组内</b>牌的大小方向。</div>
+      </div>
+
+      <!-- 回顾类：前几轮出牌（本局进行中随时回看） + 所有已结束的局 -->
+      <div class="replay-card">
+        <button class="recent-btn" id="chipRecent"
+                title="查看前面几轮各方的出牌情况（默认 2 轮，可在弹窗里改）">⏱ 前几轮出牌 · <b id="recentN">2 轮</b></button>
+        <div class="rp-rounds" id="replayCard"></div>
       </div>
     </aside>
   </main>
@@ -187,6 +202,17 @@
     <div class="hand-row" id="handRow2" hidden>
       <span class="hand-label" id="handLabel2">对家</span>
       <div class="hand" id="hand2"></div>
+    </div>
+
+    <!-- 看客：四家手牌已在牌桌上全明，这里看底牌与看客名单 -->
+    <div class="spec-panel" id="specPanel" hidden>
+      <div class="spec-head">👁 <b>看客视角</b> · 房间 <b id="specRoom">----</b>
+        · 你没有手牌，但<b>四家手牌与底牌都是明的</b></div>
+      <div class="spec-block">
+        <div class="spec-block-head"><b>🃏 底牌</b><span class="sb-count" id="specKittyCount"></span></div>
+        <div class="spec-kitty seat-hand-face" id="specKitty"></div>
+      </div>
+      <div id="specHands"></div>
     </div>
 
     <div class="play-eval" id="playEval" hidden></div>
@@ -281,8 +307,53 @@
     </div>
   </div>
 
+  <!-- 模态：在线多人（开桌 / 加入） -->
+  <div class="modal hidden" id="modalOnline">
+    <div class="modal-card">
+      <div class="modal-head"><h2>🌐 在线多人</h2><button class="close" data-close="modalOnline">×</button></div>
+      <div class="modal-body">
+        <div class="online-forms">
+          <div class="online-form">
+            <h3>1 · 开一个新桌</h3>
+            <input id="myName" type="text" placeholder="你的昵称（留空自动取个文雅名）" maxlength="12" />
+            <button class="btn btn-primary" id="btnCreateRoom" style="width:100%">开桌 · 拿到吉庆房间名</button>
+            <p class="settings-tip">房间名是<b>两个吉庆字</b>（如「吉祥」「如意」），发给朋友即可同桌；不够 4 人时，坐<b>东</b>的人可以把空位设成<b>机器人</b>（三缺一 / 二缺二）。</p>
+          </div>
+          <div class="online-form">
+            <h3>2 · 用房间名加入</h3>
+            <input id="joinCode" class="code-input" type="text" placeholder="吉祥" maxlength="2" />
+            <button class="btn btn-accent" id="btnJoinRoom" style="width:100%">加入房间</button>
+            <p class="settings-tip">也可以直接打开 <b>?room=吉祥</b> 链接进房。</p>
+          </div>
+        </div>
+        <div class="net-err" id="onlineErr"></div>
+        <div class="room-list" id="roomList"></div>
+        <div class="online-note">
+          <b>规则不变</b>：定主资格、定主顺序与压制规则、抠底、升级分档全部与单机一致。
+          <br /><b>座位 = 方位</b>：东 / 北 / 西 / 南，出牌永远<b>逆时针</b>，你自己的座位永远在屏幕<b>下方</b>，下一家（<b>下家</b>）在<b>右边</b>，上一家（<b>上家</b>）在<b>左边</b>。
+          <br /><b>超过 4 人</b>自动成为<b>看客</b>：能看<b>所有人的手牌和底牌</b>，但不能操作。
+          <br /><b>回顾服务端持久化</b>：每一局的出牌 / 得分 / 扣底都存在服务器上，刷新、换设备都还在。
+          <br />通信走 <b>SSE + POST</b>，<b>零 npm 依赖</b>，<b>单机模式照常可用</b>。
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close="modalOnline">先不联网</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 模态：落座大厅（东南西北四方 + 看客） -->
+  <div class="modal hidden" id="modalLobby">
+    <div class="modal-card">
+      <div class="modal-head"><h2>🪑 落座大厅</h2><button class="close" data-close="modalLobby">×</button></div>
+      <div class="modal-body" id="lobbyBody"></div>
+    </div>
+  </div>
+
   <script src="js/engine.js"></script>
   <script src="js/bots.js"></script>
+  <script src="js/naming.js"></script>
+  <script src="js/net.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

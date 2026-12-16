@@ -22,6 +22,14 @@
   --radius: 14px;
   --card-w: 56px;
   --card-h: 80px;
+  /* ---- 三栏布局的栏宽（左状态/记牌 · 右设置/回顾）----
+   * 全站只在这里定义一次，.board 的三列、牌桌可用宽度都由它们推导，
+   * 于是「两侧栏 + 间隙 + 内边距 + 牌桌」永远刚好填满视口，不会互相压盖。 */
+  --panel-l: clamp(196px, 15vw, 340px);
+  --panel-r: clamp(226px, 18vw, 392px);
+  --board-gap: clamp(8px, 1vw, 18px);
+  --board-pad: clamp(8px, 1vw, 18px);
+  --table-w: calc(100vw - var(--panel-l) - var(--panel-r) - 2 * var(--board-gap) - 2 * var(--board-pad));
   font-synthesis: none;
 }
 
@@ -98,14 +106,26 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .chip-auto { color: #7c3aed; border-color: #7c3aed; font-weight: 700; }
 .chip-auto:empty { display: none; }
 
-/* ---------------- Board / Table ---------------- */
+/* ---------------- Board / Table ----------------
+ * 三栏布局：左（状态 / 记牌） · 中（牌桌） · 右（设置 / 回顾）
+ *   · 两侧栏宽用 clamp() 随视口伸缩：窄屏自动收窄、宽屏自动放宽，上限封顶，
+ *     不会因为屏幕特别宽就把面板拉成一条空荡荡的长条；
+ *   · 中间牌桌 minmax(0,1fr) 永远吃掉剩余空间，两侧再宽也挤不扁牌桌；
+ *   · 三栏各自独立滚动（overflow-y:auto），内容再多也只在自己栏内滚，
+ *     绝不互相压盖 —— 高分屏 / 低分辨率都一样。
+ */
 .board {
   flex: 1 1 auto; min-height: 0;
-  display: flex; gap: 14px; padding: 12px 14px;
+  display: grid;
+  grid-template-columns: var(--panel-l) minmax(0, 1fr) var(--panel-r);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--board-gap);
+  padding: 12px var(--board-pad);
+  overflow: hidden;
 }
-.table-wrap { flex: 1 1 auto; min-width: 0; display: flex; }
+.table-wrap { min-width: 0; min-height: 0; display: flex; overflow: hidden; }
 .table {
-  position: relative; width: 100%; height: 100%; min-height: 300px;
+  position: relative; width: 100%; height: 100%; min-height: 220px;
   background: radial-gradient(120% 120% at 50% 0%, var(--felt) 0%, var(--felt-2) 100%);
   border-radius: 22px;
   box-shadow: var(--shadow);
@@ -121,7 +141,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 
 .seat-info {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center;
-  max-width: 230px;
+  max-width: 206px;
   background: rgba(255,255,255,0.94); border-radius: 14px; padding: 4px 10px;
   box-shadow: var(--shadow-sm); font-size: 12px; font-weight: 600; color: var(--ink);
   white-space: nowrap;
@@ -137,6 +157,10 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 /* 定主徽章：显示「谁定主 + 用哪几张牌」 */
 .badge-liang { background: var(--green); color: #fff; letter-spacing: .2px; }
 .badge-turn { background: var(--brand); color: #fff; animation: pulse 1.1s infinite; }
+/* 真人退出房间 → 机器人接管中 */
+.absent-tag { background: #f59e0b; color: #fff; letter-spacing: .2px; }
+/* 座位上坐的是机器人（机器人也用「二字文雅词」取名，靠名字分不出人机） */
+.bot-tag { background: #6d28d9; color: #fff; letter-spacing: .2px; }
 
 @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:0.55;} }
 
@@ -152,7 +176,17 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 
 /* ---------------- Center / trick ---------------- */
 .center { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
-.trick-area { position: relative; width: min(440px, 62%); height: 250px; }
+/* 牌桌中央的出牌区：
+ *   · 宽度 = min(上限, 牌桌可用宽 - 两侧座位名牌预留的 480px) ——
+ *     480 = 2×名牌 206 + 2×贴边 10 + 2×呼吸 24，所以左右两家的名牌与
+ *     中央出牌卡**永远不叠在一起，至少留 24px 空隙**，无论视口多宽；
+ *   · 高度按**牌桌自身高度**的百分比伸缩（42%），而不是按视口高度 ——
+ *     矮屏自动收矮，上下两家的牌背不会被中央出牌卡压住。 */
+.trick-area {
+  position: relative;
+  width: clamp(250px, calc(var(--table-w) - 480px), 480px);
+  height: clamp(150px, 42%, 300px);
+}
 .trick-slot { position: absolute; display: flex; gap: 3px; flex-wrap: wrap; justify-content: center; max-width: 180px; border-radius: 10px; padding: 2px; transition: box-shadow 0.2s ease; }
 .slot-top { top: 0; left: 50%; transform: translateX(-50%); }
 .slot-bottom { bottom: 0; left: 50%; transform: translateX(-50%); }
@@ -366,11 +400,15 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .pstrat.on b { color: var(--brand); }
 .pstrat:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 
-/* ---------------- Side panel ---------------- */
+/* ---------------- Side panels（左：状态 / 记牌 · 右：设置 / 回顾） ----------------
+ * 两栏都只在自己栏内滚动（min-height:0 + overflow-y:auto），
+ * 内容再多也不会把中间的牌桌挤走、更不会盖到别的栏上。 */
 .side-panel {
-  flex: 0 0 210px; width: 210px;
+  min-width: 0; min-height: 0;
   display: flex; flex-direction: column; gap: 10px;
-  overflow-y: auto;
+  overflow-y: auto; overflow-x: hidden;
+  padding-right: 2px;
+  scrollbar-width: thin;
 }
 .score-card, .trump-card, .replay-card, .settings-card, .counter-card {
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
@@ -456,6 +494,17 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   grid-area: go; align-self: center; font-size: 10.5px; font-weight: 700;
   color: var(--brand); border: 1px solid currentColor; border-radius: 5px; padding: 2px 7px;
 }
+/* 回顾类顶部的「前几轮出牌」入口（从状态条搬到了右栏回顾区） */
+.recent-btn {
+  display: block; width: 100%; text-align: center; cursor: pointer;
+  font-family: inherit; font-size: 12.5px; font-weight: 700;
+  color: var(--brand); background: #eff6ff;
+  border: 1px solid var(--brand); border-radius: 10px;
+  padding: 6px 10px; margin-bottom: 8px;
+}
+.recent-btn b { color: var(--brand); }
+.recent-btn:hover { background: #dbeafe; }
+.rp-rounds { position: relative; }
 
 .settings-card .ctl-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-soft); margin: 4px 0; }
 .settings-card input { width: 74px; font-size: 12px; padding: 4px 6px; border-radius: 8px; border: 1px solid var(--line); font-family: inherit; }
@@ -481,7 +530,30 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .modal-head .hint { font-size: 12px; color: var(--ink-soft); }
 .modal-head .close { font-size: 24px; line-height: 1; color: var(--ink-soft); padding: 0 6px; }
 .modal-body { padding: 16px 18px; overflow-y: auto; font-size: 14px; line-height: 1.65; }
+/* 明确把弹窗内容区做成「撑满卡片 + 可滚动」：卡片一到 88vh 就封顶，
+   内容区 flex:1 + min-height:0 接管剩下的高度 → 内容再高也只在弹窗内滚，
+   标题与关闭按钮永远不会被顶出屏幕。 */
+.modal-card > .modal-body { flex: 1 1 auto; min-height: 0; }
 .modal-foot { display: flex; gap: 10px; justify-content: flex-end; padding: 12px 18px; border-top: 1px solid var(--line); }
+
+/* ---------------- 滚动条要看得见 ----------------
+ * 部分系统 / 主题默认**隐藏滚动条**，用户就不知道这块还能滚。
+ * Firefox 走 scrollbar-width / scrollbar-color，WebKit 系走 ::-webkit-scrollbar。 */
+.modal-body, .replay-list, .side-panel, .kitty-hand {
+  scrollbar-width: thin;
+  scrollbar-color: #b9c4d2 transparent;
+}
+.modal-body::-webkit-scrollbar, .replay-list::-webkit-scrollbar,
+.side-panel::-webkit-scrollbar, .kitty-hand::-webkit-scrollbar { width: 10px; height: 10px; }
+.modal-body::-webkit-scrollbar-thumb, .replay-list::-webkit-scrollbar-thumb,
+.side-panel::-webkit-scrollbar-thumb, .kitty-hand::-webkit-scrollbar-thumb {
+  background: #b9c4d2; border-radius: 999px;
+}
+.modal-body::-webkit-scrollbar-thumb:hover, .replay-list::-webkit-scrollbar-thumb:hover,
+.side-panel::-webkit-scrollbar-thumb:hover, .kitty-hand::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+.modal-body::-webkit-scrollbar-track, .replay-list::-webkit-scrollbar-track { background: transparent; }
 
 .declare-opts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 .declare-opts .btn { font-size: 14px; line-height: 1.35; text-align: center; }
@@ -589,12 +661,26 @@ table.score-table th { color: var(--ink-soft); font-weight: 600; }
 }
 .trick-head b { color: var(--brand); }
 .trick-score { margin-left: auto; color: var(--ink-soft); font-weight: 600; }
-.trick-plays { display: flex; flex-direction: column; }
-.replay-play { display: flex; align-items: center; gap: 10px; padding: 5px 12px; border-top: 1px dashed var(--line); }
-.replay-play:first-child { border-top: none; }
+/* 每轮出牌：**两行 × 每行两家**，格子的阅读顺序 = 出牌顺序
+ * （第一行 ①②，第二行 ③④：从左到右、从上到下，正好是这一轮四家出牌的先后） */
+.trick-plays { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.replay-play {
+  display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+  border-top: 1px dashed var(--line); min-width: 0;
+}
+.replay-play:nth-child(-n + 2) { border-top: none; }   /* 第一行两家不加上边线 */
+.replay-play:nth-child(odd) { border-right: 1px dashed var(--line); }
 .replay-play.win { background: rgba(245,158,11,0.10); }
-.rp-seat { flex: 0 0 52px; font-size: 12.5px; font-weight: 700; color: var(--ink-soft); }
+/* 出牌顺序徽章：① ② ③ ④（就是这一轮里四家出牌的先后） */
+.rp-order {
+  flex: 0 0 auto; width: 18px; height: 18px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 800; color: #fff; background: var(--ink-soft);
+}
+.replay-play.win .rp-order { background: var(--accent); }
+.rp-seat { flex: 0 0 auto; min-width: 42px; font-size: 12.5px; font-weight: 700; color: var(--ink-soft); }
 .replay-play.win .rp-seat { color: var(--accent); }
+.trick-order { font-size: 11px; font-weight: 600; color: var(--ink-soft); }
 .rp-cards { display: flex; gap: 4px; flex-wrap: wrap; }
 .rp-cards .card { width: 38px; height: 54px; padding: 3px 4px; border-radius: 6px; }
 .rp-cards .card.trick-card { transform: none; }
@@ -613,7 +699,17 @@ table.score-table th { color: var(--ink-soft); font-weight: 600; }
 .recent-label { font-size: 12.5px; font-weight: 700; color: var(--ink-soft); }
 .recent-tools .btn { padding: 4px 10px; font-size: 12.5px; border-radius: 999px; }
 .recent-tip { margin-left: auto; font-size: 12px; color: var(--ink-soft); }
-#recentBody .replay-list { max-height: 52vh; overflow: auto; padding-right: 2px; }
+/* 「前几轮出牌」的轮次列表 —— 这个弹窗里唯一真正需要滚动的地方。
+ *
+ * 关键坑：.trick-block 自带 overflow:hidden，作为**弹性子项**时它的
+ * min-height:auto 会退化成 0 —— 列表一旦设了 max-height，超出的轮次块
+ * 会被**压扁裁掉**而不是溢出，于是 scrollHeight == clientHeight：
+ * 滚动条永远不出现、鼠标滚轮也无从滚起（这就是「弹窗滚不动」的原因）。
+ *
+ * 给每个轮次块 flex:none 保持自然高度，列表才真正溢出 → 滚轮 / 滚动条都能用；
+ * 同时把列表放大到 62vh，尽量少留底部空白（再高就交给 .modal-body 自己滚）。 */
+.replay-list > * { flex: none; }
+#recentBody .replay-list { max-height: 62vh; overflow: auto; padding-right: 4px; }
 #recentBody .rules-note { margin-top: 10px; }
 
 /* ---------------- Toast ---------------- */
@@ -625,24 +721,304 @@ table.score-table th { color: var(--ink-soft); font-weight: 600; }
 }
 @keyframes toastIn { from { opacity: 0; transform: translate(-50%, -8px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
-/* ---------------- Responsive ---------------- */
-@media (max-width: 1000px) {
-  .side-panel { display: none; }
+/* ================================================================
+ * 在线多人：东南西北方位徽章 / 落座大厅 / 看客
+ * ================================================================ */
+
+/* ---------------- 东南西北方位徽章（炫酷：渐变盘 + 旋转光环 + 浮动） ---------------- */
+.dir-badge {
+  --dir-a: #22d3ee; --dir-b: #3b82f6; --dir-glow: rgba(34, 211, 238, .55);
+  position: relative; display: inline-grid; place-items: center; flex: 0 0 auto;
+  width: 36px; height: 36px; border-radius: 50%;
+  font-size: 19px; font-weight: 900; font-style: normal; line-height: 1;
+  color: #fff; z-index: 0; letter-spacing: 0;
+  background:
+    radial-gradient(circle at 50% 32%, rgba(255, 255, 255, .42), rgba(255, 255, 255, 0) 62%),
+    linear-gradient(150deg, var(--dir-a), var(--dir-b));
+  box-shadow:
+    0 0 0 2px rgba(255, 255, 255, .82),
+    0 0 16px var(--dir-glow),
+    inset 0 -7px 14px rgba(0, 0, 0, .3);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 0 12px rgba(255, 255, 255, .55);
+  user-select: none;
+  animation: dirFloat 3.4s ease-in-out infinite;
 }
+/* 外圈旋转光环 */
+.dir-badge::before {
+  content: ""; position: absolute; inset: -6px; border-radius: 50%; z-index: -1;
+  background: conic-gradient(from 0deg,
+    transparent 0 48%, var(--dir-a) 66%, #ffffff 78%, var(--dir-b) 90%, transparent 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+          mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  animation: dirSpin 4s linear infinite;
+}
+/* 斜向高光扫过 */
+.dir-badge::after {
+  content: ""; position: absolute; inset: 0; border-radius: 50%;
+  background: linear-gradient(115deg, transparent 34%, rgba(255, 255, 255, .6) 50%, transparent 66%);
+  -webkit-mask: radial-gradient(farthest-side, #000 calc(100% - 4px), transparent calc(100% - 3px));
+          mask: radial-gradient(farthest-side, #000 calc(100% - 4px), transparent calc(100% - 3px));
+  opacity: .55; animation: dirShine 3.4s ease-in-out infinite; pointer-events: none;
+}
+@keyframes dirSpin { to { transform: rotate(360deg); } }
+@keyframes dirFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes dirShine { 0%, 62% { transform: translateX(-120%); } 86%, 100% { transform: translateX(120%); } }
+
+.dir-e { --dir-a: #22d3ee; --dir-b: #2563eb; --dir-glow: rgba(34, 211, 238, .55); }
+.dir-s { --dir-a: #fb7185; --dir-b: #ef4444; --dir-glow: rgba(251, 113, 133, .55); }
+.dir-w { --dir-a: #fbbf24; --dir-b: #d97706; --dir-glow: rgba(251, 191, 36, .55); }
+.dir-n { --dir-a: #a78bfa; --dir-b: #10b981; --dir-glow: rgba(52, 211, 153, .55); }
+
+.dir-badge.sm { width: 26px; height: 26px; font-size: 14px; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .8), 0 0 10px var(--dir-glow), inset 0 -5px 10px rgba(0, 0, 0, .3); }
+.dir-badge.sm::before { inset: -4px; -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px)); }
+.dir-badge.lg { width: 76px; height: 76px; font-size: 40px; box-shadow: 0 0 0 3px rgba(255, 255, 255, .9), 0 0 34px var(--dir-glow), inset 0 -12px 26px rgba(0, 0, 0, .32); }
+.dir-badge.lg::before { inset: -9px; -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 3px)); mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 3px)); }
+/* 轮到这一方出牌：光环加速 + 放大脉冲 */
+.dir-badge.turn { animation: dirFloat 3.4s ease-in-out infinite, dirPulse 1.1s ease-in-out infinite; }
+.dir-badge.turn::before { animation-duration: 1.4s; }
+@keyframes dirPulse { 0%, 100% { box-shadow: 0 0 0 2px rgba(255, 255, 255, .82), 0 0 16px var(--dir-glow), inset 0 -7px 14px rgba(0, 0, 0, .3); } 50% { box-shadow: 0 0 0 3px #fff, 0 0 30px var(--dir-glow), inset 0 -7px 14px rgba(0, 0, 0, .3); } }
+/* 座位上的方位 + 昵称 */
+.seat-dir { display: flex; align-items: center; gap: 6px; }
+.seat-dir .dir-name { font-size: 12px; font-weight: 800; color: var(--ink); white-space: nowrap; }
+.seat-dir .dir-name small { display: block; font-weight: 600; color: var(--ink-soft); font-size: 10px; }
+
+/* ---------------- 在线状态 / 房间名 ---------------- */
+.net-chip { color: #0ea5e9; border-color: #0ea5e9; font-weight: 700; }
+.net-chip.off { color: var(--ink-soft); border-color: var(--line); }
+.room-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.room-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 24px; font-weight: 900; letter-spacing: 6px; color: var(--brand);
+  background: var(--bg-2); border: 2px dashed var(--brand); border-radius: 12px; padding: 6px 14px;
+}
+.room-meta { font-size: 12.5px; color: var(--ink-soft); }
+.online-forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.online-form { background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+.online-form h3 { font-size: 14px; margin-bottom: 8px; }
+.online-form input {
+  width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line);
+  font-size: 14px; font-family: inherit; margin-bottom: 8px; background: var(--surface); color: var(--ink);
+}
+.online-form .code-input { letter-spacing: 8px; text-transform: uppercase; font-weight: 800; text-align: center; }
+
+/* ---------------- 加入窗：服务器上现有的房间列表 ---------------- */
+.room-list { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.room-list-head {
+  font-size: 12.5px; color: var(--ink-soft); display: flex; align-items: center;
+  gap: 8px; flex-wrap: wrap;
+}
+.room-refresh { font-size: 12px; padding: 2px 10px; margin-left: auto; }
+.room-item {
+  display: flex; flex-direction: column; gap: 5px; width: 100%; text-align: left;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+  padding: 8px 10px; cursor: pointer; font-family: inherit; color: var(--ink);
+  transition: transform .12s ease, border-color .12s ease, box-shadow .12s ease;
+}
+.room-item:hover { transform: translateY(-2px); border-color: var(--brand); box-shadow: var(--shadow-sm); }
+.room-item-top { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.room-item .room-code {
+  font-size: 16px; font-weight: 900; letter-spacing: 3px; color: var(--brand);
+  background: var(--bg-2); border: 1px dashed var(--brand); border-radius: 8px; padding: 1px 8px;
+}
+.room-seats { display: flex; flex-wrap: wrap; gap: 4px; }
+.room-chip {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 700;
+  background: var(--bg-2); border: 1px solid var(--line); border-radius: 999px;
+  padding: 1px 8px 1px 3px; color: var(--ink); max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.room-chip.bot { background: #f4f0ff; border-color: #ddd2fb; }
+.room-chip.empty { color: var(--ink-soft); border-style: dashed; background: transparent; padding-left: 8px; }
+/* 徽章的迷你版：房间里 4 个方位用 */
+.dir-badge.xs {
+  width: 17px; height: 17px; font-size: 10px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .8), 0 0 6px var(--dir-glow), inset 0 -3px 6px rgba(0, 0, 0, .3);
+}
+.dir-badge.xs::before { inset: -3px; -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1px)); mask: radial-gradient(farthest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1px)); }
+
+/* ---------------- 落座大厅 ---------------- */
+.lobby-seats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+.lobby-seat {
+  position: relative; border: 1px solid var(--line); border-radius: 16px; padding: 14px 8px 12px;
+  background: var(--surface); text-align: center; display: flex; flex-direction: column;
+  align-items: center; gap: 8px; min-height: 150px; justify-content: center;
+  transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+}
+.lobby-seat.free { border-style: dashed; background: var(--bg-2); }
+.lobby-seat.me { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand), var(--shadow-sm); }
+.lobby-seat.bot { background: linear-gradient(180deg, #f5f3ff, var(--surface)); }
+.lobby-seat.can-sit { cursor: pointer; }
+.lobby-seat.can-sit:hover { transform: translateY(-4px); box-shadow: 0 10px 22px rgba(0, 0, 0, .12); border-color: var(--brand); }
+.lobby-seat .ls-dir { font-size: 13px; font-weight: 800; color: var(--ink-soft); letter-spacing: 3px; }
+.lobby-seat .ls-name { font-size: 14px; font-weight: 800; word-break: break-all; }
+.lobby-seat .ls-role { font-size: 11px; color: var(--ink-soft); }
+.lobby-seat .ls-act { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+.lobby-seat .ls-me-tag {
+  position: absolute; top: -9px; left: 50%; transform: translateX(-50%);
+  background: var(--brand); color: #fff; font-size: 10px; font-weight: 800;
+  padding: 2px 9px; border-radius: 999px; box-shadow: var(--shadow-sm); white-space: nowrap;
+}
+.lobby-seat .ls-empty { color: var(--ink-soft); font-size: 12.5px; }
+.lobby-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.lobby-state { font-size: 13px; font-weight: 700; color: var(--ink-soft); }
+.lobby-state.ready { color: var(--green); }
+.spec-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 10px; }
+.spec-row .spec-cap { font-size: 12.5px; font-weight: 800; color: var(--ink-soft); }
+.spec-chip {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700;
+  background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; border-radius: 999px; padding: 3px 10px;
+}
+.spec-chip.me { background: #4338ca; color: #fff; border-color: #4338ca; }
+.spec-badge {
+  display: inline-block; background: linear-gradient(135deg, #6366f1, #8b5cf6); color: #fff;
+  font-size: 10px; font-weight: 900; padding: 2px 8px; border-radius: 999px; letter-spacing: 1px;
+  box-shadow: 0 0 10px rgba(139, 92, 246, .5);
+}
+
+/* ---------------- 左栏「同房看客」卡片 ----------------
+ * 在线模式才有（单机隐藏），在座真人和看客都看得到同一份名单。
+ * 借用 .counter-card 的卡片外观，再补上标题行与计数的排布。 */
+.spec-card { margin-top: 12px; }
+.spec-card .score-title { display: flex; align-items: center; gap: 8px; }
+.spec-card .sb-count { margin-left: auto; font-size: 12px; color: var(--ink-soft); font-weight: 700; }
+/* .spec-row 原本是看客面板里的「分隔行」（顶部虚线 + 上内边距），
+   放进独立卡片会多出一条悬空横线，这里抹掉。 */
+.spec-card .spec-row { border-top: none; margin-top: 0; padding-top: 0; }
+
+/* ---------------- 落座大厅兜底：还没等到 / 已经拿不到房间状态 ----------------
+ * 旧版这里只有一句「正在等待房间状态…」，用户点不动、也退不出去。 */
+.lobby-wait { display: flex; flex-direction: column; gap: 14px; padding: 20px 6px; }
+.lobby-wait .hint { text-align: center; line-height: 1.75; color: var(--ink-soft); font-size: 13.5px; }
+.lobby-wait .modal-foot { justify-content: center; gap: 12px; border-top: none; padding: 0; }
+.lobby-wait .btn { min-width: 116px; }
+.lobby-wait .btn[disabled] { opacity: .5; cursor: not-allowed; }
+
+/* ---------------- 看客模式：四家手牌全明 + 底牌 ---------------- */
+body.spec-mode .hand-dock .hand-tools,
+body.spec-mode .hand-dock .play-eval { display: none; }
+body.spec-mode .actionbar { display: none; }
+/* 看客没有自己的手牌，手牌区整块让给「四家明牌 + 底牌」：
+ * 放高到 62vh 并允许内部滚动 —— 牌放大之后四家明牌要占不少高度，
+ * 旧版 46vh 会把最后几家的手牌直接裁掉。 */
+body.spec-mode .hand-dock { max-height: 62vh; overflow-y: auto; }
+.spec-panel { display: flex; flex-direction: column; gap: 8px; }
+.spec-head {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: linear-gradient(90deg, #eef2ff, #f5f3ff); border: 1px solid #c7d2fe;
+  border-radius: 12px; padding: 7px 12px; font-size: 12.5px; color: #4338ca; font-weight: 700;
+}
+.spec-block { border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; background: var(--surface); }
+.spec-block-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+.spec-block-head .sb-count { margin-left: auto; font-size: 12px; color: var(--ink-soft); font-weight: 700; }
+/* 看客看到的四家明牌 / 底牌：**整行铺开、牌面放大到接近正常手牌**
+ * （旧版压成 22×32 的小牌、还限宽 190px，25 张挤成一小团根本看不清） */
+.seat-hand-face {
+  display: flex; flex-wrap: wrap; gap: 3px;
+  justify-content: flex-start; align-content: flex-start;
+  width: 100%; max-width: none;
+}
+.seat-hand-face.vertical { flex-direction: column; max-height: 240px; overflow: hidden; }
+.seat-hand-face .card {
+  width: 46px; height: 66px; padding: 3px 4px; border-radius: 7px;
+  transform: none !important; outline: none !important;
+}
+.seat-hand-face .card .rank { font-size: 14px; }
+.seat-hand-face .card .suit { font-size: 17px; margin-top: 0; }
+.seat-hand-face .card .corner { display: none; }
+.seat-hand-face .card.is-trump::after { box-shadow: inset 0 0 0 1px var(--accent); border-radius: 5px; }
+/* 看客的底牌入口 */
+.spec-kitty { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+
+/* ---------------- 在线弹窗通用 ---------------- */
+.online-note { background: var(--bg-2); border-radius: 10px; padding: 9px 12px; font-size: 12.5px; color: var(--ink-soft); margin-top: 10px; line-height: 1.6; }
+.online-note b { color: var(--ink); }
+.net-err { color: #dc2626; font-size: 12.5px; font-weight: 700; min-height: 18px; }
+
+/* ---------------- 在线模式的开关与局部隐藏 ---------------- */
+.spec-panel[hidden] { display: none; }                 /* .spec-panel 是 flex，会盖掉 [hidden] */
+#specHands { display: flex; flex-direction: column; gap: 8px; }
+body.online-mode #btnRestart,
+body.online-mode #ctlPartner,
+body.online-mode #ctlTrick, body.online-mode #tipTrick,
+body.online-mode #ctlThink, body.online-mode #tipThink { display: none; }
+body.online-mode #handRow0.active,
+body.online-mode #handRow2.active { box-shadow: inset 0 0 0 2px var(--brand); }
+body.online-mode .dir-badge { cursor: default; }
+
+/* ---------------- Responsive ----------------
+ * 三档自适应，任何像素密度 / 分辨率下都**互不遮挡**：
+ *   ① 高分屏 / 超宽屏（≥1800px）—— 整体放大一档，牌桌也长高；
+ *   ② 中等宽度（≤1400px）—— 左右两家的名牌先收窄，给中央出牌区让位；
+ *   ③ 窄屏或矮屏（≤1200px 宽，或 ≤700px 高）—— 三栏改成**上下堆叠**：
+ *      牌桌置顶 → 左栏卡片并排 → 右栏卡片并排，整页滚动。
+ *      （旧版在 ≤1000px 直接 `.side-panel{display:none}` 把状态 / 记牌 /
+ *        设置 / 回顾整块藏掉，等于功能全没，这里彻底去掉。）
+ */
+
+/* ① 高分屏 / 超宽屏 */
+@media (min-width: 1800px) {
+  :root { --card-w: 62px; --card-h: 88px; }
+  body { font-size: 14px; }
+  .score-card, .trump-card, .replay-card, .settings-card, .counter-card {
+    font-size: 13px; padding: 12px 14px;
+  }
+  /* 名牌放大到 236px → 预留位也从 480 抬到 560（2×236 + 2×10 + 2×34），
+     中央出牌区跟着放大到 560px，两边仍然留 34px 空隙 */
+  .trick-area { width: clamp(340px, calc(var(--table-w) - 560px), 560px); height: clamp(230px, 46%, 360px); }
+  .seat-info { max-width: 236px; }
+  .recent-btn { font-size: 13.5px; }
+  .rp-round { font-size: 12.5px; }
+}
+
+/* ② 中等宽度 */
+@media (max-width: 1400px) {
+  .seat-info { max-width: 196px; }
+}
+
+/* ③ 窄屏 / 矮屏 → 上下堆叠（牌桌在最上面，两块面板各摊成一行卡片） */
+@media (max-width: 1200px), (max-height: 700px) {
+  body { height: auto; min-height: 100dvh; overflow: auto; }
+  .board {
+    display: flex; flex-direction: column; gap: 10px;
+    padding: 10px; overflow: visible;
+  }
+  .table-wrap { order: -1; overflow: visible; }
+  .table { height: 52vh; min-height: 280px; }
+  .side-panel { overflow: visible; }
+  .side-left, .side-right {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(232px, 1fr));
+    gap: 10px; align-items: start;
+  }
+  .hand-dock { max-height: none; }
+  /* 堆叠后牌桌几乎占满整行，--table-w 已经不准（它减的是并排时的两栏宽），
+     这里改用「牌桌自身宽度」的百分比来推导：440 = 2×名牌196 + 2×10 + 2×14 */
+  .trick-area {
+    width: max(240px, min(470px, calc(100% - 440px)));
+    height: clamp(150px, 40%, 250px);
+  }
+}
+
+/* 手机宽度 */
 @media (max-width: 760px) {
   body { overflow: auto; height: auto; min-height: 100dvh; }
   :root { --card-w: 44px; --card-h: 63px; }
-  .table { height: 46vh; min-height: 300px; }
+  .table { height: 52vh; min-height: 260px; }
   .brand .subtitle { display: none; }
   .hand-dock { max-height: none; }
   #handRow0 .card, #handRow2 .card { width: 46px; height: 66px; }
   .card .rank { font-size: 13px; }
   .card .suit { font-size: 15px; }
-  .trick-area { width: 82%; height: 190px; }
+  /* 对手牌背缩小，才塞得进 360px 宽的小桌子 */
+  .card-back { width: 18px; height: 27px; }
+  .seat-hand-back.vertical .card-back { width: 15px; height: 12px; }
+  /* 手机上两侧名牌收窄到 90px（名字 + 徽章会自动折行），
+     中央出牌区 = 桌宽 − 2×90 − 2×10 − 2×14 = 桌宽 − 248，两边各留 14px */
+  .seat-info { max-width: 90px; font-size: 11px; padding: 3px 8px; gap: 5px; }
+  .trick-area { width: max(120px, min(340px, calc(100% - 240px))); height: clamp(130px, 36%, 200px); }
   .trick-card { transform: scale(0.62); }
-  .seat-info { font-size: 11px; padding: 3px 8px; }
   .hand-label { display: none; }
   .board { padding: 8px; }
+  .side-left, .side-right { grid-template-columns: 1fr; }
 }
 
 @media (prefers-reduced-motion: reduce) {

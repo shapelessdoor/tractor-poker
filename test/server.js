@@ -1,0 +1,630 @@
+/* ============================================================
+ * 在线多人服务端测试
+ *   node test/server.js
+ * 覆盖：落座阶段 / 东家指定机器人 / 看客 / 快照裁剪（不泄露隐藏信息）
+ *       / 完整一局 / 回顾持久化 / HTTP + SSE 接口 / 静态服务安全
+ * ============================================================ */
+'use strict';
+
+var fs = require('fs');
+var os = require('os');
+var path = require('path');
+var http = require('http');
+
+// 必须在 require server.js 之前设好
+var TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-server-'));
+process.env.SS_DATA = TMP;
+process.env.SS_BOT_DELAY_MS = '1';
+process.env.SS_PLAY_DELAY_MS = '1';
+process.env.SS_TRICK_MS = '0';
+
+var Table = require('../js/table.js');
+var srv = require('../server.js');
+
+var passed = 0;
+var failed = 0;
+var PORT = 0;
+
+function ok(cond, msg) {
+  if (cond) { passed++; console.log('  \u2713 ' + msg); }
+  else { failed++; console.log('  \u2717 ' + msg); }
+}
+function section(t) { console.log('\n== ' + t + ' =='); }
+function seeded(s) {
+  return function () {
+    s = (s * 1664525 + 1013904223) % 4294967296;
+    return s / 4294967296;
+  };
+}
+function newTable(code) {
+  return new Table({
+    code: code,
+    dataDir: path.join(TMP, code),
+    trickDisplayMs: 0,
+    botDelayMs: 1,
+    playDelayMs: 1,
+    rng: seeded(code.charCodeAt(0) * 7 + code.charCodeAt(1))
+  });
+}
+function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+function waitUntil(fn, timeoutMs) {
+  return new Promise(function (resolve, reject) {
+    var t0 = Date.now();
+    var iv = setInterval(function () {
+      var v;
+      try { v = fn(); } catch (e) { v = false; }
+      if (v) { clearInterval(iv); resolve(v); }
+      else if (Date.now() - t0 > timeoutMs) { clearInterval(iv); reject(new Error('timeout waiting')); }
+    }, 5);
+  });
+}
+
+/* ============================================================
+ * 一、牌桌（Table）单元测试
+ * ============================================================ */
+async function tableTests() {
+  section('落座阶段');
+  var t = newTable('T1');
+  var a = t.join('甲');
+  var b = t.join('乙');
+  var c = t.join('丙');
+  var d = t.join('丁');
+  ok(a.seat === 0 && b.seat === 1 && c.seat === 2 && d.seat === 3,
+    '前四位真人自动落座 东/北/西/南');
+  ok(t.seats[0].name === '甲' && t.seats[3].name === '丁', '座位表与名字对应');
+  ok(t.snapshot(a.token).me.seat === 0, '甲知道自己坐东');
+
+  var e5 = t.join('戊');
+  ok(e5.spectator === true && e5.seat === null, '第 5 位真人直接标注成「看客」');
+  ok(t.spectators.length === 1, '看客列表长度 = 1');
+  ok(t.snapshot(e5.token).me.spectator === true, '戊知道自己是看客');
+
+  ok(t.act(a.token, { type: 'sit', dir: 'W' }).ok === false, '已被占用的方位不能再坐');
+  ok(t.act(b.token, { type: 'sit', dir: 'S' }).ok === false, '别人的方位不能抢');
+
+  section('东家指定机器人（三缺一 / 二缺二）');
+  ok(t.act(b.token, { type: 'bot', dir: 'N', on: true }).ok === false, '非东家不能指定机器人');
+  ok(t.act(a.token, { type: 'bot', dir: 'N', on: true }).ok, '东家可以把「北」（座位1）指定为机器人');
+  ok(t.seats[1] && t.seats[1].isBot === true, '北位已是机器人');
+  ok(srv.isWenyaName(t.seats[1].name) && Array.from(t.seats[1].name).length === 2,
+    '机器人取的是「二字文雅词」名字：' + t.seats[1].name);
+  ok(t.spectators.some(function (s) { return s.name === '乙'; }), '被顶下去的乙变成看客');
+  ok(t.act(a.token, { type: 'bot', dir: 'N', on: false }).ok, '可以改回空位');
+  ok(t.seats[1] === null, '北位已清空');
+  ok(t.act(a.token, { type: 'bot', dir: 'N', on: true }).ok, '再次设为机器人');
+
+  ok(t.act(a.token, { type: 'bot', dir: 'W', on: true }).ok, '西位设为机器人');
+  ok(t.act(a.token, { type: 'bot', dir: 'S', on: true }).ok, '南位（座位3）设为机器人（丁变看客）');
+  ok(t.act(a.token, { type: 'bot', dir: 'E', on: true }).ok === false, '不能把唯一在座的真人也设成机器人');
+
+  ok(t.snapshot(a.token).lobby.canStart === true, '1 真人 + 3 机器人 → 可以开局');
+  ok(t.snapshot(a.token).lobby.isHost === true, '东家视角 isHost = true');
+  ok(t.snapshot(b.token).lobby.isHost === false, '看客视角 isHost = false');
+
+  // 机器人名字也走取名策略 → 快照要额外告诉客户端「这个座位坐的是机器人」
+  var seatNames = t.seats.map(function (s) { return s && s.name; }).filter(Boolean);
+  ok(new Set(seatNames).size === seatNames.length,
+    '四个座位的名字互不重复（自动取名避开已用名）：' + seatNames.join(' / '));
+  ok(JSON.stringify(t.snapshot(a.token).bots) === JSON.stringify([false, true, true, true]),
+    '快照带 bots[]，客户端据此挂 🤖：' + JSON.stringify(t.snapshot(a.token).bots));
+
+  section('开局与隐藏信息裁剪');
+  ok(t.act(a.token, { type: 'start' }).ok, '东家开局');
+  ok(t.phase === 'declare', '进入定主阶段');
+
+  var ps = t.snapshot(a.token);
+  ok(ps.round !== null, '快照含对局数据');
+  ok(ps.round.hands[0] !== null && ps.round.hands[0].length === 25, '真人看得到自己的手牌（25 张）');
+  ok(ps.round.hands[1] === null && ps.round.hands[2] === null && ps.round.hands[3] === null,
+    '真人的快照里其他三家手牌一律为 null');
+  ok(ps.round.kitty === null, '真人看不到底牌');
+  ok(ps.round.kittyOriginal === null, '真人看不到原始底牌');
+  ok(ps.round.mine && ps.round.mine.hand === ps.round.hands[0], 'mine.hand 与自己的手牌一致');
+
+  var raw = JSON.stringify(ps);
+  var other = ps.round.hands[1] || [];
+  var leaked = other.some(function (card) { return raw.indexOf('"' + card.id + '"') >= 0; });
+  ok(!leaked, '序列化后的快照里不含他人任何一张牌的 id');
+
+  var ss = t.snapshot(b.token);   // 乙 = 看客
+  ok(ss.me.spectator === true && ss.round.mine === null, '看客没有 mine');
+  ok(ss.round.hands.every(function (h) { return Array.isArray(h); }), '看客拿得到四家手牌数组');
+  ok(Array.isArray(ss.round.kitty), '看客看得到底牌');
+
+  section('动作必须轮到自己');
+  ok(t.act(a.token, { type: 'play', ids: ['x'] }).ok === false, '定主阶段不能出牌');
+  ok(t.act(b.token, { type: 'declarePass' }).ok === false, '看客不能定主');
+  ok(t.act(a.token, { type: 'declarePass' }).ok === false, '还没轮到东家，不能定主');
+
+  section('完整一局 + 回顾持久化');
+  ok(t.act(a.token, { type: 'auto', on: true, strategy: 'team', intervalMs: 50 }).ok, '真人开托管');
+  var snap = null;
+  await waitUntil(function () {
+    snap = t.snapshot(a.token);
+    return snap.phase === 'roundEnd' || snap.phase === 'gameOver';
+  }, 60000).catch(function () { return null; });
+
+  ok(snap && (snap.phase === 'roundEnd' || snap.phase === 'gameOver'), '一局跑到结算');
+  if (snap) {
+    ok(snap.record && snap.record.round === 1, '记录了第 1 局');
+    ok(snap.record.log && snap.record.log.length > 0, '记录含每一轮出牌日志');
+    ok(typeof snap.record.winnerTeam === 'number' && !!snap.record.levels, '记录含胜负与升级');
+    ok(snap.record.kittyOriginal && snap.record.kittyOriginal.length === 8, '记录含底牌（结算后公开）');
+    ok(snap.round.hands[0] && snap.round.hands[0].length === 0, '结算后自己的手牌出完了');
+    ok(snap.round.mine && snap.round.mine.hand.length === 0, 'mine.hand 也出完了');
+    ok(snap.stats.rounds === 1, '统计：局数 1');
+  }
+
+  var files = [];
+  try { files = fs.readdirSync(path.join(TMP, 'T1')); } catch (e) {}
+  ok(files.indexOf('round-001.json') >= 0, '第 1 局已写成 data/T1/round-001.json');
+  ok(t.recordList().length === 1, 'recordList 返回 1 条');
+  ok(!!t.getRecord(1), 'getRecord(1) 拿得到');
+
+  section('下一局');
+  var nr = t.act(a.token, { type: 'nextRound' });
+  ok(nr.ok, '真人点「下一局」');
+  ok(t.phase === 'declare' && t.roundNo === 2, '进入第 2 局定主阶段');
+  ok(t.round.determineZhuang === false, '第二局不再由定主结果选庄');
+  ok(t.recordList().length === 1, '记录列表仍然是 1 条（只存已打完的局）');
+
+  section('真人退出房间 → 机器人接管 · 同名回来坐回原位');
+  // 大厅里的「接管中」标记
+  var tl = newTable('TL');
+  var q1 = tl.join('甲L'), q2 = tl.join('乙L'), q3 = tl.join('丙L'), q4 = tl.join('丁L');
+  tl.absentGraceMs = 1;
+  tl.disconnect(q1.token);
+  await sleep(30);
+  var lSnap = tl.snapshot(q1.token);
+  ok(lSnap.lobby.seats[0].connected === false, '大厅里该座位显示为掉线');
+  ok(lSnap.lobby.seats[0].absent === true, '超过宽限期 → 大厅标记「机器人接管中」');
+  ok(lSnap.absent[0] === true && lSnap.absent[1] === false, 'absent 数组只有退出的那位为 true');
+
+  // 关掉甲的托管：这一局必须**因为「真人退出」才由机器人接手**，否则分不清是谁在打
+  ok(t.act(a.token, { type: 'auto', on: false }).ok, '关掉甲的托管（真人要自己打）');
+  t.absentGraceMs = 250;              // 测试用：宽限期缩到 250 毫秒
+  t.playDelayMs = 25;                 // 放慢一点，留出「牌局进行中回来」的窗口
+  var lv = t.act(a.token, { type: 'leave' });
+  ok(lv.ok && lv.handoff === true, '牌局进行中「离开房间」不再报错，改为交棒给机器人');
+  ok(t.seats[0] && t.seats[0].name === '甲' && t.seats[0].connected === false,
+    '座位仍属于甲，只是标记为掉线');
+  ok(t.snapshot(a.token).absent[0] === false, '宽限期内还不算「已退出」（给刷新页面留时间）');
+  await sleep(400);
+  ok(t.snapshot(a.token).absent[0] === true, '超过宽限期 → 判定为已退出房间，机器人接管');
+
+  // 机器人替他把定主 / 底牌 / 出牌都打下去，牌局没有卡住
+  await waitUntil(function () {
+    var s = t.snapshot(a.token);
+    return s.round && (s.phase === 'playing' || s.phase === 'roundEnd' || s.phase === 'gameOver');
+  }, 60000).catch(function () { return null; });
+  var mid = t.snapshot(a.token);
+  ok(mid.round && (mid.phase === 'playing' || mid.phase === 'roundEnd' || mid.phase === 'gameOver'),
+    '甲退出后机器人接管，牌局继续推进（' + mid.phase + '）');
+
+  // 牌局还没结束就用同一个昵称回来 → 坐回原位
+  var back = t.join('甲');
+  ok(back.seat === 0 && back.spectator === false, '同名再进房 → 坐回原来的「东」位，不是看客');
+  ok(t.seats[0].name === '甲' && t.seats[0].connected === true, '座位还给甲并恢复在线');
+  var bSnap = t.snapshot(back.token);
+  ok(bSnap.me.seat === 0 && bSnap.absent[0] === false, '新令牌知道自己坐东，且不再是「接管中」');
+  ok(t.snapshot(a.token).me.spectator === true, '旧令牌作废，只剩看客视角');
+
+  ok(t.act(back.token, { type: 'auto', on: true, strategy: 'team', intervalMs: 50 }).ok,
+    '回来后可以继续操作（开托管）');
+  await waitUntil(function () {
+    var s = t.snapshot(back.token);
+    return s.phase === 'roundEnd' || s.phase === 'gameOver';
+  }, 60000).catch(function () { return null; });
+  var fin = t.snapshot(back.token);
+  ok(fin.phase === 'roundEnd' || fin.phase === 'gameOver', '甲回来后这一局照样打完');
+  ok(t.recordList().length === 2, '第 2 局也写进了回顾，共 ' + t.recordList().length + ' 条');
+
+  /* ---- 大厅进出：退出就是真退出，绝不能攒出「幽灵看客」 ---- */
+  section('大厅进出多次也不留幽灵看客');
+  var tx = newTable('LX');
+  var xa = tx.join('甲X');
+  var xb = tx.join('乙X');
+  ok(tx.snapshot(xa.token).lobby.spectators.length === 0, '刚进房时看客名单 0 人');
+  var lvx = tx.act(xa.token, { type: 'leave' });
+  ok(lvx.ok === true && lvx.left === true, '大厅里「离开房间」→ 服务端确认已退出');
+  ok(tx.seats[0] === null, '东位被腾出来了');
+  ok(tx.spectators.length === 0, '**没有**把退出的人塞进看客名单（旧版会）');
+  ok(tx.hasToken(xa.token) === false, '退出者的令牌作废');
+  ok(tx.snapshot(xb.token).lobby.spectators.length === 0, '留在房里的人看到的看客名单仍是 0 人');
+
+  var reseatOk = true;
+  for (var rp = 0; rp < 4; rp++) {
+    var re = tx.join('甲X');
+    if (!(re.seat === 0 && re.spectator === false)) reseatOk = false;
+    tx.act(re.token, { type: 'leave' });
+  }
+  ok(reseatOk, '反复进出 4 轮，每次都能重新坐下（不会被当成看客）');
+  ok(tx.spectators.length === 0, '进出 4 轮之后看客名单仍是 0 人');
+  ok(tx.seats.filter(Boolean).length === 1, '只有乙还坐着，其余三个空位');
+  ok(tx.snapshot(xb.token).lobby.spectators.length === 0, '乙看到的看客名单始终干净');
+
+  // 直接关掉标签页留下的同名看客残留（掉线但没退房）→ 再进房必须清掉
+  var tg = newTable('GD');
+  tg.join('甲G'); tg.join('乙G'); tg.join('丙G'); tg.join('丁G');
+  var gs = tg.join('戊G');
+  ok(gs.spectator === true && tg.spectators.length === 1, '第 5 人是看客（名单 1 人）');
+  tg.disconnect(gs.token);
+  ok(tg.spectators.length === 1 && tg.spectators[0].connected === false,
+    '掉线的看客先留在名单里（给页面刷新留余地）');
+  var gs2 = tg.join('戊G');
+  ok(gs2.spectator === true, '同名看客再进房仍然是看客');
+  ok(tg.spectators.length === 1, '同名的掉线残留被清掉，看客名单不翻倍');
+  ok(tg.spectators[0].token === gs2.token, '名单里留下的是新令牌');
+  ok(tg.hasToken(gs.token) === false, '旧的残留令牌作废');
+
+  /* ---- 快照任何阶段都带 lobby ---- */
+  section('快照任何阶段都带 lobby（牌局中也能看落座与看客）');
+  var tp = newTable('PL');
+  var pa = tp.join('甲P');
+  var pb = tp.join('乙P');
+  var s0 = tp.snapshot(pa.token);
+  ok(!!s0.lobby && s0.lobby.running === false, '大厅阶段快照带 lobby，running=false');
+  ok(tp.act(pa.token, { type: 'bot', dir: 'W', on: true }).ok, '东家把西位设成机器人');
+  ok(tp.act(pa.token, { type: 'bot', dir: 'S', on: true }).ok, '东家把南位设成机器人');
+  ok(tp.act(pa.token, { type: 'start' }).ok, '东家开局');
+  await waitUntil(function () { return tp.phase !== 'lobby'; }, 30000).catch(function () {});
+  var pm = tp.snapshot(pb.token);
+  ok(pm.phase !== 'lobby', '牌局已进入 ' + pm.phase);
+  ok(!!pm.lobby, '**牌局进行中快照仍然带 lobby**（旧版没有 → 大厅永远「正在等待房间状态」）');
+  ok(pm.lobby.running === true, 'lobby.running 标出牌局进行中');
+  ok(Array.isArray(pm.lobby.seats) && pm.lobby.seats.length === 4,
+    '牌局中的 lobby 也含四方座位');
+  ok(Array.isArray(pm.lobby.spectators), '牌局中的 lobby 也含看客名单');
+  ok(pm.lobby.seats[0].name === '甲P' && pm.lobby.seats[0].label === '东',
+    '牌局中照样能看到谁坐在东位');
+  ok(pm.lobby.canStart === false && pm.lobby.ready === false, '牌局中大厅只读（canStart=false）');
+  ok(pm.lobby.isHost === false, '看客/对家视角 isHost=false');
+}
+
+/* ============================================================
+ * 二、HTTP + SSE 接口测试
+ * ============================================================ */
+function req(method, p, body) {
+  return new Promise(function (resolve, reject) {
+    var data = body ? JSON.stringify(body) : null;
+    var r = http.request({
+      host: '127.0.0.1',
+      port: PORT,
+      method: method,
+      path: p,
+      headers: data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}
+    }, function (res) {
+      var chunks = [];
+      res.on('data', function (c) { chunks.push(c); });
+      res.on('end', function () {
+        var text = Buffer.concat(chunks).toString('utf8');
+        var json = null;
+        try { json = JSON.parse(text); } catch (e) {}
+        resolve({ status: res.statusCode, headers: res.headers, text: text, json: json });
+      });
+    });
+    r.on('error', reject);
+    if (data) r.write(data);
+    r.end();
+  });
+}
+
+/** 打开一条 SSE 长连接，持续收集 state 事件 */
+function collectStream(p) {
+  var handle = {
+    states: [],
+    req: null,
+    close: function () { try { handle.req.destroy(); } catch (e) {} }
+  };
+  var buf = '';
+  handle.req = http.request({ host: '127.0.0.1', port: PORT, method: 'GET', path: p }, function (res) {
+    res.on('data', function (c) {
+      buf += c.toString('utf8').replace(/\r\n/g, '\n');
+      for (;;) {
+        var i = buf.indexOf('event: state\n');
+        if (i < 0) break;
+        var j = buf.indexOf('\n\n', i);
+        if (j < 0) { buf = buf.slice(i); break; }
+        var block = buf.slice(i, j);
+        buf = buf.slice(j + 2);
+        var m = /data: ([\s\S]*)/.exec(block);
+        if (m) { try { handle.states.push(JSON.parse(m[1])); } catch (e) {} }
+      }
+      if (buf.length > 65536) buf = buf.slice(-8192);
+    });
+  });
+  handle.req.on('error', function () {});
+  handle.req.end();
+  return handle;
+}
+
+async function httpTests() {
+  section('静态服务');
+  PORT = await new Promise(function (resolve) {
+    srv.server.listen(0, '127.0.0.1', function () { resolve(srv.server.address().port); });
+  });
+
+  var home = await req('GET', '/');
+  ok(home.status === 200 && home.text.indexOf('双升') >= 0, 'GET / 返回 index.html');
+  ok(String(home.headers['cache-control']).indexOf('no-store') >= 0, '静态文件带 Cache-Control: no-store');
+  ok((await req('GET', '/css/style.css')).status === 200, 'GET /css/style.css');
+  var js = await req('GET', '/js/table.js');
+  ok(js.status === 200 && js.text.indexOf('ShuangShengTable') >= 0, 'GET /js/table.js');
+  var trav = await req('GET', '/%2e%2e%2f%2e%2e%2fetc%2fpasswd');
+  ok(trav.status === 403 || trav.status === 404, '路径穿越被挡住（' + trav.status + '）');
+  ok((await req('GET', '/no-such-file.html')).status === 404, '不存在的文件返回 404');
+
+  section('房间接口');
+  var created = await req('POST', '/api/room', { name: '房主' });
+  ok(created.status === 200 && created.json && created.json.code && created.json.token, 'POST /api/room 开桌拿到房间名与令牌');
+  var CODE = created.json.code;
+  var T1 = created.json.token;
+  var EC = encodeURIComponent(CODE);   // 中文房间名进 URL 必须百分号编码
+  ok(Array.from(CODE).length === 2, '房间名是两个字（' + CODE + '）');
+  ok(srv.AUSPICIOUS_CHARS.length === 108 && new Set(srv.AUSPICIOUS_CHARS).size === 108,
+    '预置吉庆字正好 108 个且互不重复');
+  ok(srv.AUSPICIOUS_CHARS.indexOf(CODE[0]) >= 0 && srv.AUSPICIOUS_CHARS.indexOf(CODE[1]) >= 0,
+    '房间名的两个字都取自吉庆字池（' + CODE + '）');
+  ok(CODE[0] !== CODE[1], '房间名两个字不同（不是「福福」这种叠字）');
+  var seenNames = {};
+  var nameDup = false;
+  for (var ni = 0; ni < 20; ni++) {
+    var nm = srv.makeCode();
+    if (seenNames[nm]) nameDup = true;
+    seenNames[nm] = 1;
+  }
+  ok(!nameDup, '连续取 20 个房间名互不重复');
+
+  /* ---- 玩家取名策略：7 组 × 每组 4 字 = 28 个文雅字，同组两字成词 ---- */
+  section('玩家取名策略（二字文雅词）');
+  ok(srv.WENYA_GROUPS.length === 7, '预置 7 组文雅字，实际 ' + srv.WENYA_GROUPS.length + ' 组');
+  ok(srv.WENYA_GROUPS.every(function (g) { return Array.from(g.chars).length === 4; }),
+    '每组正好 4 个字（梅兰竹菊 / 琴棋书画 …）');
+  ok(srv.WENYA_CHARS.length === 28 && new Set(srv.WENYA_CHARS).size === 28,
+    '28 个文雅字互不重复，实际 ' + srv.WENYA_CHARS.length + ' 个');
+  ok(srv.WENYA_WORDS.length === 42 && new Set(srv.WENYA_WORDS).size === 42,
+    '同组两字成词（按组内固有次序）共 42 个，实际 ' + srv.WENYA_WORDS.length + ' 个');
+  ok(srv.WENYA_WORDS.every(function (w) { return srv.isWenyaName(w); }),
+    '42 个词全部通过文雅词校验');
+  ok(srv.WENYA_WORDS.every(function (w) { return srv.isWenyaName(w) && !srv.isWenyaName(w[1] + w[0]); }),
+    '每个词都是组内正序，倒过来不算（出「梅兰」不出「兰梅」）');
+  ok(srv.WENYA_WORDS.every(function (w) {
+    return Array.from(w).length === 2 && w[0] !== w[1];
+  }), '每个文雅词都是两个不同的字（不出「梅梅」这种叠字）');
+
+  var poolOk = true;
+  for (var pi = 0; pi < 40; pi++) if (!srv.isWenyaName(srv.randomName())) poolOk = false;
+  ok(poolOk, '随机取 40 次，每次都是合法的二字文雅词');
+
+  var six = [];
+  for (var si = 0; si < 6; si++) six.push(srv.randomName(six));
+  ok(new Set(six).size === 6, '连续取 6 个名字互不重复（自动避开已用名）：' + six.join(' '));
+
+  // 没填昵称的真人 → 服务端自动发一个文雅词，且不会撞名
+  var tn = newTable('取名');
+  tn.join(''); tn.join(''); tn.join(''); tn.join('');
+  var autoNames = tn.seats.map(function (s) { return s && s.name; });
+  ok(autoNames.every(function (n) { return srv.isWenyaName(n); }),
+    '四位没填昵称的真人都自动拿到文雅词：' + autoNames.join(' / '));
+  ok(new Set(autoNames).size === 4, '四个自动取的名字互不重复');
+  ok(tn.seats.filter(function (s) { return s && s.isBot; }).length === 0, '自动取名只影响真人座位');
+
+  var badJoin = await req('POST', '/api/join', { code: 'ZZZZ', name: 'x' });
+  ok(badJoin.status === 404, '加入不存在的房间 → 404');
+
+  var tokens = [T1];
+  for (var i = 0; i < 3; i++) {
+    var j = await req('POST', '/api/join', { code: CODE, name: '玩家' + i });
+    ok(j.status === 200 && j.json.seat === i + 1,
+      '第 ' + (i + 2) + ' 人落座 ' + ['东', '北', '西', '南'][i + 1]);
+    tokens.push(j.json.token);
+  }
+  var j5 = await req('POST', '/api/join', { code: CODE, name: '旁观' });
+  ok(j5.status === 200 && j5.json.spectator === true, '第 5 人是看客');
+  var SPEC = j5.json.token;
+
+  var rooms = await req('GET', '/api/rooms');
+  ok(rooms.status === 200 && rooms.json.rooms.length >= 1, 'GET /api/rooms 列出房间');
+  var mine = (rooms.json.rooms || []).filter(function (r) { return r.code === CODE; })[0];
+  ok(!!mine, '列表里有刚开的这个房间（' + CODE + '）');
+  ok(mine && Array.isArray(mine.seats) && mine.seats.length === 4 &&
+    mine.humans + mine.bots + mine.openSeats === 4,
+    '房间概览标出四方人员情况：真人 ' + (mine && mine.humans) + ' / 机器人 ' +
+    (mine && mine.bots) + ' / 空位 ' + (mine && mine.openSeats));
+  ok(mine && mine.seats[0] && mine.seats[0].label === '东' && mine.seats[1].label === '北' &&
+    mine.seats[2].label === '西' && mine.seats[3].label === '南',
+    '房间概览的四方标注是 东 / 北 / 西 / 南');
+  ok(mine && typeof mine.spectators === 'number' && mine.spectators >= 1, '房间概览含看客数');
+
+  section('鉴权');
+  ok((await req('POST', '/api/action', { code: CODE, token: 'bogus', action: { type: 'start' } })).status === 401,
+    '错误令牌 → 401');
+  ok((await req('GET', '/api/stream?code=' + EC + '&token=bogus')).status === 401, '错误令牌的 SSE → 401');
+  ok((await req('POST', '/api/action', { code: 'ZZZZ', token: T1, action: { type: 'start' } })).status === 404,
+    '错误房间名 → 404');
+  var badType = await req('POST', '/api/action', { code: CODE, token: T1, action: { type: 'frobnicate' } });
+  ok(badType.status === 409 && badType.json && badType.json.ok === false && !!badType.json.error,
+    '未知动作被拒绝（HTTP ' + badType.status + '）');
+
+  section('主动拉快照 /api/state（SSE 没推送时的兜底）');
+  var stOk = await req('GET', '/api/state?code=' + EC + '&token=' + T1);
+  ok(stOk.status === 200 && stOk.json && stOk.json.code === CODE,
+    'GET /api/state 返回 200 且是本房间的快照');
+  ok(!!stOk.json.lobby && Array.isArray(stOk.json.lobby.seats) && stOk.json.lobby.seats.length === 4,
+    '快照带 lobby（四方座位）');
+  ok(Array.isArray(stOk.json.lobby.spectators), '快照带看客名单');
+  ok(typeof stOk.json.seq === 'number', '快照带 seq（客户端据此丢掉迟到的旧包）');
+  ok((await req('GET', '/api/state?code=' + EC + '&token=bogus')).status === 401,
+    '/api/state 错误令牌 → 401');
+  ok((await req('GET', '/api/state?code=ZZZZ&token=' + T1)).status === 404,
+    '/api/state 房间不存在 → 404');
+  ok((await req('GET', '/api/state')).status === 404, '/api/state 没带参数 → 404');
+
+  section('SSE 推送');
+  var one = await new Promise(function (resolve, reject) {
+    var r = http.request({ host: '127.0.0.1', port: PORT, method: 'GET',
+      path: '/api/stream?code=' + EC + '&token=' + T1 }, function (res) {
+      var buf = '';
+      var got = [];
+      res.on('data', function (c) {
+        buf += c.toString('utf8');
+        var re = /event: (\w+)\r?\ndata: (.*)\r?\n/g;
+        var m;
+        while ((m = re.exec(buf))) got.push({ ev: m[1], data: m[2] });
+        if (got.length >= 2) { r.destroy(); resolve(got); }
+      });
+    });
+    r.on('error', reject);
+    r.end();
+  });
+  ok(one.length >= 2 && one[0].ev === 'hello', 'SSE 先发 hello 再发 state');
+  var st = JSON.parse(one[1].data);
+  ok(st.code === CODE && st.me && st.me.seat === 0, '快照带房间名与我的座位');
+  ok(st.phase === 'lobby' && st.lobby && st.lobby.seats.length === 4, '大厅快照含四个方位');
+  ok(st.lobby.seats[0].isMe === true, '东家高亮为自己');
+  ok(st.lobby.seats[0].label === '东' && st.dirs.join('') === 'ENWS', '方位标注为东 / 北 / 西 / 南');
+
+  section('东家指定机器人并开局');
+  // 先挂上两条 SSE，才能看到定主 / 底牌阶段
+  var hStream = collectStream('/api/stream?code=' + EC + '&token=' + T1);
+  var sStream = collectStream('/api/stream?code=' + EC + '&token=' + SPEC);
+
+  var botS = await req('POST', '/api/action', { code: CODE, token: T1, action: { type: 'bot', dir: 'N', on: true } });
+  ok(botS.status === 200 && botS.json.ok, '东家把北（座位1）设成机器人');
+  var botW = await req('POST', '/api/action', { code: CODE, token: T1, action: { type: 'bot', dir: 'W', on: true } });
+  var botN = await req('POST', '/api/action', { code: CODE, token: T1, action: { type: 'bot', dir: 'S', on: true } });
+  ok(botW.json.ok && botN.json.ok, '西 / 南（座位3）也设成机器人');
+  var notHost = await req('POST', '/api/action', { code: CODE, token: tokens[1], action: { type: 'bot', dir: 'S', on: false } });
+  ok(notHost.status === 409 && notHost.json.ok === false, '非东家改机器人 → 409 + 错误说明');
+
+  var start = await req('POST', '/api/action', { code: CODE, token: T1, action: { type: 'start' } });
+  ok(start.status === 200 && start.json.ok, '东家开局');
+  var auto = await req('POST', '/api/action', { code: CODE, token: T1, action: { type: 'auto', on: true, strategy: 'team', intervalMs: 50 } });
+  ok(auto.json.ok, '真人开托管');
+
+  // 牌局进行中也要能主动拉到 lobby —— 「在线多人」按钮靠它兜底，
+  // 否则开局之后进来的客户端永远停在「正在等待房间状态」。
+  var midSt = await req('GET', '/api/state?code=' + EC + '&token=' + T1);
+  ok(midSt.status === 200 && midSt.json && midSt.json.phase !== 'lobby' && !!midSt.json.lobby,
+    '牌局进行中 /api/state 仍返回 lobby（当前 ' + (midSt.json && midSt.json.phase) + '）');
+  ok(midSt.json.lobby.running === true && midSt.json.lobby.canStart === false,
+    '牌局中 lobby.running=true / canStart=false');
+  ok(midSt.json.lobby.seats.length === 4, '牌局中的 lobby 仍含四方座位');
+  var specSt = await req('GET', '/api/state?code=' + EC + '&token=' + SPEC);
+  ok(specSt.status === 200 && Array.isArray(specSt.json.lobby.spectators) &&
+    specSt.json.lobby.spectators.length >= 1,
+    '看客拿得到同房看客名单（真人拿得到同一份）：' +
+    (specSt.json && specSt.json.lobby.spectators.map(function (s) { return s.name; }).join('/')));
+
+  section('对局中的快照裁剪（SSE）');
+  var done = false;
+  for (var k = 0; k < 1200 && !done; k++) {
+    await sleep(25);
+    var rr = await req('GET', '/api/records?code=' + EC);
+    if (rr.json && rr.json.records && rr.json.records.length >= 1) done = true;
+  }
+  ok(done, '整局通过 HTTP 跑完（托管）');
+
+  var hStates = hStream.states.filter(function (s) { return s.round; });
+  var sStates = sStream.states.filter(function (s) { return s.round; });
+  ok(hStates.length > 5, '真人收到 ' + hStates.length + ' 份带对局的快照');
+  ok(sStates.length > 5, '看客收到 ' + sStates.length + ' 份带对局的快照');
+
+  var badHands = hStates.filter(function (s) {
+    return s.round.hands.some(function (h, i) { return i !== 0 && h !== null; });
+  });
+  ok(badHands.length === 0, '真人快照里其他三家手牌始终为 null（' + badHands.length + ' 例异常）');
+
+  var badKitty = hStates.filter(function (s) {
+    return s.round.kitty !== null ||
+      (s.round.kittyOriginal !== null && s.round.enginePhase !== 'scoring');
+  });
+  ok(badKitty.length === 0, '真人快照里始终没有底牌（' + badKitty.length + ' 例异常）');
+
+  // 按 seq 配对：看客那一份里「还在手上、尚未打出」的牌，
+  // 绝不能出现在真人收到的同一份快照里。
+  // 打出后的牌、亮出来的定主牌、历史回顾都是公开信息，先从「隐藏集合」里剔掉。
+  var specBySeq = {};
+  sStates.forEach(function (s) { specBySeq[s.seq] = s; });
+  var paired = 0;
+  var leakedIds = [];
+  hStates.forEach(function (s) {
+    if (s.round.enginePhase === 'scoring') return;
+    var o = specBySeq[s.seq];
+    if (!o) return;
+    paired++;
+
+    var publicIds = {};
+    function mark(list) { (list || []).forEach(function (c) { if (c && c.id) publicIds[c.id] = true; }); }
+    if (s.round.bestDeclaration) mark(s.round.bestDeclaration.cards);
+    if (s.round.record) {
+      mark(s.round.record.kittyOriginal);
+      mark(s.round.record.kittyDiscard);
+      (s.round.record.log || []).forEach(function (t) { mark(t.plays && t.plays.map(function (p) { return p.cards; }).reduce(function (a, b) { return a.concat(b); }, [])); });
+      mark(s.round.record.captured && s.round.record.captured[0]);
+      mark(s.round.record.captured && s.round.record.captured[1]);
+    }
+    mark(s.round.trickPlays && s.round.trickPlays.map(function (p) { return p.cards; }).reduce(function (a, b) { return a.concat(b); }, []));
+    if (s.round.lastTrick) mark(s.round.lastTrick.plays.map(function (p) { return p.cards; }).reduce(function (a, b) { return a.concat(b); }, []));
+    mark(s.round.captured && s.round.captured[0]);
+    mark(s.round.captured && s.round.captured[1]);
+    mark(s.round.played);
+    mark(o.round.kitty);
+    mark(o.round.kittyOriginal);
+    mark(o.round.discarded);
+
+    var hidden = {};
+    [1, 2, 3].forEach(function (i) {
+      (o.round.hands[i] || []).forEach(function (c) { if (!publicIds[c.id]) hidden[c.id] = true; });
+    });
+    var raw = JSON.stringify(s);
+    Object.keys(hidden).forEach(function (id) {
+      if (raw.indexOf('"' + id + '"') >= 0 && leakedIds.indexOf(id) < 0) leakedIds.push(id);
+    });
+  });
+  ok(paired > 5, '按 seq 配对了 ' + paired + ' 组「真人 vs 看客」快照');
+  ok(leakedIds.length === 0,
+    '真人快照里不含任何「尚未打出」的他人手牌（泄露 ' + leakedIds.length + ' 张）');
+
+  var specOk = sStates.every(function (s) {
+    return s.round.hands.every(function (h) { return Array.isArray(h); });
+  });
+  ok(specOk, '看客每份快照都有四家手牌');
+  var specKitty = sStates.filter(function (s) { return Array.isArray(s.round.kitty) && s.round.kitty.length === 8; });
+  ok(specKitty.length > 0, '看客看得到 8 张底牌');
+
+  hStream.close();
+  sStream.close();
+
+  section('回顾持久化（HTTP）');
+  var recs = await req('GET', '/api/records?code=' + EC);
+  ok(recs.status === 200 && recs.json.records.length >= 1, 'GET /api/records 返回记录');
+  var rec1 = await req('GET', '/api/record?code=' + EC + '&round=1');
+  ok(rec1.status === 200 && rec1.json.record && rec1.json.record.log.length > 0, 'GET /api/record?round=1 返回完整记录');
+  ok(Array.isArray(rec1.json.record.kittyOriginal) && rec1.json.record.kittyOriginal.length === 8, '记录里有底牌');
+  ok((await req('GET', '/api/record?code=' + EC + '&round=99')).status === 404, '不存在的局 → 404');
+  ok((await req('GET', '/api/records?code=ZZZZ')).status === 404, '不存在的房间 → 404');
+
+  var roomFiles = [];
+  try { roomFiles = fs.readdirSync(path.join(TMP, CODE)); } catch (e) {}
+  ok(roomFiles.indexOf('round-001.json') >= 0, '磁盘上有 ' + CODE + '/round-001.json');
+}
+
+/* ============================================================ */
+async function main() {
+  try {
+    await tableTests();
+    await httpTests();
+  } catch (e) {
+    failed++;
+    console.error('\n测试异常：', e && e.stack || e);
+  }
+
+  console.log('\n----------------------------------------');
+  console.log('server: passed=' + passed + ' failed=' + failed);
+  try { srv.server.close(); } catch (e) {}
+  try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {}
+  process.exit(failed ? 1 : 0);
+}
+
+main();

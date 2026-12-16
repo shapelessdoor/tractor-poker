@@ -7,8 +7,8 @@
   var E = window.ShuangShengEngine;
   var Bots = window.ShuangShengBots;
 
-  var SEAT_NAMES = ['你', '右家', '对家', '左家'];
-  var SEAT_NAMES_2P = ['玩家1', '右家', '玩家2', '左家'];
+  var SEAT_NAMES = ['你', '下家', '对家', '上家'];
+  var SEAT_NAMES_2P = ['玩家1', '下家', '玩家2', '上家'];
   // 分组顺序的显示名（与 engine 的 DEFAULT_GROUP_ORDER 一一对应）
   var GROUP_NAMES = { const: '常主', main: '花色主', C: '♣', D: '♦', S: '♠', H: '♥' };
   var PLACE_NAMES = ['头游', '二游', '三游', '末游'];
@@ -45,6 +45,27 @@
     lastTrickWinner: null,
     centerMsg: '',
     phaseName: '准备中',
+
+    // ---- 在线多人 ----
+    online: false,          // 是否处在在线房间（此时 G.round 是快照门面，不是真 Round）
+    mySeat: 0,              // 本机玩家的绝对座位；看客固定为 0（只用于屏幕旋转）
+    isSpectator: false,     // 看客：没有手牌，但看得到四家手牌与底牌
+    room: null,             // { code, token, name }
+    netNames: null,         // 四个座位的玩家名（在线）
+    netBots: null,          // 四个座位上坐的是不是机器人（在线，用来挂 🤖）
+    netAbsent: null,        // 每个座位上的真人是否已退出房间（在线）
+    netLobby: null,         // 房间大厅快照（在线，**任何阶段都带**）
+    netSpectators: null,    // 看客名单（在线）
+    netSpecMeIdx: -1,       // 自己在看客名单里的下标（-1 = 不是看客）
+    netRoomCode: '',        // 当前房间名（在线）
+    netIsHost: false,       // 本机是否房主（在线）
+    lobbyWaitErr: '',       // 拉不到房间状态时的说明（房间被回收 / 令牌失效…）
+    snapSeq: 0,             // 最后处理过的快照序号（丢弃迟到的旧包）
+    declareSig: '',         // 定主弹窗内容签名（内容变了才重画）
+    playInitSeat: null,     // 出牌评估 / 清选区时的座位（防止每次快照都清掉用户选择）
+    shownResultRound: 0,    // 已经弹过结算的局号（一局只弹一次）
+    savedPartnerHuman: false,
+
     sortDir: 'desc',                     // 组内大小方向：'desc' 从大到小 | 'asc' 从小到大
     groupOrder: E.DEFAULT_GROUP_ORDER.slice(), // 分组先后（常主 → 花色主 → 各花色辅牌），可用鼠标拖动调换
     dealStyle: 'balanced',   // 发牌牌风：balanced | tractor | points | trump | single
@@ -69,11 +90,58 @@
   // 小工具
   // ------------------------------------------------------------------
   function $(id) { return document.getElementById(id); }
-  function seatName(seat) { return (G.partnerHuman ? SEAT_NAMES_2P : SEAT_NAMES)[seat]; }
-  function isHuman(seat) { return seat === 0 || (G.partnerHuman && seat === 2); }
-  function humanSeats() { return G.partnerHuman ? [0, 2] : [0]; }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (m) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m];
+    });
+  }
+
+  // 在线模式下的座位称呼：坐**东**方的玩家叫「东家」，依次类推
+  //   座位 0/1/2/3 = 东 / 北 / 西 / 南（原「南」「北」两位对调）
+  //   DIR_KEYS 与 css 里的 .dir-e/.dir-n/.dir-w/.dir-s 一一对应，颜色跟着字走
+  var ONLINE_SEAT_NAMES = ['东家', '北家', '西家', '南家'];
+  var DIR_FULL = ['东', '北', '西', '南'];
+  var DIR_KEYS = ['e', 'n', 'w', 's'];   // 与 css 里的 .dir-e/.dir-n/.dir-w/.dir-s 对应
+
+  /*
+   * 屏幕方位换算（在线模式的核心）：
+   *   d(seat)  绝对座位 → 屏幕位置（0=下 1=右 2=上 3=左）
+   *   a(pos)   屏幕位置 → 绝对座位
+   * 出牌轮转始终是**逆时针**（座位 +1），所以坐在屏幕下方的人，其下一家总在**右边**。
+   * 单机模式 mySeat = 0 → d(x) = x、a(x) = x，与改版前完全一致。
+   */
+  function d(seat) { return ((seat - G.mySeat) % 4 + 4) % 4; }
+  function a(pos) { return (pos + G.mySeat) % 4; }
+
+  // 某个座位的手牌张数：在线模式下「别人的手牌」是 null，只能看服务端给的计数
+  function handCount(seat) {
+    var r = G.round;
+    if (!r) return 0;
+    var h = r.hands && r.hands[seat];
+    if (h) return h.length;
+    return (r.handCounts && r.handCounts[seat]) || 0;
+  }
+
+  function seatName(seat) {
+    if (G.online) return G.netNames && G.netNames[seat] || ONLINE_SEAT_NAMES[seat] || ('座位' + seat);
+    return (G.partnerHuman ? SEAT_NAMES_2P : SEAT_NAMES)[seat];
+  }
+  function seatDirKey(seat) {
+    if (!G.online) return null;
+    return DIR_KEYS[((seat % 4) + 4) % 4];
+  }
+  // 在线模式：只有「我自己」这一手是我能操作的；看客没有手牌
+  function isHuman(seat) {
+    if (G.online) return !G.isSpectator && seat === G.mySeat;
+    return seat === 0 || (G.partnerHuman && seat === 2);
+  }
+  function humanSeats() {
+    if (G.online) return G.isSpectator ? [] : [G.mySeat];
+    return G.partnerHuman ? [0, 2] : [0];
+  }
   function teamOf(seat) { return E.teamOf(seat); }
-  function myTeam() { return 0; } // 你 + 对家 = 队0
+  // 你 + 对家 = 队0（在线看客没有「我方」，按东 / 西 那一队显示）
+  function myTeam() { return G.online ? E.teamOf(G.isSpectator ? 0 : G.mySeat) : 0; }
   function delay(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
   function toast(msg) {
@@ -197,7 +265,16 @@
   }
 
   function toggleAuto() {
-    G.auto.on = !G.auto.on;
+    var next = !G.auto.on;
+    if (G.online) {
+      // 在线：托管由**服务端**执行，这里只是把开关发过去
+      G.auto.on = next;
+      toast(next ? '已开启托管 · ' + strategyLabel() : '已关闭托管，交还给你操作');
+      sendAuto();
+      render();
+      return;
+    }
+    G.auto.on = next;
     if (G.auto.on) {
       toast('已开启托管 · ' + strategyLabel() + ' · 每 ' + G.auto.intervalMs + ' 毫秒出一张');
       resumeAuto();
@@ -207,8 +284,15 @@
     render();
   }
 
+  // 在线模式：把托管设置（开关 / 策略 / 间隔）交给服务端
+  function sendAuto() {
+    if (!G.online) return;
+    act({ type: 'auto', on: G.auto.on, strategy: G.auto.strategy, intervalMs: G.auto.intervalMs });
+  }
+
   // 打开托管时，若有正在等待玩家的人工决策，立即用托管逻辑接管
   function resumeAuto() {
+    if (G.online) return;   // 在线模式由服务端托管，本地不得改牌局
     if (!G.pendingType || !G.round) return;
     var type = G.pendingType, seat = G.pendingSeat, resolve = G.pendingResolve;
     var r = G.round;
@@ -250,13 +334,635 @@
     return choice;
   }
 
+  // ==================================================================
+  // 在线多人：房间名开桌 · SSE 推送 · 服务端权威
+  //   - 本地只做「渲染 + 发意图」，牌局永远在服务端
+  //   - 屏幕按 G.mySeat 转桌：自己永远在下方，下一家永远在右边
+  // ==================================================================
+  var Net = window.ShuangShengNet;
+  // DIR_FULL / DIR_KEYS / ONLINE_SEAT_NAMES 统一定义在文件开头的「座位称呼」处
+
+  // 发一个动作给服务端；被拒绝 / 断网都用 toast 说清楚
+  function act(action) {
+    if (!Net) { toast('在线模块未加载'); return Promise.resolve({ ok: false, error: '在线模块未加载' }); }
+    return Net.act(action).then(function (res) {
+      if (res && res.ok === false) toast(res.error || '服务端拒绝了这个操作');
+      return res;
+    }).catch(function (e) {
+      toast((e && e.message) || '网络错误，操作没发出去');
+      return { ok: false, error: e && e.message };
+    });
+  }
+
+  function onNetStatus(text, isErr) {
+    var chip = $('chipRoom');
+    if (!chip) return;
+    chip.textContent = text || '';
+    chip.classList.toggle('off', !!isErr);
+  }
+
+  function netPhaseLabel(phase) {
+    switch (phase) {
+      case 'lobby': return '等待落座';
+      case 'declare': return '定主中…';
+      case 'kitty': return '扣底牌';
+      case 'playing': return '出牌';
+      case 'roundEnd': return '本局结算';
+      case 'gameOver': return '游戏结束';
+      default: return '连接中…';
+    }
+  }
+
+  // ---- 进入在线房间（拆掉本地牌局）----
+  function enterOnline(sess) {
+    G.token++;                       // 掐掉本地牌局的异步循环
+    // 本地「定主思考」被掐断时，thinkingPhase 会在换令牌后提前返回，
+    // 不在这里清就会永远卡在 true → 在线操作栏一直显示「立即开始定主」。
+    G.thinking = false; G.thinkingSkip = false; G.thinkingSec = 0;
+    cancelPending();
+    closeAllModals();
+    G.online = true;
+    G.isSpectator = false;
+    G.mySeat = 0;
+    G.savedPartnerHuman = G.partnerHuman;
+    G.partnerHuman = false;          // 在线绝不渲染「对家手牌」
+    G.round = null;
+    G.snapSeq = 0;
+    G.history = [];
+    G.currentRecord = null;
+    G.gameOver = false;
+    G.stats = freshStats();
+    G.pendingType = null; G.pendingSeat = null; G.pendingResolve = null;
+    G.showingTrick = false; G.lastTrick = null; G.centerMsg = '';
+    G.roundLog = [];
+    G.memory = { played: [] };
+    G.netNames = null; G.netLobby = null; G.netSpectators = null;
+    G.netBots = null;
+    G.netSpecMeIdx = -1;
+    G.netRoomCode = sess.code; G.netIsHost = false;
+    G.netAbsent = null;
+    G.lobbyWaitErr = '';
+    G.phaseName = '连接中…';
+    G.shownResultRound = 0;
+    G.playInitSeat = null;
+    G.declareSig = '';
+    G.prevNetPhase = '';
+
+    if (Net) {
+      Net.state = { code: sess.code, token: sess.token, name: sess.name || '' };
+      Net.online = true;
+      Net.saveSession();
+      Net.onState = onNetState;
+      Net.onStatus = onNetStatus;
+      Net.connect();
+    }
+    document.body.classList.add('online-mode');
+    render();
+    toast('已加入房间 ' + sess.code);
+  }
+
+  function leaveOnline() {
+    if (Net) {
+      try { Net.act({ type: 'leave' }); } catch (e) {}
+      Net.disconnect();
+    }
+    G.online = false;
+    G.isSpectator = false;
+    G.mySeat = 0;
+    G.thinking = false; G.thinkingSkip = false; G.thinkingSec = 0;
+    G.room = null;
+    G.round = null;
+    G.netNames = null; G.netLobby = null; G.netSpectators = null; G.netRoomCode = '';
+    G.netBots = null;
+    G.netSpecMeIdx = -1;
+    G.netIsHost = false;
+    G.netAbsent = null;
+    G.lobbyWaitErr = '';
+    G.snapSeq = 0;
+    G.pendingType = null; G.pendingSeat = null; G.pendingResolve = null;
+    G.partnerHuman = G.savedPartnerHuman;
+    G.prevNetPhase = '';
+    document.body.classList.remove('online-mode', 'spec-mode');
+    closeAllModals();
+    startGame();
+    toast('已回到单机模式');
+  }
+
+  // ---- 收到一份按我裁剪过的快照 ----
+  function onNetState(snap) {
+    if (!G.online || !snap) return;
+    if (typeof snap.seq === 'number' && snap.seq < G.snapSeq) return;   // 迟到的旧包
+    G.snapSeq = snap.seq;
+    G.netRoomCode = snap.code || G.netRoomCode;
+    if (snap.names) G.netNames = snap.names;
+    if (snap.bots) G.netBots = snap.bots;
+    // 每个座位上的真人是否已退出房间（超宽限期 → 机器人接管中）
+    G.netAbsent = snap.absent || null;
+    if (snap.stats) G.stats = snap.stats;
+    if (snap.difficulty) {
+      G.difficulty = snap.difficulty;
+      var de = $('difficulty'); if (de) de.value = snap.difficulty;
+    }
+    if (snap.dealStyle) {
+      G.dealStyle = snap.dealStyle;
+      var ds = $('dealStyle'); if (ds) ds.value = snap.dealStyle;
+    }
+
+    // ---- 我是谁 ----
+    var spec = !!(snap.me && snap.me.spectator);
+    if (spec !== G.isSpectator) {
+      G.isSpectator = spec;
+      document.body.classList.toggle('spec-mode', spec);
+      G.shownResultRound = 0;
+      G.playInitSeat = null;
+    }
+    G.mySeat = (snap.me && typeof snap.me.seat === 'number' && snap.me.seat >= 0) ? snap.me.seat : 0;
+    G.room = { code: snap.code, token: Net ? Net.state.token : null, name: snap.me && snap.me.name };
+
+    var chip = $('chipRoom');
+    if (chip) {
+      chip.classList.remove('off');
+      chip.textContent = '🌐 ' + snap.code + ' · ' +
+        (G.isSpectator ? '👁 看客' : '你坐' + DIR_FULL[G.mySeat] + '方 · ' + seatName(G.mySeat));
+    }
+
+    var rd = snap.round;
+    var prevPhase = G.prevNetPhase;
+    G.prevNetPhase = snap.phase;
+
+    // ---- 大厅：**任何阶段都带** ----
+    // 牌局进行中也要能看落座方位与看客名单（否则「开局后再进房」的客户端
+    // 永远拿不到 lobby → 落座大厅一直停在「正在等待房间状态」）。
+    if (snap.lobby) {
+      var sps = snap.lobby.spectators || [];
+      G.netLobby = snap.lobby;
+      G.netSpectators = sps.map(function (s) { return s.name; });
+      G.netSpecMeIdx = -1;
+      for (var si = 0; si < sps.length; si++) if (sps[si] && sps[si].isMe) G.netSpecMeIdx = si;
+      G.netIsHost = !!snap.lobby.isHost;
+      G.lobbyWaitErr = '';
+    }
+
+    if (snap.phase === 'lobby') {
+      G.shownResultRound = 0;
+      G.gameOver = false;
+    }
+
+    if (!rd) {
+      G.round = null;
+      G.pendingType = null; G.pendingSeat = null;
+      G.showingTrick = false; G.lastTrick = null; G.centerMsg = '';
+      G.roundLog = []; G.memory = { played: [] };
+      G.playInitSeat = null; G.declareSig = '';
+      G.phaseName = netPhaseLabel(snap.phase);
+      closeModal('modalDeclare'); closeModal('modalKitty');
+    } else {
+      G.round = Net.buildFacade(snap);
+      G.roundNo = rd.roundNo;
+      G.levels = { 0: rd.levels[0], 1: rd.levels[1] };
+      G.defendingTeam = rd.defendingTeam;
+      G.dealer = rd.dealer;
+      G.gameOver = snap.gameOver === true;
+      G.pendingType = rd.pendingType;
+      G.pendingSeat = rd.pendingSeat;
+      G.showingTrick = !!rd.showingTrick;
+      G.lastTrick = rd.lastTrick || null;
+      G.centerMsg = rd.centerMsg || '';
+      G.roundLog = rd.roundLog || [];
+      G.memory = { played: rd.played || [] };
+      G.kittySeat = rd.kittySeat;
+      G.phaseName = netPhaseLabel(snap.phase);
+
+      // 托管状态以服务端为准
+      if (!G.isSpectator && snap.auto) {
+        var mine = snap.auto[String(G.mySeat)];
+        if (mine) {
+          G.auto.on = !!mine.on;
+          if (mine.strategy) G.auto.strategy = mine.strategy;
+          if (mine.intervalMs) G.auto.intervalMs = mine.intervalMs;
+          var asel = $('autoStrategy'); if (asel) asel.value = G.auto.strategy;
+          var aint = $('autoInterval'); if (aint) aint.value = G.auto.intervalMs;
+        }
+      }
+
+      // ---- 弹窗：轮到我就开，不轮到我就关 ----
+      var wantDeclare = G.pendingType === 'declare' && G.pendingSeat === G.mySeat && !G.isSpectator;
+      if (!wantDeclare) {
+        if (!$('modalDeclare').classList.contains('hidden')) closeModal('modalDeclare');
+        G.declareSig = '';
+      } else {
+        maybeOpenDeclare();
+      }
+
+      var wantKitty = G.pendingType === 'kitty' && G.pendingSeat === G.mySeat && !G.isSpectator;
+      if (!wantKitty) {
+        if (!$('modalKitty').classList.contains('hidden')) closeModal('modalKitty');
+        G.discardSelected = []; G.kittyStrats = [];
+      } else {
+        maybeOpenKitty();
+      }
+      syncPlayInit();
+    }
+
+    // ---- 结算 / 结束（一局只弹一次）----
+    if (snap.phase === 'roundEnd' || snap.phase === 'gameOver') {
+      var rec = snap.record;
+      if (rec && rec.round !== G.shownResultRound) {
+        G.shownResultRound = rec.round;
+        G.currentRecord = rec;
+        pushHistory(rec);
+        if (snap.phase === 'gameOver') showGameOver(snap.winnerTeam, rec);
+        else showResult(rec);
+      }
+    } else {
+      if (!$('modalResult').classList.contains('hidden')) closeModal('modalResult');
+      if (!$('modalGameOver').classList.contains('hidden')) closeModal('modalGameOver');
+    }
+
+    refreshHistory(snap);
+
+    // ---- 大厅弹窗：刚进大厅时自动打开；**只有「开局那一瞬间」才自动收起** ----
+    // 旧版只要 phase !== 'lobby' 就强行关掉，于是牌局中点「在线多人」打开的
+    // 大厅会被下一条快照立刻拍掉 —— 看客名单与「离开房间」根本来不及看。
+    if (snap.phase === 'lobby') {
+      if (prevPhase !== 'lobby') openModal('modalLobby');
+      renderLobby();
+    } else if (prevPhase === 'lobby' && !$('modalLobby').classList.contains('hidden')) {
+      closeModal('modalLobby');
+    } else if (!$('modalLobby').classList.contains('hidden')) {
+      renderLobby();                 // 牌局中开着大厅 → 内容跟着快照刷新
+    }
+
+    render();
+  }
+
+  function pushHistory(rec) {
+    if (!rec) return;
+    for (var i = 0; i < G.history.length; i++) {
+      if (G.history[i].round === rec.round) { G.history[i] = rec; return; }
+    }
+    G.history.push(rec);
+  }
+
+  // 回顾：以服务端落盘的记录为准（含完整 log）
+  function refreshHistory(snap) {
+    if (!Net || !Net.online) return;
+    var want = snap.recordCount || 0;
+    if (want === G._histWant && G.history.length === want) return;
+    G._histWant = want;
+    Net.records().then(function (json) {
+      if (!Net.online) return;
+      var list = (json && json.records) || [];
+      G.history = list;
+      sideSafe(renderReplayList);
+    }).catch(function () { /* 房间可能已关闭 */ });
+  }
+
+  // ---- 轮到我定主：打开 / 按内容签名刷新 ----
+  function maybeOpenDeclare() {
+    if (!G.online || !G.round || G.isSpectator) return;
+    var best = G.round.bestDeclaration;
+    var sig = G.mySeat + '|' + (best ? best.seat + ':' + best.strength : '-');
+    var open = !$('modalDeclare').classList.contains('hidden');
+    if (open && sig === G.declareSig) return;      // 内容没变就不重画
+    G.declareSig = sig;
+    humanDeclare(G.mySeat);
+  }
+
+  // ---- 轮到我扣底牌：打开一次即可（内容由点击驱动）----
+  function maybeOpenKitty() {
+    if (!G.online || !G.round || G.isSpectator) return;
+    if (!$('modalKitty').classList.contains('hidden')) return;
+    G.discardSelected = [];
+    humanKitty(G.mySeat);
+  }
+
+  // ---- 出牌：换人时清一次选区并重算「出牌评估」----
+  function syncPlayInit() {
+    if (!G.online || !G.round || G.isSpectator) return;
+    if (G.pendingType === 'play' && G.pendingSeat != null) {
+      if (G.playInitSeat === G.pendingSeat) return;
+      G.playInitSeat = G.pendingSeat;
+      G.recommendText = ''; G.recommendCards = null; G.playEvalSel = -1;
+      clearSelection();
+      if (G.pendingSeat === G.mySeat) {
+        G.playStrats = Bots.playStrategies(
+          G.round.hands[G.mySeat], G.round.trickPlays, G.round.ctx(), G.mySeat, { memory: G.memory });
+      } else {
+        G.playStrats = [];
+      }
+    } else if (G.playInitSeat !== null) {
+      G.playInitSeat = null;
+      G.playStrats = [];
+      clearSelection();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 落座大厅
+  // ------------------------------------------------------------------
+  // 快照没到位时（刚进房、SSE 断了、房间被服务端回收）**主动拉一次**，
+  // 免得大厅永远停在「正在等待房间状态」。2 秒内只拉一次，避免刷屏。
+  var lobbyReqAt = 0;
+  var lobbyRetryTimer = null;
+  /** 返回 true = 已经发起了拉取；false = 被节流 / 不该拉 */
+  function requestLobbyState(force) {
+    if (!G.online || !Net || typeof Net.fetchState !== 'function') return false;
+    var now = Date.now();
+    if (!force && now - lobbyReqAt < 2000) return false;
+    lobbyReqAt = now;
+    Net.fetchState().then(function (snap) {
+      if (!G.online || !snap) return;
+      G.snapSeq = 0;                    // 主动拉回来的一定是当前最新状态
+      onNetState(snap);
+      if (!$('modalLobby').classList.contains('hidden')) renderLobby();
+    }).catch(function (e) {
+      var st = e && e.status;
+      G.lobbyWaitErr = st === 404
+        ? '这个房间已经被回收了（长时间没有人在线）。换一个房间，或者回到单机牌局。'
+        : (st === 401
+          ? '登录状态已失效，请重新加入房间。'
+          : '拿不到房间状态：' + ((e && e.message) || '网络错误'));
+      if (!$('modalLobby').classList.contains('hidden')) renderLobby();
+    });
+    return true;
+  }
+  /** 被节流挡下时，到点再画一次 —— 否则「正在等待」会一直挂着没人管 */
+  function scheduleLobbyRetry() {
+    if (lobbyRetryTimer) return;
+    lobbyRetryTimer = setTimeout(function () {
+      lobbyRetryTimer = null;
+      if (G.online && !G.netLobby &&
+        !$('modalLobby').classList.contains('hidden')) renderLobby();
+    }, 2100);
+  }
+
+  function renderLobby() {
+    if (!G.online) return;
+    var box = $('lobbyBody');
+    if (!box) return;
+    var lb = G.netLobby;
+    if (!lb) {
+      // 还没等到房间状态 —— 给出路，而不是干等：
+      //   · 有错（房间被回收 / 令牌失效）→ 明说，并允许「离开房间」；
+      //   · 没错 → 拉一次快照，拉到就自己变成正常大厅。
+      box.innerHTML = '<div class="lobby-wait">' +
+        '<p class="hint">' + (G.lobbyWaitErr ? esc(G.lobbyWaitErr) : '正在等待房间状态…') + '</p>' +
+        '<div class="modal-foot">' +
+        '<button class="btn btn-ghost" id="btnLobbyQuit">离开房间</button>' +
+        '<button class="btn btn-primary" id="btnLobbyRefetch"' + (G.lobbyWaitErr ? '' : ' disabled') +
+        '>重新获取</button>' +
+        '</div></div>';
+      var bq = $('btnLobbyQuit');
+      if (bq) bq.addEventListener('click', leaveOnline);
+      var br = $('btnLobbyRefetch');
+      if (br) br.addEventListener('click', function () { G.lobbyWaitErr = ''; requestLobbyState(true); });
+      if (!G.lobbyWaitErr && !requestLobbyState()) scheduleLobbyRetry();
+      return;
+    }
+    G.lobbyWaitErr = '';
+    var running = !!G.round;              // 牌局进行中 → 大厅只读（坐下/改机器人/开始都会被服务端拒绝）
+
+    var html = '<div class="room-line">' +
+      '<span class="room-meta">房间名</span>' +
+      '<b class="room-code">' + esc(G.netRoomCode) + '</b>' +
+      '<span class="room-meta">把吉庆房间名发给朋友，或打开 <b>?room=' + esc(G.netRoomCode) + '</b> 直接进</span>' +
+      '</div>';
+
+    html += '<div class="lobby-seats">';
+    lb.seats.forEach(function (s, i) {
+      var key = DIR_KEYS[i];
+      var cls = 'lobby-seat' + (s.empty ? ' free' : '') + (s.isMe ? ' me' : '') + (s.isBot ? ' bot' : '');
+      var canSit = !!s.empty;                       // 空位就能坐（换位也走这里）
+      if (canSit) cls += ' can-sit';
+      html += '<div class="' + cls + '" data-dir="' + s.dir + '"' + (canSit ? ' data-sit="' + s.dir + '"' : '') + '>';
+      if (s.isMe) html += '<span class="ls-me-tag">你</span>';
+      html += '<span class="dir-badge lg dir-' + key + '">' + DIR_FULL[i] + '</span>';
+      html += '<div class="ls-dir">' + s.label + '</div>';
+      if (s.empty) {
+        html += '<div class="ls-empty">空位</div>';
+      } else {
+        html += '<div class="ls-name">' + esc(s.name) + (s.isBot ? ' 🤖' : '') + '</div>';
+        html += '<div class="ls-role">' + (s.isBot ? '机器人玩家' : '真人') +
+          (s.isBot ? '' : (s.absent ? ' · 🤖 机器人接管中' : (s.connected ? '' : ' · 掉线'))) + '</div>';
+      }
+      // 只有东家（或代为主持的在座真人）能指定机器人；牌局进行中大厅只读
+      var acts = [];
+      if (!running && G.netIsHost && !s.isMe) {
+        acts.push('<button class="btn btn-ghost" data-bot="' + s.dir + '" data-on="' +
+          (s.isBot ? '0' : '1') + '">' + (s.isBot ? '改成真人' : '设为机器人') + '</button>');
+      }
+      if (!running && s.empty) acts.push('<button class="btn btn-primary" data-sit="' + s.dir + '">坐下</button>');
+      if (!running && s.isMe) acts.push('<button class="btn btn-ghost" data-watch="1">转看客</button>');
+      html += '<div class="ls-act">' + acts.join('') + '</div>';
+      html += '</div>';
+    });
+    html += '</div>';
+
+    // 看客名单
+    var specs = lb.spectators || [];
+    html += '<div class="spec-row"><span class="spec-cap">👁 看客（' + specs.length + '）· 可看到所有人的手牌与底牌</span>';
+    html += specs.map(function (s) {
+      return '<span class="spec-chip' + (s.isMe ? ' me' : '') + '">' + esc(s.name) + (s.isMe ? '（你）' : '') + '</span>';
+    }).join('');
+    html += G.isSpectator ? '<span class="spec-badge">你现在是看客</span>' : '';
+    html += '</div>';
+
+    // 主持人设置
+    if (running) {
+      html += '<div class="online-note">牌局进行中 · 这里只看落座与方位，点<b>离开房间</b>可回到单机牌局。</div>';
+    } else if (G.netIsHost) {
+      html += '<div class="online-note"><b>你是主持</b>：可以把任意方位设成<b>机器人玩家</b>（三缺一 / 二缺二都行），' +
+        '四个方位都有人（或机器人）后点<b>开始</b>。难度在左上角「机器人难度」里改。</div>';
+    } else {
+      html += '<div class="online-note">等<b>坐东</b>的玩家指定机器人并开始。</div>';
+    }
+
+    html += '<div class="net-err" id="lobbyErr"></div>';
+    html += '<div class="modal-foot" style="margin-top:10px">' +
+      '<button class="btn btn-ghost" id="btnLobbyLeave">离开房间</button>' +
+      (running
+        ? '<span class="hint">牌局进行中</span>'
+        : (G.netIsHost
+          ? '<button class="btn btn-primary" id="btnLobbyStart"' + (lb.canStart ? '' : ' disabled') + '>开始游戏</button>'
+          : '<span class="hint">' + (lb.ready ? '已就绪，等东家开始' : '还没坐满') + '</span>')) +
+      '</div>';
+
+    box.innerHTML = html;
+
+    box.querySelectorAll('[data-sit]').forEach(function (b) {
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        act({ type: 'sit', dir: b.getAttribute('data-sit') });
+      });
+    });
+    box.querySelectorAll('[data-bot]').forEach(function (b) {
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        act({ type: 'bot', dir: b.getAttribute('data-bot'), on: b.getAttribute('data-on') === '1' });
+      });
+    });
+    var w = box.querySelector('[data-watch]');
+    if (w) w.addEventListener('click', function () { act({ type: 'watch' }); });
+    var st = $('btnLobbyStart');
+    if (st) st.addEventListener('click', function () { act({ type: 'start' }); });
+    var lv = $('btnLobbyLeave');
+    if (lv) lv.addEventListener('click', leaveOnline);
+  }
+
+  // ------------------------------------------------------------------
+  // 进入在线：顶栏按钮 / 建桌 / 加入 / 深链 / 断线重连
+  // ------------------------------------------------------------------
+  // ------------------------------------------------------------------
+  // 玩家取名：真人没填昵称时，自动发一个「二字文雅词」（梅兰 / 琴棋 / 纸砚 …）
+  // 字池在 js/naming.js —— 7 组 × 每组 4 字 = 28 个文雅字，
+  // 同组任取两字即成一个文雅词，共 7 × 4 × 3 = 84 种，且不会出「梅书」这种怪词。
+  // ------------------------------------------------------------------
+  function defaultPlayerName() {
+    var N = (typeof window !== 'undefined' && window.ShuangShengNaming) || null;
+    return (N && N.randomName()) || '玩家';
+  }
+
+  function openOnlineModal(prefill) {
+    if (!Net) { toast('在线模块未加载'); return; }
+    if (G.online) { openModal('modalLobby'); renderLobby(); return; }
+    var ci = $('joinCode');
+    if (ci && prefill) ci.value = prefill;
+    var ni = $('myName');
+    if (ni && !ni.value) ni.value = (Net.state && Net.state.name) || defaultPlayerName();
+    openModal('modalOnline');
+    renderRoomList();          // 顺手把「服务器上现有哪些房间」列出来，方便直接点着填
+  }
+
+  // ------------------------------------------------------------------
+  // 房间名 = 两个吉庆字（字池见 server.js 的 AUSPICIOUS_CHARS）
+  // ------------------------------------------------------------------
+  function normCode(v) { return String(v == null ? '' : v).replace(/\s+/g, '').toUpperCase(); }
+  function codeLen(c) { return Array.from(c).length; }
+
+  function dirKeyOf(dir) {
+    var k = String(dir || '').toLowerCase();
+    return (k === 'e' || k === 'n' || k === 'w' || k === 's') ? k : 'e';
+  }
+
+  function roomSitText(r) {
+    var p = [];
+    p.push((r.humans || 0) + ' 真人');
+    if (r.bots) p.push(r.bots + ' 机器人');
+    if (r.spectators) p.push(r.spectators + ' 看客');
+    if (r.openSeats) p.push('空 ' + r.openSeats + ' 位');
+    p.push(netPhaseLabel(r.phase));
+    if (r.roundNo > 1) p.push('第 ' + r.roundNo + ' 局');
+    return p.join(' · ');
+  }
+
+  /** 加入窗里「当前服务器有的房间」列表：点一下自动填进房间名输入框 */
+  function renderRoomList() {
+    var box = $('roomList');
+    if (!box || !Net || !Net.rooms) return;
+    box.innerHTML = '<div class="room-list-head">正在读取服务器上的房间…</div>';
+    Net.rooms().then(function (res) {
+      var list = (res && res.rooms) || [];
+      if (!list.length) {
+        box.innerHTML = '<div class="room-list-head">服务器上还没有房间，点左边 <b>「开桌」</b> 开一个吧</div>';
+        return;
+      }
+      box.innerHTML = '<div class="room-list-head">服务器上现有 <b>' + list.length + '</b> 个房间 · 点一下自动填入' +
+        '<button type="button" class="btn btn-ghost room-refresh" id="btnRoomRefresh">刷新</button></div>' +
+        list.map(function (r) {
+          var chips = (r.seats || []).map(function (s) {
+            if (!s) return '<span class="room-chip empty">空位</span>';
+            return '<span class="room-chip' + (s.isBot ? ' bot' : '') + '">' +
+              '<i class="dir-badge xs dir-' + dirKeyOf(s.dir) + '">' + esc(s.label) + '</i>' +
+              esc(s.name) + '</span>';
+          }).join('');
+          return '<button type="button" class="room-item" data-room="' + esc(r.code) + '" title="点击填入房间名">' +
+            '<span class="room-item-top"><b class="room-code">' + esc(r.code) + '</b>' +
+            '<span class="room-meta">' + esc(roomSitText(r)) + '</span></span>' +
+            '<span class="room-seats">' + chips + '</span>' +
+            '</button>';
+        }).join('');
+      box.querySelectorAll('[data-room]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var ci = $('joinCode');
+          if (ci) ci.value = b.getAttribute('data-room');
+          var er = $('onlineErr'); if (er) er.textContent = '';
+        });
+      });
+      var rf = $('btnRoomRefresh');
+      if (rf) rf.addEventListener('click', function (ev) { ev.stopPropagation(); renderRoomList(); });
+    }).catch(function () {
+      box.innerHTML = '<div class="room-list-head">房间列表读取失败 ' +
+        '<button type="button" class="btn btn-ghost room-refresh" id="btnRoomRetry">重试</button></div>';
+      var rf2 = $('btnRoomRetry');
+      if (rf2) rf2.addEventListener('click', function () { renderRoomList(); });
+    });
+  }
+
+  function wireOnline() {
+    var bo = $('btnOnline');
+    if (bo) bo.addEventListener('click', function () {
+      if (G.online) { openModal('modalLobby'); renderLobby(); }
+      else openOnlineModal('');
+    });
+
+    var cr = $('btnCreateRoom');
+    if (cr) cr.addEventListener('click', function () {
+      var name = ($('myName').value || '').trim() || defaultPlayerName();
+      cr.disabled = true;
+      Net.createRoom(name).then(function (res) {
+        cr.disabled = false;
+        enterOnline({ code: res.code, token: res.token, name: name });
+        closeModal('modalOnline');
+      }).catch(function (e) {
+        cr.disabled = false;
+        $('onlineErr').textContent = e.message || '开桌失败';
+      });
+    });
+
+    var jr = $('btnJoinRoom');
+    if (jr) jr.addEventListener('click', function () {
+      var code = normCode($('joinCode').value);
+      var name = ($('myName').value || '').trim() || defaultPlayerName();
+      if (codeLen(code) !== 2) {
+        $('onlineErr').textContent = '房间名是两个吉庆字（如「吉祥」），也可以直接在下面的房间列表里点一个';
+        return;
+      }
+      jr.disabled = true;
+      Net.joinRoom(code, name).then(function (res) {
+        jr.disabled = false;
+        enterOnline({ code: res.code, token: res.token, name: name });
+        closeModal('modalOnline');
+      }).catch(function (e) {
+        jr.disabled = false;
+        $('onlineErr').textContent = e.message || '加入失败';
+      });
+    });
+  }
+
+  // 断线重连后自动回到房间（sessionStorage 里有码和令牌）
+  function resumeOnline() {
+    if (!Net) return;
+    var sess = Net.loadSession();
+    if (sess) { enterOnline(sess); return; }
+    // ?room=吉庆  深链（中文会被浏览器百分号编码，先解回来）
+    var m = /[?&]room=([^&]*)/.exec(location.search || '');
+    if (!m) return;
+    var code = m[1];
+    try { code = decodeURIComponent(code); } catch (e) { /* 已经是明文 */ }
+    code = normCode(code);
+    if (codeLen(code) === 2) openOnlineModal(code);
+  }
+
   // ------------------------------------------------------------------
   // 启动 / 重开
   // ------------------------------------------------------------------
   function init() {
     wireStatic();
     loadSettings();
+    wireOnline();
     startGame();
+    resumeOnline();     // 刷新页面后回到原来的房间；?room=吉庆 深链则直接打开加入框
   }
 
   function loadSettings() {
@@ -325,8 +1031,15 @@
   }
 
   function wireStatic() {
-    $('difficulty').addEventListener('change', function () { G.difficulty = $('difficulty').value; persistSettings(); toast('难度：' + this.options[this.selectedIndex].text); });
-    $('partnerBot').addEventListener('change', function () { G.partnerHuman = $('partnerBot').value === 'human'; persistSettings(); startGame(); });
+    $('difficulty').addEventListener('change', function () {
+      G.difficulty = $('difficulty').value; persistSettings();
+      if (G.online) { act({ type: 'settings', difficulty: G.difficulty }); return; }
+      toast('难度：' + this.options[this.selectedIndex].text);
+    });
+    $('partnerBot').addEventListener('change', function () {
+      if (G.online) { $('partnerBot').value = G.partnerHuman ? 'human' : 'bot'; toast('在线模式：搭档由房间里的真人决定'); return; }
+      G.partnerHuman = $('partnerBot').value === 'human'; persistSettings(); startGame();
+    });
     $('btnRestart').addEventListener('click', startGame);
     $('btnRules').addEventListener('click', function () { buildRules(); openModal('modalRules'); });
     $('btnScore').addEventListener('click', function () { buildScoreModal(); openModal('modalScore'); });
@@ -367,6 +1080,7 @@
       persistSettings();
       updateDealStyleTip();
       var info = E.dealStyleInfo(G.dealStyle);
+      if (G.online) { act({ type: 'settings', dealStyle: G.dealStyle }); return; }
       toast('发牌牌风：' + info.name + ' · ' + info.desc + '（下一局生效）');
     });
 
@@ -399,6 +1113,7 @@
     $('autoStrategy').addEventListener('change', function () {
       G.auto.strategy = $('autoStrategy').value;
       persistSettings();
+      sendAuto();
       render();
       toast('托管策略：' + strategyLabel() + '（' + strategyDesc() + '）');
     });
@@ -408,6 +1123,7 @@
       G.auto.intervalMs = Math.max(200, Math.min(10000, v));
       $('autoInterval').value = G.auto.intervalMs;
       persistSettings();
+      sendAuto();
       render();
       toast('托管出牌间隔：每 ' + G.auto.intervalMs + ' 毫秒一张');
     });
@@ -429,6 +1145,11 @@
   }
 
   function startGame() {
+    if (G.online) {
+      // 在线模式：整局由服务端驱动，这里只负责「回大厅重开」
+      act({ type: 'restart' });
+      return;
+    }
     cancelPending();
     closeAllModals();
     G.token = (G.token || 0) + 1;
@@ -547,10 +1268,13 @@
     setPhase('定主');
 
     for (var idx = 0; idx < order.length; idx++) {
+      // 牌局被换掉了（重新开始 / 进入在线房间）→ 立刻收手，别再碰新牌局
+      if (!G.round || G.round !== r) return;
       var seat = order[idx];
       if (!r.canDeclare(seat)) continue; // 坐庄人不能定主
       if (isHuman(seat) && !G.auto.on) {
         await humanDeclare(seat);
+        if (!G.round || G.round !== r) return;
       } else {
         // 机器人不覆盖“玩家”已做的定主（避免玩家定主被莫名改回无主/别的花色）
         var bestSeat = r.bestDeclaration && r.bestDeclaration.seat;
@@ -623,12 +1347,13 @@
 
   // 「定主思考」阶段状态条里：你自己的定主评分（只有你能看到自己的牌）
   function thinkScoreText(r) {
-    if (!r || !r.canDeclare(0)) return '';
-    var opts = r.declarationOptions(0);
+    var s = G.mySeat;
+    if (!r || !r.canDeclare(s)) return '';
+    var opts = r.declarationOptions(s);
     if (!opts.length) return '';
     var top = null;
     opts.forEach(function (o) {
-      var ev = E.declarationScore(r.hands[0], r.trumpRank, o);
+      var ev = E.declarationScore(r.hands[s], r.trumpRank, o);
       if (!top || ev.score > top.score) top = ev;
     });
     var v = VERDICT_LABEL[top.verdict] || VERDICT_LABEL.mid;
@@ -638,6 +1363,7 @@
   function humanDeclare(seat) {
     return new Promise(function (resolve) {
       var r = G.round;
+      if (!r) { resolve(null); return; }   // 牌局已切换（重开 / 进入在线）
       // 列出**所有**可以定主的组合；压不过当前定主的置灰不可点
       var all = r.declarationOptions(seat);
       var best = r.bestDeclaration;
@@ -698,8 +1424,11 @@
       body.querySelectorAll('[data-decl]').forEach(function (btn) {
         btn.addEventListener('click', function () {
           if (btn.disabled) return;
-          var o = all[parseInt(btn.getAttribute('data-decl'), 10)];
+          var idx = parseInt(btn.getAttribute('data-decl'), 10);
+          var o = all[idx];
           if (!o) return;
+          // 在线：只把「第几号组合」发给服务端，弹窗保持打开直到快照推进
+          if (G.online) { onlineDeclare(idx); return; }
           r.declare(seat, o);
           closeModal('modalDeclare');
           G.pendingType = null; G.pendingSeat = null; G.pendingResolve = null;
@@ -710,17 +1439,29 @@
       if (recBtn) recBtn.addEventListener('click', function () {
         var o = recommendDeclare(seat);
         if (!o) return;
+        if (G.online) {
+          var oi = -1;
+          all.forEach(function (x, i) { if (x === o) oi = i; });
+          if (oi >= 0) onlineDeclare(oi);
+          return;
+        }
         r.declare(seat, o);
         closeModal('modalDeclare');
         G.pendingType = null; G.pendingSeat = null; G.pendingResolve = null;
         render(); resolve();
       });
       $('btnPassDeclare').addEventListener('click', function () {
+        if (G.online) { onlineDeclare(-1); return; }
         closeModal('modalDeclare');
         G.pendingType = null; G.pendingSeat = null; G.pendingResolve = null;
         render(); resolve();
       });
     });
+  }
+
+  // 在线：把定主选择交给服务端（index < 0 = 不定主 / 过）
+  function onlineDeclare(index) {
+    act(index < 0 ? { type: 'declarePass' } : { type: 'declare', index: index });
   }
 
   // --- 底牌 ---
@@ -757,6 +1498,7 @@
 
   function humanKitty(seat) {
     return new Promise(function (resolve) {
+      if (!G.round) { resolve(null); return; }   // 牌局已切换（重开 / 进入在线）
       G.pendingType = 'kitty'; G.pendingSeat = seat; G.pendingResolve = resolve;
       G.discardSelected = [];
       buildKittyModal(seat);
@@ -843,6 +1585,11 @@
     var hand = r.hands[seat];
     var cards = hand.filter(function (c) { return G.discardSelected.indexOf(c.id) !== -1; });
     if (cards.length !== 8) return;
+    if (G.online) {
+      // 在线：把 8 张扣底牌的 id 发给服务端，弹窗等快照推进后再关
+      act({ type: 'kittyDiscard', ids: cards.map(function (c) { return c.id; }) });
+      return;
+    }
     var resolve = G.pendingResolve;
     r.discardKitty(seat, cards);
     closeModal('modalKitty');
@@ -904,6 +1651,11 @@
     var r = G.round; var seat = G.pendingSeat;
     var cards = selectedCards(seat);
     if (!E.isLegalPlay(r.hands[seat], cards, r.trickPlays, r.ctx())) { toast('这组牌不能这样出'); return; }
+    if (G.online) {
+      // 在线：牌由服务端裁决，选区等快照（换人时自动清）再清
+      act({ type: 'play', ids: cards.map(function (c) { return c.id; }) });
+      return;
+    }
     var resolve = G.pendingResolve;
     var res = applyPlay(seat, cards);
     clearSelection();
@@ -1156,6 +1908,7 @@
   }
 
   function nextRound() {
+    if (G.online) { act({ type: 'nextRound' }); return; }
     if (G.gameOver) return;
     G.roundNo++;
     /*
@@ -1259,8 +2012,10 @@
       (r.hands[s] || []).forEach(function (c) { mineIds[c.id] = true; });
     });
     var kittyIds = {};
-    // 记牌只在玩家「作为庄家确实拿到底牌」时才标注底牌；其他情况一律不标注
-    if (r && !r.kittyFaceDown && humanSeats().indexOf(r.kittySeat()) !== -1) {
+    // 记牌只在玩家「作为庄家确实拿到底牌」时才标注底牌；其他情况一律不标注。
+    // 看客看得到所有底牌，所以也一并标注。
+    if (r && !r.kittyFaceDown && (r.discarded || []).length &&
+        (G.isSpectator || humanSeats().indexOf(r.kittySeat()) !== -1)) {
       (r.discarded || []).forEach(function (c) { kittyIds[c.id] = true; });
     }
 
@@ -1333,14 +2088,20 @@
   }
 
   // 一轮出牌的展示块（回顾 / 前几轮出牌 共用）
+  // 排版：**两行 × 每行两家**，格子的阅读顺序就是出牌顺序 ——
+  //   第一行 ①②、第二行 ③④（从左到右、从上到下），
+  //   每格前面挂一枚 ①②③④ 徽章，头部再写一句「出牌顺序 ①→②→③→④」。
+  var RP_ORDER = ['①', '②', '③', '④'];
   function trickBlockHTML(t, ctx) {
     var html = '<div class="trick-block">';
     html += '<div class="trick-head">第 ' + t.index + ' 轮 · <b>' + seatName(t.winner) + '</b> 获胜 · 本轮 ' +
-      t.points + ' 分 <span class="trick-score">累计 我方 ' + t.scoreAfter[0] + ' : ' + t.scoreAfter[1] + ' 对方</span></div>';
+      t.points + ' 分 <span class="trick-order">出牌顺序 ' + RP_ORDER.join('→') + '</span>' +
+      '<span class="trick-score">累计 我方 ' + t.scoreAfter[0] + ' : ' + t.scoreAfter[1] + ' 对方</span></div>';
     html += '<div class="trick-plays">';
-    t.plays.forEach(function (p) {
+    t.plays.forEach(function (p, i) {
       var isWin = p.seat === t.winner;
-      html += '<div class="replay-play' + (isWin ? ' win' : '') + '">' +
+      html += '<div class="replay-play' + (isWin ? ' win' : '') + '" title="这一轮第 ' + (i + 1) + ' 个出牌">' +
+        '<span class="rp-order">' + (RP_ORDER[i] || String(i + 1)) + '</span>' +
         '<span class="rp-seat">' + seatName(p.seat) + '</span>' +
         '<span class="rp-cards">' + p.cards.map(function (c) { return cardHTML(c, { ctx: ctx, small: true }); }).join('') + '</span>' +
         '</div>';
@@ -1480,10 +2241,15 @@
   // ------------------------------------------------------------------
   function render() {
     renderAuto();
-    if (!G.round) return;
+    renderSpectatorList();       // 同房看客：在线就显示（在座真人 / 看客都一样）
+    if (!G.round) {
+      var cp = $('chipPhase'); if (cp) cp.textContent = G.phaseName;
+      renderLobby();
+      return;
+    }
     renderStatus();
     renderSeats();
-    renderDock();
+    if (G.isSpectator) renderSpectatorDock(); else renderDock();
     renderTrick();
     renderSidePanel();
     renderActionbar();
@@ -1546,31 +2312,135 @@
   }
 
   function seatInfoHTML(seat) {
-    var r = G.round; var hand = r.hands[seat];
+    var r = G.round;
     var isZhuang = seat === r.zhuangSeat();
     var decl = (seat === r.declarerSeat && r.bestDeclaration) ? r.bestDeclaration : null;
-    return '<span class="pname">' +
-      (seat === 0 ? '★ ' : '') + seatName(seat) +
+    // 在线模式：给每个座位挂一枚炫酷的「东 / 北 / 西 / 南」方位徽章
+    var dk = seatDirKey(seat);
+    var dir = dk
+      ? '<span class="dir-badge sm dir-' + dk + '" title="' + ONLINE_SEAT_NAMES[seat] + '">' +
+        DIR_FULL[((seat % 4) + 4) % 4] + '</span> '
+      : '';
+    // 在线模式：该真人已退出房间 → 由机器人接管，挂一枚提示徽章
+    var takeover = !!(G.online && G.netAbsent && G.netAbsent[seat]);
+    // 在线模式：这个座位上坐的是机器人（机器人取的是「二字文雅词」名字，
+    // 光看名字分不出人机，所以在名字后面挂一枚 🤖）
+    var isBot = !!(G.online && G.netBots && G.netBots[seat]);
+    return '<span class="pname">' + dir +
+      (!G.isSpectator && seat === G.mySeat ? '★ ' : '') + seatName(seat) +
+      (isBot ? ' <span class="badge bot-tag" title="机器人玩家">🤖</span>' : '') +
       ' <span class="badge badge-team-' + (teamOf(seat) === myTeam() ? 'a' : 'b') + '">' + (teamOf(seat) === myTeam() ? '我方' : '对方') + '</span>' +
+      (takeover ? ' <span class="badge absent-tag" title="该玩家已退出房间，机器人正在替他打牌">🤖接管中</span>' : '') +
       (isZhuang ? ' <span class="badge badge-zhuang">庄</span>' : '') +
       (decl ? ' <span class="badge badge-liang">定主 ' + declCardsLabel(decl) + '</span>' : '') +
       (r.turn === seat && r.phase === 'playing' && !G.showingTrick ? ' <span class="badge badge-turn">出</span>' : '') +
       '</span>' +
-      '<span class="pcount">' + hand.length + ' 张</span>';
+      '<span class="pcount">' + handCount(seat) + ' 张</span>';
   }
 
   // 桌上：只显示他人牌背；我的手牌统一放到下方大号手牌区
   function renderSeats() {
-    for (var seat = 0; seat < 4; seat++) {
-      var el = $('seat' + seat); if (!el) continue;
-      if (seat === 0) { el.innerHTML = ''; continue; }
-      var hand = G.round.hands[seat];
-      var vertical = (seat === 1 || seat === 3);
-      var shown = Math.min(hand.length, 13);
+    for (var pos = 0; pos < 4; pos++) {
+      var el = $('seat' + pos); if (!el) continue;
+      var seat = a(pos);                       // 屏幕位置 → 绝对座位（在线模式会转桌）
+      if (pos === 0) {
+        // 下方是「我」的座位：手牌放在底部手牌区，这里留空；
+        // 看客没有手牌区，就把座位信息挂在这里
+        el.innerHTML = G.isSpectator
+          ? '<div class="seat-info">' + seatInfoHTML(seat) + '</div>'
+          : '';
+        continue;
+      }
+      var vertical = (pos === 1 || pos === 3);
+      var shown = Math.min(handCount(seat), 13);
       var backs = '';
       for (var i = 0; i < shown; i++) backs += backHTML(true);
       var handHTML = '<div class="seat-hand-back' + (vertical ? ' vertical' : '') + '">' + backs + '</div>';
       el.innerHTML = '<div class="seat-info">' + seatInfoHTML(seat) + '</div>' + handHTML;
+    }
+  }
+
+  // ---- 同房看客名单（左栏）----
+  // **在座真人与看客都看得到**：这块在 #sidePanel 里、只在在线模式出现，
+  // 单机牌局保持隐藏。以前它只塞在看客面板里，于是真人玩家根本看不到谁在围观。
+  function renderSpectatorList() {
+    var card = $('specCard');
+    if (!card) return;
+    if (!G.online) { card.hidden = true; return; }
+    card.hidden = false;
+    var specs = G.netSpectators || [];
+    var list = $('specList');
+    if (list) {
+      list.innerHTML = specs.map(function (n, i) {
+        return '<span class="spec-chip' + (i === G.netSpecMeIdx ? ' me' : '') + '">👁 ' +
+          esc(n) + (i === G.netSpecMeIdx ? '（你）' : '') + '</span>';
+      }).join('') || '<span class="hint">暂无看客</span>';
+    }
+    var sc = $('specCount');
+    if (sc) sc.textContent = specs.length + ' 人';
+  }
+
+  // ---- 看客：底部手牌区换成「底牌 + 四家明牌」 ----
+  // （同房看客名单已挪到左栏 renderSpectatorList，这里不再重复填 #specList）
+  function renderSpectatorDock() {
+    var r = G.round;
+    var mi = $('myInfo');
+    if (mi) {
+      mi.innerHTML = '<span class="pname">👁 看客视角</span>' +
+        '<span class="pcount">你没有手牌，但四家手牌与底牌都是明的 · 房间 <b>' + esc(G.netRoomCode || '--') + '</b></span>';
+    }
+    var h0 = $('hand0'); if (h0) h0.innerHTML = '';
+    var hr = $('handRow0'); if (hr) hr.hidden = true;
+    var hr2 = $('handRow2'); if (hr2) hr2.hidden = true;
+    var gh = $('grpHint'); if (gh) gh.innerHTML = '';
+
+    var box = $('specPanel');
+    if (box) {
+      box.hidden = false;
+      var rc = $('specRoom'); if (rc) rc.textContent = G.netRoomCode || '--';
+
+      // 四家手牌全明（带东南西北徽章）
+      var hands = $('specHands');
+      if (hands) {
+        hands.innerHTML = [0, 1, 2, 3].map(function (s) {
+          var cards = r.hands[s] || [];
+          return '<div class="spec-block"><div class="spec-block-head">' +
+            '<span class="dir-badge sm dir-' + DIR_KEYS[s] + '">' + DIR_FULL[s] + '</span>' +
+            '<b>' + esc(seatName(s)) + '</b>' +
+            '<span class="sb-count">' + cards.length + ' 张</span></div>' +
+            '<div class="seat-hand-face">' + sortedHand(s).map(function (c) {
+              return cardHTML(c, { ctx: r.ctx(), seat: null, grp: 'spec' });
+            }).join('') + '</div></div>';
+        }).join('');
+      }
+
+      // 底牌：暗置 → 提示；扣下了 → 扣的那 8 张；还在庄家手上 → 那 8 张；已并入手牌 → 提示
+      var kc = $('specKittyCount');
+      var kh = $('specKitty');
+      if (kh) {
+        var cards = null, note = '';
+        if (r.kittyFaceDown) {
+          note = '底牌暗置 · 本局不取不扣';
+        } else if (r.discarded && r.discarded.length === 8) {
+          cards = r.discarded;
+        } else if (r.kitty && r.kitty.length === 8) {
+          cards = r.kitty;
+        } else if (r.kittyOriginal && r.kittyOriginal.length === 8) {
+          cards = r.kittyOriginal;
+          note = '底牌（本局原始底牌）';
+        } else {
+          note = '底牌已并入手牌';
+        }
+        if (cards) {
+          kh.innerHTML = cards.map(function (c) {
+            return cardHTML(c, { ctx: r.ctx(), seat: null, grp: 'spec' });
+          }).join('');
+          if (kc) kc.textContent = '8 张';
+        } else {
+          kh.innerHTML = '<span class="hint">' + note + '</span>';
+          if (kc) kc.textContent = note;
+        }
+      }
     }
   }
 
@@ -1763,11 +2633,14 @@
 
   function renderDock() {
     var r = G.round;
-    $('myInfo').innerHTML = seatInfoHTML(0);
-    $('hand0').innerHTML = handCardsHTML(0);
+    var me = G.mySeat;
+    var sp = $('specPanel'); if (sp) sp.hidden = true;
+    var hr0 = $('handRow0'); if (hr0) hr0.hidden = false;
+    $('myInfo').innerHTML = seatInfoHTML(me);
+    $('hand0').innerHTML = handCardsHTML(me);
     var gh = $('grpHint');
-    if (gh) gh.innerHTML = '🃏 ' + groupHintText(0);
-    $('handRow0').classList.toggle('active', G.pendingSeat === 0 || (!G.partnerHuman && r.turn === 0));
+    if (gh) gh.innerHTML = '🃏 ' + groupHintText(me);
+    $('handRow0').classList.toggle('active', G.pendingSeat === me || (!G.partnerHuman && r.turn === me));
 
     if (G.partnerHuman) {
       $('handRow2').hidden = false;
@@ -1777,7 +2650,7 @@
       $('handLabel0').textContent = seatName(0) + ' 手牌';
     } else {
       $('handRow2').hidden = true;
-      $('handLabel0').textContent = '你';
+      $('handLabel0').textContent = G.online ? seatName(me) + '（你）' : '你';
     }
   }
 
@@ -1791,7 +2664,7 @@
       el.innerHTML = ''; el.classList.remove('winner');
     });
     plays.forEach(function (p) {
-      var slot = $('slot' + p.seat); if (!slot) return;
+      var slot = $('slot' + d(p.seat)); if (!slot) return;   // 在线会转桌：牌跟着座位转
       slot.innerHTML = p.cards.map(function (c) { return cardHTML(c, { ctx: ctx, small: true }); }).join('');
       if (showing && p.seat === G.lastTrick.winner) slot.classList.add('winner');
     });
@@ -1993,7 +2866,14 @@
     var bar = $('actionbar'); var r = G.round;
     var html = '';
 
-    if (G.thinking) {
+    if (G.isSpectator) {
+      html += '<span class="hint">👁 看客视角 · 你正在观战，四家手牌与底牌都是明的</span>';
+    } else if (G.thinking && !G.online && G.phaseName === '定主思考') {
+      /*
+       * 「定主思考」是**单机专有**的定主前阶段：只在真处于该阶段、且没进在线房间时
+       * 才显示「立即开始定主」。否则本地循环被掐断后 G.thinking 会卡在 true，
+       * 在线出牌阶段就会一直顶着这个按钮、反而不出「出牌」。
+       */
       var thinkTxt = thinkScoreText(r);
       html += '<span class="hint">🧠 <b>定主思考</b> · 还剩 <b class="think-num">' +
         G.thinkingSec + '</b> 秒' + (thinkTxt || ' · 四家正在评估手牌…') + '</span>';
@@ -2005,7 +2885,8 @@
       html += '<div class="spacer"></div>';
       html += '<button class="btn btn-accent" id="btnAutoOff">关闭托管</button>';
     } else if (G.showingTrick) {
-      html += '<span class="hint">本轮出牌展示中（' + G.trickDisplayMs + ' 毫秒），随后进入下一轮…</span>';
+      html += '<span class="hint">本轮出牌展示中' + (G.online ? '' : '（' + G.trickDisplayMs + ' 毫秒）') +
+        '，随后进入下一轮…</span>';
     } else if (G.pendingType === 'play' && G.pendingSeat != null) {
       var seat = G.pendingSeat;
       var cards = selectedCards(seat);
@@ -2029,7 +2910,7 @@
        * 正在定主、但**轮不到你**（你是坐庄人 / 还没排到你）：
        * 必须把原因写清楚 —— 否则状态条只显示「定主」，看起来就像「定主功能坏了、窗口不弹」。
        */
-      var declWhy = r.canDeclare(0)
+      var declWhy = r.canDeclare(G.mySeat)
         ? '定主进行中 · 排到你时会自动弹窗'
         : '你是<b>坐庄人</b>，本局<b>不能定主</b> · 等其余三家定主…';
       html += '<span class="hint">' + (G.centerMsg ? G.centerMsg + '　' : '') + declWhy + '</span>';
@@ -2059,7 +2940,7 @@
   function buildRules() {
     $('rulesBody').innerHTML =
       '<ul class="rules-list">' +
-      '<li><b>双副牌</b>：108 张（两副各 54 张，含小王/大王），4 人两两组队，<b>你 + 对家 = 我方</b>，右家 + 左家 = 对方。</li>' +
+      '<li><b>双副牌</b>：108 张（两副各 54 张，含小王/大王），4 人两两组队，<b>你 + 对家 = 我方</b>，下家 + 上家 = 对方。</li>' +
       '<li><b>发牌</b>：每人 25 张，留 8 张底牌；<b>坐庄人</b>（名字旁挂「庄」的那位）取底牌，再扣 8 张回去。' +
       '<b>每局第一个出牌的必须是坐庄人</b>。</li>' +
       '<li><b>级牌</b>：每队各有等级（<b>起始 3</b>，封顶 A）。本局主牌等级 = <b>坐庄队级牌</b>。级牌始终是主牌。</li>' +
@@ -2203,6 +3084,20 @@
   function closeAllModals() {
     document.querySelectorAll('.modal').forEach(function (m) { m.classList.add('hidden'); });
   }
+
+  // ------------------------------------------------------------------
+  // 测试 / 调试钩子（不影响正常玩法）
+  // ------------------------------------------------------------------
+  window.ShuangShengApp = {
+    G: G,
+    d: d, a: a,
+    seatName: seatName,
+    enterOnline: enterOnline,
+    leaveOnline: leaveOnline,
+    onNetState: onNetState,
+    act: act,
+    renderLobby: renderLobby
+  };
 
   // ------------------------------------------------------------------
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

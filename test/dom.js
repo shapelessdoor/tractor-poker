@@ -35,6 +35,8 @@ const css = fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8');
  '.trump-card', '.trump-main', '.trump-icon', '.big-ic',
  '.score-cards', '.sc-list', '.sc-cap',
  '.replay-card', '.rp-round', '.replay-score',
+ '.recent-btn', '.rp-order', '.trick-order',
+ '.side-left', '.side-right', '.bot-tag',
  '.decl-score', '.decl-score-num', '.decl-score-bar', '.decl-score-tag',
  '.think-num',
  '.kitty-strats', '.kstrat', '.kstrat .krec',
@@ -45,6 +47,40 @@ const css = fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8');
  '.pstrat', '.pstrat.best', '.pstrat.on', '.pstrat .prec'].forEach((sel) => {
   ok(css.indexOf(sel) !== -1, 'style.css 含 ' + sel);
 });
+
+/* ---------- 三栏布局 / 响应式 / 看客展开 / 回顾两行 —— 静态 CSS 契约 ---------- */
+ok(/grid-template-columns:\s*var\(--panel-l\)\s*minmax\(0,\s*1fr\)\s*var\(--panel-r\)/.test(css),
+  '.board 是三列网格：左栏 + 中间 1fr 牌桌 + 右栏');
+ok(!/\.side-panel \{[^}]*display: none/.test(css),
+  '侧栏不再被整块 display:none 藏掉（旧版 ≤1000px 直接隐藏侧栏）');
+ok(/@media \(max-width: 1200px\), \(max-height: 700px\)/.test(css),
+  '窄屏 / 矮屏 → 上下堆叠的响应式分档');
+ok(/@media \(min-width: 1800px\)/.test(css), '高分屏 / 超宽屏 → 整体放大一档');
+ok(/\.trick-area \{[^}]*clamp\(250px, calc\(var\(--table-w\) - 480px\), 480px\)/.test(css),
+  '中央出牌区宽度按牌桌可用宽推导，给左右名牌留足 480px → 至少 24px 空隙，永不压盖');
+ok(/@media \(min-width: 1800px\)[\s\S]*?\.trick-area \{[^}]*calc\(var\(--table-w\) - 560px\)/.test(css),
+  '高分屏名牌放大到 236px 时预留位同步抬到 560px（否则会压盖）');
+ok(/@media \(max-width: 1200px\), \(max-height: 700px\)[\s\S]*?\.trick-area \{[\s\S]*?calc\(100% - 440px\)/.test(css),
+  '上下堆叠后牌桌几乎占满整行 → 改用「桌宽百分比」预留两侧名牌');
+ok(/@media \(max-width: 760px\)[\s\S]*?\.seat-info \{[^}]*max-width: 90px/.test(css),
+  '手机上两侧名牌收窄到 90px，给中央出牌区让位');
+ok(/@media \(max-width: 760px\)[\s\S]*?\.trick-area \{[^}]*calc\(100% - 240px\)/.test(css),
+  '手机上中央出牌区 = 桌宽 − 两侧名牌与空隙 → 两边都不叠');
+ok(/\.trick-plays \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/.test(css),
+  '回顾里每轮出牌改成「两行 × 每行两家」的两列网格');
+ok(/\.seat-hand-face \{[^}]*max-width: none/.test(css),
+  '看客明牌整行铺开（去掉旧的 190px 限宽）');
+ok(/body\.spec-mode \.hand-dock \{[^}]*62vh/.test(css),
+  '看客手牌区放高到 62vh 并可内部滚动');
+ok(!/\.seat-hand-face \.card \{[^}]*22px/.test(css),
+  '看客明牌不再是 22×32 的小牌');
+ok(/\.lobby-wait \{/.test(css),
+  '落座大厅兜底面板 .lobby-wait 有样式（不再是一句干等的「正在等待房间状态」）');
+ok(/\.lobby-wait \.modal-foot \{[^}]*justify-content: center/.test(css),
+  '兜底面板把「离开房间 / 重新获取」居中摆出来');
+ok(/\.spec-card \{/.test(css), '左栏「同房看客」卡片 .spec-card 有样式');
+ok(/\.spec-card \.spec-row \{[^}]*border-top: none/.test(css),
+  '卡片里的看客行抹掉分隔虚线（否则标题下会多一条悬空横线）');
 
 /* ---------- 把 <script src> 内联，便于 jsdom 直接执行 ---------- */
 const html0 = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
@@ -487,6 +523,75 @@ function groupSnapshot(doc) {
     console.log('    定主块：' + tTxt.replace(/\s+/g, ' ').trim());
   }
 
+  /* ---------- 三栏布局：左（状态 / 记牌）· 中（牌桌）· 右（设置 / 回顾） ---------- */
+  section('三栏布局（左状态/记牌 · 中牌桌 · 右设置/回顾）');
+  const boardEl = doc.querySelector('main.board');
+  ok(!!boardEl, '主体是 <main class="board">');
+  const cols = boardEl ? [...boardEl.children] : [];
+  ok(cols.length === 3, '主体正好三栏，实际 ' + cols.length + ' 栏');
+  ok(!!cols[0] && cols[0].id === 'sidePanel' && cols[0].classList.contains('side-left'),
+    '第一栏 = 状态类 + 记牌类（#sidePanel.side-left）');
+  ok(!!cols[1] && cols[1].classList.contains('table-wrap') && !!cols[1].querySelector('#table'),
+    '第二栏 = 牌桌（.table-wrap > #table）');
+  ok(!!cols[2] && cols[2].id === 'sidePanelRight' && cols[2].classList.contains('side-right'),
+    '第三栏 = 设置类 + 回顾类（#sidePanelRight.side-right）');
+  ok(!!$('trumpCard') && !!cols[0].contains($('trumpCard')), '定主块挂在左栏');
+  ok(!!$('scoreCardsA') && !!$('scoreCardsB') && !!cols[0].contains($('scoreCardsA')),
+    '本局得分挂在左栏');
+  ok(!!$('btnCounter') && !!cols[0].contains($('btnCounter')), '记牌块挂在左栏');
+  ok(!!cols[2].querySelector('.settings-card'), '设置块挂在右栏');
+  ok(!!$('replayCard') && !!cols[2].contains($('replayCard')), '回顾块挂在右栏');
+  ok(!!$('chipRecent') && !!cols[2].contains($('chipRecent')),
+    '「前几轮出牌」已搬进右栏回顾区（不再挤在状态条里）');
+  ok(!!$('statusbar') && !$('statusbar').contains($('chipRecent')),
+    '状态条不再放「前几轮出牌」');
+  ok(!!$('statusbar') && $('statusbar').contains($('chipCounter')),
+    '状态条仍保留「记牌」快捷按钮');
+  ok(!!$('sidePanel') && !$('sidePanel').textContent.includes('出完顺序'),
+    '左栏同样不出现「出完顺序」');
+  ok(!!$('sidePanelRight'), '右栏 #sidePanelRight 存在');
+
+  /* ---------- 同房看客：挂在左栏，在座真人与看客都看得到 ---------- */
+  ok(!!$('specCard') && !!cols[0].contains($('specCard')),
+    '「👥 同房看客」卡片挂在左栏（**在座真人**也看得到）');
+  ok(!!$('specList') && !!$('specCount') && !!cols[0].contains($('specList')) &&
+    !!cols[0].contains($('specCount')),
+    '同房看客的名单与计数在左栏 #specList / #specCount');
+  ok(!!$('specPanel') && !$('specPanel').contains($('specCard')),
+    '看客面板里不再重复放一份同房看客（两份会不同步）');
+  ok($('specCard').hidden === true, '单机牌局里「同房看客」卡片是隐藏的');
+  console.log('    三栏子块：左[' + (cols[0] ? [...cols[0].children].map((e) => e.className.split(' ')[0]).join(' / ') : '-') +
+    '] 中[.table-wrap] 右[' + (cols[2] ? [...cols[2].children].map((e) => e.className.split(' ')[0]).join(' / ') : '-') + ']');
+
+  /* ---------- 玩家取名策略：7 组 × 每组 4 字 = 28 个文雅字，同组两字成词 ---------- */
+  section('玩家取名策略（二字文雅词）');
+  const NM = doc.defaultView.ShuangShengNaming;
+  ok(!!NM, 'js/naming.js 已随 index.html 加载（window.ShuangShengNaming）');
+  if (NM) {
+    ok(NM.WENYA_GROUPS.length === 7, '预置 7 组文雅字，实际 ' + NM.WENYA_GROUPS.length + ' 组');
+    ok(NM.WENYA_GROUPS.every((g) => Array.from(g.chars).length === 4),
+      '每组正好 4 个字：' + NM.WENYA_GROUPS.map((g) => g.chars).join(' / '));
+    ok(NM.WENYA_CHARS.length === 28 && new Set(NM.WENYA_CHARS).size === 28,
+      '28 个文雅字互不重复，实际 ' + NM.WENYA_CHARS.length + ' 个');
+    ok(NM.WENYA_WORDS.length === 42 && new Set(NM.WENYA_WORDS).size === 42,
+      '同组两字成词（按组内固有次序）共 42 个，实际 ' + NM.WENYA_WORDS.length + ' 个');
+    ok(NM.WENYA_WORDS.every((w) => NM.isWenyaName(w)), '42 个词全部通过文雅词校验');
+    ok(NM.WENYA_WORDS.every((w) => !NM.isWenyaName(w[1] + w[0])),
+      '每个词都是组内正序（出「梅兰」不出「兰梅」）');
+    ok(NM.WENYA_WORDS.every((w) => Array.from(w).length === 2 && w[0] !== w[1]),
+      '每个词都是两个不同的字（不出「梅梅」这种叠字）');
+    const sixN = [];
+    for (let i = 0; i < 6; i++) sixN.push(NM.randomName(sixN));
+    ok(new Set(sixN).size === 6 && sixN.every((w) => NM.isWenyaName(w)),
+      '连续取 6 个互不重复的文雅词：' + sixN.join(' '));
+    ok(NM.isWenyaName('梅兰') && !NM.isWenyaName('梅书') && !NM.isWenyaName('梅梅') &&
+       !NM.isWenyaName('兰梅') && !NM.isWenyaName('玩家'),
+      '校验器只认「同组、正序、两个不同的字」');
+    ok(String((doc.getElementById('myName') || {}).placeholder || '').indexOf('文雅名') >= 0,
+      '开桌/加入的昵称框提示「留空自动取个文雅名」');
+    console.log('    文雅字池：' + NM.describe());
+  }
+
   /* ---------- 「庄」只挂在坐庄人一方；定主挂在定主者一边 ---------- */
   section('庄 / 定主 徽章');
   const zhuangEls = [...doc.querySelectorAll('.badge-zhuang')];
@@ -743,7 +848,11 @@ function groupSnapshot(doc) {
 
   /* ---------- 前几轮出牌：随时回看前面若干轮（默认 2 轮） ---------- */
   section('前几轮出牌');
-  ok(!!$('chipRecent'), '状态条有「前几轮出牌」快捷入口');
+  ok(!!$('chipRecent'), '右栏「回顾」区有「前几轮出牌」快捷入口');
+  ok(!!$('sidePanelRight') && !!$('sidePanelRight').contains($('chipRecent')),
+    '「前几轮出牌」在 #sidePanelRight 里（已从状态条搬进回顾区）');
+  ok(!!$('statusbar') && !$('statusbar').contains($('chipRecent')),
+    '状态条里不再有「前几轮出牌」');
   ok($('recentN') && $('recentN').textContent.trim() === '2 轮',
     '默认回看 2 轮，实际「' + (($('recentN') || {}).textContent || '无') + '」');
   ok(!!$('modalRecent') && $('modalRecent').classList.contains('hidden'), '前几轮弹窗初始隐藏');
@@ -790,6 +899,19 @@ function groupSnapshot(doc) {
   $('chipRecent').click();
   await sleep(40);
   ok(visible('modalRecent'), '点「前几轮出牌」打开弹窗');
+
+  // 弹窗必须**真的能滚**：.trick-block 自带 overflow:hidden，作为弹性子项时
+  // min-height:auto 会退化成 0，超出的轮次块会被压扁裁掉而不是溢出，
+  // 于是 scrollHeight == clientHeight —— 滚动条永不出现、滚轮也无从滚起。
+  ok(/\.replay-list > \* \{ flex: none; \}/.test(css),
+    '轮次块 flex:none → 列表真正溢出，滚轮 / 滚动条可用');
+  ok(/#recentBody \.replay-list \{[^}]*max-height:[^;]+;[^}]*overflow: auto/.test(css),
+    '「前几轮出牌」轮次列表限高且 overflow: auto（可滚动）');
+  ok(/\.modal-card > \.modal-body \{[^}]*min-height: 0/.test(css),
+    '弹窗内容区 flex:1 + min-height:0 → 内容超高时在弹窗内滚，不顶走标题');
+  ok(/scrollbar-color:/.test(css) && /::-webkit-scrollbar-thumb/.test(css),
+    '滚动条有可见样式（部分系统默认隐藏滚动条，会让人以为弹窗滚不动）');
+
   let recentBody = $('recentBody');
   const recentTitle = $('recentTitle').textContent;
   ok(/本局已打完 \d+ 轮/.test(recentTitle), '标题写明本局已打完几轮：' + recentTitle);
@@ -805,8 +927,28 @@ function groupSnapshot(doc) {
   ok([...rpRows].every((r) => r.querySelectorAll('.card').length > 0), '每行都展示具体牌面');
   ok([...rpRows].some((r) => r.classList.contains('win')), '赢家那行高亮 .win');
   const seatNames = [...recentBody.querySelectorAll('.rp-seat')].map((e) => e.textContent);
-  ok(seatNames.length === 8 && seatNames.every((s) => /你|右家|对家|左家/.test(s)),
+  ok(seatNames.length === 8 && seatNames.every((s) => /你|下家|对家|上家/.test(s)),
     '每行标出是哪一家：' + seatNames.join('/'));
+
+  // 每轮改成「两行 × 每行两家」，并用 ①②③④ 标清四家出牌顺序
+  const trickBlocks = recentBody ? [...recentBody.querySelectorAll('.trick-block')] : [];
+  ok(trickBlocks.length === 2 && trickBlocks.every((b) => {
+    const gp = b.querySelector('.trick-plays');
+    return !!gp && gp.children.length === 4 && gp.classList.contains('trick-plays');
+  }), '每轮 4 格、装在两列网格 .trick-plays 里（两行 × 每行两家）');
+  const orderBadges = [...(recentBody ? recentBody.querySelectorAll('.rp-order') : [])].map((e) => e.textContent);
+  ok(orderBadges.length === 8 && orderBadges.slice(0, 4).join('') === '①②③④' &&
+     orderBadges.slice(4, 8).join('') === '①②③④',
+    '每格挂出牌顺序徽章，第一轮 = ①②③④，实际 ' + orderBadges.slice(0, 8).join(''));
+  ok(trickBlocks.every((b) => /出牌顺序 ①→②→③→④/.test(b.textContent)),
+    '轮次头部写明「出牌顺序 ①→②→③→④」');
+  ok(trickBlocks.every((b) => /^第 \d+ 轮/.test((b.querySelector('.trick-head') || {}).textContent || '')),
+    '轮次头部仍以「第 N 轮」开头');
+  // 出牌顺序徽章必须排在座位名前面（先读顺序、再读是谁出的）
+  ok(trickBlocks.every((b) => [...b.querySelectorAll('.replay-play')].every((p) => {
+    const kids = [...p.children];
+    return kids[0] && kids[0].classList.contains('rp-order') && kids[1] && kids[1].classList.contains('rp-seat');
+  })), '每格结构是「顺序徽章 → 座位名 → 牌面」');
 
   // 轮数切换
   const rbtns = [...recentBody.querySelectorAll('[data-recent]')];
@@ -1209,7 +1351,7 @@ function groupSnapshot(doc) {
       ok(!!kd && /^\+\d+$/.test(kd.textContent.trim()), '抠底加分文案 = +N，实际 ' + (kd ? kd.textContent : '无'));
       console.log('    抠底摘要：' + b2.replace(/\s+/g, ' ').slice(0, 220));
 
-      // 你不是本局庄家（坐庄人是右家）→ 记牌不标注底牌
+      // 你不是本局庄家（坐庄人是下家）→ 记牌不标注底牌
       const cb2 = $('btnCounter');
       if (cb2) cb2.click();
       await sleep(30);

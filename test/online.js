@@ -1,0 +1,574 @@
+/* 在线多人端到端测试：真实 server.js（HTTP + SSE）+ jsdom 页面
+ *
+ *   npm i jsdom      # 仅本测试需要，站点本身无任何构建 / 依赖
+ *   node test/online.js
+ *
+ * 覆盖：
+ *   1. 顶栏「🌐 在线多人」→ 开桌 → 落座大厅的「东南西北」四方炫酷标注
+ *   2. 真人自选方位（转看客 → 自己换坐「西」）
+ *   3. 坐「东」的玩家指定空位为机器人（二缺二：2 真人 + 2 机器人）
+ *   4. 开局后的**转桌渲染**：自己的座位永远在下方，下一家永远在右
+ *   5. 第 5 个真人自动变「看客」：四家手牌 + 底牌全明
+ *   6. 一局打完 → 回顾从服务端读回，且磁盘上真的有 JSON 文件
+ */
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const os = require('os');
+
+let JSDOM, VirtualConsole;
+try {
+  const m = require('jsdom');
+  JSDOM = m.JSDOM; VirtualConsole = m.VirtualConsole;
+} catch (e) {
+  console.log('SKIP：未安装 jsdom（npm i jsdom 后再运行本测试）');
+  process.exit(0);
+}
+
+const ROOT = path.join(__dirname, '..');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ---- 极速牌局（服务端） ---- */
+const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-online-'));
+process.env.SS_DATA = DATA_DIR;
+process.env.SS_BOT_DELAY_MS = '1';
+process.env.SS_PLAY_DELAY_MS = '30';
+process.env.SS_TRICK_MS = '1';
+process.env.SS_ABSENT_GRACE_MS = '500';   // 真人退出房间后 0.5 秒就由机器人接管
+
+const srv = require('../server.js');
+
+let pass = 0, fail = 0;
+function ok(c, m) {
+  if (c) { pass++; console.log('  ok    ' + m); }
+  else { fail++; console.log('  FAIL  ' + m); }
+}
+function section(t) { console.log('\n== ' + t + ' =='); }
+
+async function waitUntil(fn, ms, label) {
+  const t0 = Date.now();
+  for (;;) {
+    let v = false;
+    try { v = fn(); } catch (e) { v = false; }
+    if (v) return v;
+    if (Date.now() - t0 > ms) throw new Error('等待超时：' + label);
+    await sleep(20);
+  }
+}
+
+let BASE = '';
+function listen() {
+  return new Promise((resolve, reject) => {
+    srv.server.listen(0, '127.0.0.1', () => {
+      BASE = 'http://127.0.0.1:' + srv.server.address().port;
+      resolve();
+    });
+    srv.server.on('error', reject);
+  });
+}
+
+/* ---- 测试自己用的 HTTP 客户端（模拟其他真人） ---- */
+function api(method, p, body) {
+  return new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : null;
+    const req = http.request(new URL(p, BASE), {
+      method,
+      headers: data
+        ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) }
+        : {}
+    }, (res) => {
+      let s = '';
+      res.on('data', (c) => { s += c; });
+      res.on('end', () => {
+        let j = null; try { j = JSON.parse(s); } catch (e) {}
+        if (res.statusCode >= 400) reject(new Error((j && j.error) || ('HTTP ' + res.statusCode)));
+        else resolve(j);
+      });
+    });
+    req.on('error', reject);
+    if (data) req.write(data);
+    req.end();
+  });
+}
+
+/* ---- 注入页面的 fetch（走真实 HTTP） ---- */
+function makeFetch() {
+  return function (url, opts) {
+    return new Promise((resolve, reject) => {
+      const data = opts && opts.body;
+      const req = http.request(new URL(url, BASE), {
+        method: (opts && opts.method) || 'GET',
+        headers: (opts && opts.headers) || {}
+      }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          resolve({
+            ok: res.statusCode >= 200 && res.statusCode < 300,
+            status: res.statusCode,
+            text: () => Promise.resolve(text)
+          });
+        });
+      });
+      req.on('error', reject);
+      if (data) req.write(data);
+      req.end();
+    });
+  };
+}
+
+/* ---- 注入页面的 EventSource（把 SSE 流解析出来） ---- */
+const liveES = [];
+function EventSourceShim(url) {
+  const self = this;
+  this.readyState = 0;
+  this._ls = {};
+  this._closed = false;
+  liveES.push(this);
+  const req = http.get(new URL(url, BASE), (res) => {
+    self.readyState = 1;
+    let buf = '';
+    res.setEncoding('utf8');
+    res.on('data', (chunk) => {
+      buf += chunk;
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const raw = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        let ev = null, data = '';
+        raw.split('\n').forEach((line) => {
+          if (line.indexOf('event:') === 0) ev = line.slice(6).trim();
+          else if (line.indexOf('data:') === 0) data += line.slice(5).trim();
+        });
+        if (ev) self._emit(ev, data);
+      }
+    });
+    const dead = () => self._die();
+    res.on('end', dead);
+    res.on('error', dead);
+  });
+  this._req = req;
+  req.on('error', () => self._die());
+}
+EventSourceShim.prototype.addEventListener = function (t, fn) {
+  (this._ls[t] = this._ls[t] || []).push(fn);
+};
+EventSourceShim.prototype._emit = function (t, d) {
+  (this._ls[t] || []).forEach((fn) => { try { fn({ data: d }); } catch (e) { /* 页面自己的错 */ } });
+};
+EventSourceShim.prototype._die = function () {
+  if (this._closed) return;
+  this._closed = true;
+  this.readyState = 2;
+  this._emit('error', '');
+};
+EventSourceShim.prototype.close = function () {
+  this._closed = true;
+  this.readyState = 2;
+  try { this._req.destroy(); } catch (e) {}
+};
+EventSourceShim.CONNECTING = 0;
+EventSourceShim.OPEN = 1;
+EventSourceShim.CLOSED = 2;
+
+/* ---- 把 <script src> 内联，便于 jsdom 直接执行 ---- */
+const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
+  .replace(/<script src="([^"]+)"><\/script>/g, (m, src) =>
+    '<script>\n' +
+    fs.readFileSync(path.join(ROOT, src), 'utf8').replace(/<\/script>/gi, '<\\/script>') +
+    '\n</script>');
+
+const pages = [];
+function openPage() {
+  const pageErrs = [];
+  const vc = new VirtualConsole();
+  vc.on('jsdomError', (e) => pageErrs.push(String((e && e.message) || e)));
+  const dom = new JSDOM(html, {
+    runScripts: 'dangerously',
+    pretendToBeVisual: true,
+    url: 'http://localhost/',
+    virtualConsole: vc,
+    beforeParse(window) {
+      window.fetch = makeFetch();
+      window.EventSource = EventSourceShim;
+      window.__errs = pageErrs;
+      window.addEventListener('error', (ev) => pageErrs.push(String(ev.message || ev.error)));
+      try {
+        window.localStorage.setItem('ss-settings', JSON.stringify({
+          difficulty: 'easy', trickDisplayMs: 0, partnerHuman: false,
+          autoIntervalMs: 60, autoStrategy: 'follow',
+          // 故意保留「定主思考」：本地思考循环被进在线房间掐断时，
+          // G.thinking 必须被复位，否则操作栏会一直顶着「立即开始定主」。
+          declareThinkMs: 15000
+        }));
+      } catch (e) { /* jsdom 版本差异 */ }
+    }
+  });
+  dom.__errs = pageErrs;
+  pages.push(dom);
+  return dom;
+}
+
+const DIRS = ['E', 'N', 'W', 'S'];
+
+(async function main() {
+  try {
+    await listen();
+
+    /* ================= 1. 开桌 + 落座大厅 ================= */
+    section('开桌 / 落座大厅（东南西北四方标注）');
+    const A = openPage();
+    const wA = A.window, dA = wA.document;
+    await waitUntil(() => wA.ShuangShengApp && wA.ShuangShengApp.G.round, 10000, '页面 A 初始化');
+    const GA = wA.ShuangShengApp.G;
+
+    ok(!!dA.getElementById('btnOnline'), '顶栏有「🌐 在线多人」按钮');
+    dA.getElementById('btnOnline').click();
+    await waitUntil(() => !dA.getElementById('modalOnline').classList.contains('hidden'), 3000, '在线窗');
+    ok(true, '点按钮弹出「开桌 / 加入」窗口');
+    ok(!!dA.getElementById('joinCode') && !!dA.getElementById('btnCreateRoom') &&
+       !!dA.getElementById('btnJoinRoom'), '窗口里有开桌表单与房间名加入表单');
+    ok(!!dA.getElementById('roomList'), '加入按钮下面有「服务器现有房间」列表 #roomList');
+
+    dA.getElementById('myName').value = '阿东';
+    dA.getElementById('btnCreateRoom').click();
+    await waitUntil(() => GA.online && Array.from(GA.netRoomCode || '').length === 2, 8000, '开桌');
+    ok(true, '开桌成功，吉庆房间名 ' + GA.netRoomCode);
+    const ROOM_A = GA.netRoomCode;      // 早记下来：离开房间时 G.netRoomCode 会被清空
+    ok(GA.mySeat === 0, '第一个空位自动落座 → 我坐「东」（座位 0）');
+
+    await waitUntil(() => !dA.getElementById('modalLobby').classList.contains('hidden'), 5000, '大厅弹窗');
+    const seatEls = dA.querySelectorAll('#lobbyBody .lobby-seat');
+    ok(seatEls.length === 4, '大厅列出 4 个方位卡，实际 ' + seatEls.length);
+    const dirTxt = Array.from(seatEls).map((s) => (s.querySelector('.ls-dir') || {}).textContent);
+    ok(dirTxt.join(',') === '东,北,西,南', '四方标注为「东 北 西 南」：' + dirTxt.join(','));
+    ['e', 'n', 'w', 's'].forEach((k) => {
+      ok(!!dA.querySelector('#lobbyBody .dir-badge.lg.dir-' + k),
+        '「' + { e: '东', n: '北', w: '西', s: '南' }[k] + '」用的是炫酷方位徽章 .dir-badge.lg.dir-' + k);
+    });
+    ok(seatEls[0].classList.contains('me'), '东家卡标出「你」');
+    ok(!!dA.querySelector('#lobbyBody .room-code'), '大厅显示可复制的房间名');
+    ok(dA.getElementById('chipRoom').textContent.indexOf(GA.netRoomCode) !== -1,
+      '状态条上的在线徽章带房间名：' + dA.getElementById('chipRoom').textContent);
+
+    /* ================= 2. 第二个真人：自选方位 ================= */
+    section('真人自选方位（落座 / 转看客 / 换位）');
+    const B = openPage();
+    const wB = B.window, dB = wB.document;
+    await waitUntil(() => wB.ShuangShengApp && wB.ShuangShengApp.G.round, 10000, '页面 B 初始化');
+    const GB = wB.ShuangShengApp.G;
+
+    dB.getElementById('btnOnline').click();
+    await waitUntil(() => !dB.getElementById('modalOnline').classList.contains('hidden'), 3000, 'B 的在线窗');
+    await waitUntil(() => dB.querySelectorAll('#roomList .room-item').length > 0, 8000, '房间列表');
+    const roomItems = dB.querySelectorAll('#roomList .room-item');
+    ok(roomItems.length >= 1, '加入按钮下面列出服务器现有的房间，共 ' + roomItems.length + ' 个');
+    const itemA = Array.from(roomItems).find((el) => el.getAttribute('data-room') === GA.netRoomCode);
+    ok(!!itemA, '列表里能看到 A 刚开的吉庆房间名「' + GA.netRoomCode + '」');
+    ok(!!itemA && /真人/.test(itemA.textContent) && /空 \d 位|看客|机器人/.test(itemA.textContent),
+      '房间项标注了人员情况：' + (itemA ? itemA.textContent.replace(/\s+/g, ' ').trim() : ''));
+    if (itemA) itemA.click();
+    ok(dB.getElementById('joinCode').value === GA.netRoomCode, '点一下房间项自动填入房间名');
+    dB.getElementById('myName').value = '小北';
+    dB.getElementById('btnJoinRoom').click();
+    await waitUntil(() => GB.online && GB.netRoomCode === GA.netRoomCode, 8000, 'B 加入房间');
+    await waitUntil(() => GB.mySeat === 1, 5000, 'B 自动坐北');
+    ok(GB.mySeat === 1, '第二个真人自动落在第一个空位「北」');
+
+    await waitUntil(() => dB.querySelector('#lobbyBody [data-watch]'), 5000, '转看客按钮');
+    dB.querySelector('#lobbyBody [data-watch]').click();
+    await waitUntil(() => GB.isSpectator, 5000, 'B 转看客');
+    ok(GB.isSpectator, '真人可以随时转成「看客」');
+
+    await waitUntil(() => dB.querySelector('#lobbyBody [data-sit="W"]'), 5000, '空位可坐');
+    dB.querySelector('#lobbyBody [data-sit="W"]').click();
+    await waitUntil(() => GB.mySeat === 2, 5000, 'B 坐西');
+    ok(GB.mySeat === 2, '看客自己选了「西」方落座');
+    ok(dB.querySelector('#lobbyBody .lobby-seat[data-dir="W"]').classList.contains('me'),
+      '西家卡标出「你」');
+    ok(!dB.querySelector('#lobbyBody .lobby-seat[data-dir="N"]').classList.contains('me'),
+      '原来的北家卡不再标「你」');
+
+    /* ================= 3. 东家指定机器人（二缺二） ================= */
+    section('坐「东」指定机器人玩家（二缺二）');
+    // B 先转看客，把「西」空出来 → 验证「空位也能被指定成机器人」
+    dB.querySelector('#lobbyBody [data-watch]').click();
+    await waitUntil(() => GB.isSpectator && GA.netLobby.seats[2].empty, 5000, '西位空出');
+    ok(GA.netLobby.seats[2].empty, 'B 转看客后「西」空出来');
+
+    for (const idx of [1, 3]) {   // 北 / 南 空位 → 机器人
+      const dir = DIRS[idx];
+      const btn = dA.querySelector('#lobbyBody [data-bot="' + dir + '"][data-on="1"]');
+      ok(!!btn, '坐东的玩家可以把「' + ['东', '北', '西', '南'][idx] + '」设成机器人');
+      if (btn) btn.click();
+      await waitUntil(() => GA.netLobby.seats[idx].isBot, 5000, dir + ' 变机器人');
+    }
+    ok(GA.netLobby.seats[1].isBot && GA.netLobby.seats[3].isBot, '北 / 南 都已是机器人');
+    // 机器人同样走「二字文雅词」取名策略，且互不重复、互不撞真人名
+    const botNames1 = [GA.netLobby.seats[1].name, GA.netLobby.seats[3].name];
+    ok(botNames1.every((n) => n && Array.from(n).length === 2 && n !== '玩家'),
+      '机器人名字是两个字的文雅词：' + botNames1.join(' / '));
+    ok(botNames1[0] !== botNames1[1], '两台机器人的名字互不重复');
+    ok(GA.netBots && GA.netBots[1] === true && GA.netBots[3] === true && GA.netBots[0] === false,
+      '快照带 bots[] 标出机器人座位：' + JSON.stringify(GA.netBots));
+    const NM0 = wA.ShuangShengNaming;
+    ok(!!NM0 && GA.netBots && GA.netBots.every((b, i) => !b || NM0.isWenyaName(GA.netNames[i])),
+      '机器人座位的名字都通过文雅词校验：' + GA.netNames.filter((n) => n).join(' / '));
+    ok(GA.netLobby.seats[0].isMe && GA.netLobby.seats[2].empty, '东家是我 · 西位空着（二缺二里的空位）');
+    ok(!!dA.querySelector('#lobbyBody [data-bot="W"][data-on="1"]'),
+      '空着的「西」也能被东家指定成机器人（三缺一 / 二缺二都适配）');
+
+    // B 自己坐回「西」→ 2 真人 + 2 机器人的「二缺二」开局
+    dB.querySelector('#lobbyBody [data-sit="W"]').click();
+    await waitUntil(() => GB.mySeat === 2 && !GB.isSpectator, 5000, 'B 坐回西');
+    ok(GB.mySeat === 2 && !GB.isSpectator, 'B 坐回「西」→ 2 真人 + 2 机器人');
+
+    /* ================= 4. 开局 + 转桌渲染 ================= */
+    section('开局 · 屏幕转桌（自己在下方，下一家在右）');
+    const startBtn = dA.querySelector('#btnLobbyStart');
+    ok(!!startBtn && !startBtn.disabled, '四个方位都有人 / 机器人 → 东家可以开始');
+    startBtn.click();
+    await waitUntil(() => GA.round && GA.round.phase === 'declaring', 8000, '牌局开始');
+    ok(true, '牌局进入定主阶段');
+    // 机器人名字也是文雅词，光看名字分不出人机 → 牌桌名牌上必须挂 🤖
+    ok(/🤖/.test((dA.getElementById('seat1') || {}).textContent || '') &&
+       /🤖/.test((dA.getElementById('seat3') || {}).textContent || ''),
+      '牌桌上两台机器人的名牌都挂 🤖 徽章');
+
+    // 「立即开始定主」是**单机「定主思考」阶段专有**的按钮。
+    // 进在线房间会掐断本地思考循环，G.thinking 必须复位 —— 否则它会一直顶着，
+    // 把「出牌」按钮盖掉（真实 bug：已进入第一轮出牌还显示此按钮）。
+    ok(!GA.thinking, '进入在线房间后 G.thinking 已复位（本地「定主思考」不会残留）');
+    ok(!/立即开始定主/.test(dA.getElementById('actionbar').textContent),
+      '在线定主阶段的操作栏不显示「立即开始定主」');
+
+    // 我是东（seat0）→ 下方=东、右=北、上=西、左=南
+    const badgeOf = (doc, id) => doc.querySelector('#' + id + ' .dir-badge');
+    ok(!!badgeOf(dA, 'seat1') && badgeOf(dA, 'seat1').classList.contains('dir-n'),
+      'A（坐东）：屏幕右边挂「北」徽章');
+    ok(!!badgeOf(dA, 'seat2') && badgeOf(dA, 'seat2').classList.contains('dir-w'),
+      'A（坐东）：屏幕上方挂「西」徽章');
+    ok(!!badgeOf(dA, 'seat3') && badgeOf(dA, 'seat3').classList.contains('dir-s'),
+      'A（坐东）：屏幕左边挂「南」徽章');
+    ok(dA.getElementById('seat0').innerHTML === '', 'A 自己的座位不重复画手牌');
+    ok(dA.querySelectorAll('#seat1 .card-back').length > 0, '别家在桌上是牌背');
+    ok(dA.querySelectorAll('#hand0 .card').length === 25, 'A 的 25 张手牌在下方手牌区');
+
+    // 我是西（seat2）→ 下方=西、右=南、上=东、左=北
+    await waitUntil(() => GB.round && GB.round.phase === 'declaring', 8000, 'B 也收到牌局');
+    ok(!!badgeOf(dB, 'seat1') && badgeOf(dB, 'seat1').classList.contains('dir-s'),
+      'B（坐西）：屏幕右边挂「南」徽章（转桌了）');
+    ok(!!badgeOf(dB, 'seat2') && badgeOf(dB, 'seat2').classList.contains('dir-e'),
+      'B（坐西）：屏幕上方挂「东」徽章');
+    ok(!!badgeOf(dB, 'seat3') && badgeOf(dB, 'seat3').classList.contains('dir-n'),
+      'B（坐西）：屏幕左边挂「北」徽章');
+    ok(dB.getElementById('seat0').innerHTML === '', 'B 自己的座位（西）在下方，不重复画手牌');
+    ok(dB.querySelectorAll('#hand0 .card').length === 25, 'B 的 25 张手牌在下方手牌区');
+    ok(dB.querySelectorAll('#seat2 .card-back').length > 0, 'B 眼里「东家」在屏幕上方');
+    ok(wB.ShuangShengApp.d(2) === 0 && wB.ShuangShengApp.a(0) === 2, '换算函数 d()/a() 正确');
+
+    // 牌局进行中重开落座大厅 → 只读，但随时能「离开房间」
+    dA.getElementById('btnOnline').click();
+    await waitUntil(() => !dA.getElementById('modalLobby').classList.contains('hidden'), 3000, '牌局中重开大厅');
+    ok(/牌局进行中/.test(dA.getElementById('lobbyBody').textContent), '牌局进行中的大厅写明「牌局进行中」');
+    ok(!dA.querySelector('#lobbyBody [data-sit]'), '牌局进行中，大厅不再提供「坐下」');
+    ok(!dA.querySelector('#lobbyBody [data-bot]'), '牌局进行中，大厅不再提供「设为机器人」');
+    ok(!dA.querySelector('#btnLobbyStart'), '牌局进行中，大厅不再提供「开始游戏」');
+    ok(!!dA.querySelector('#btnLobbyLeave'), '牌局进行中仍可「离开房间」');
+    ok(GA.netLobby && GA.netLobby.running === true, '牌局中的快照也带 lobby（running=true）');
+    ok(Array.isArray(GA.netLobby.spectators), '牌局中的大厅也带看客名单');
+    await sleep(900);                       // 让服务端再推几条快照
+    ok(!dA.getElementById('modalLobby').classList.contains('hidden'),
+      '大厅打开后**不会**被下一条快照拍掉（旧版 phase≠lobby 就强行关）');
+    ok(/牌局进行中/.test(dA.getElementById('lobbyBody').textContent), '等了几拍之后大厅内容还在');
+    dA.querySelector('#modalLobby [data-close]').click();
+    await waitUntil(() => dA.getElementById('modalLobby').classList.contains('hidden'), 3000, '关闭大厅');
+    ok(true, '关掉大厅回到牌桌');
+
+    /* ================= 5. 第 5 个真人 → 看客 ================= */
+    section('第 5 个真人 → 看客（四家手牌 + 底牌全明）');
+    const C = openPage();
+    const wC = C.window, dC = wC.document;
+    await waitUntil(() => wC.ShuangShengApp && wC.ShuangShengApp.G.round, 10000, '页面 C 初始化');
+    const GC = wC.ShuangShengApp.G;
+
+    dC.getElementById('btnOnline').click();
+    dC.getElementById('joinCode').value = GA.netRoomCode;
+    dC.getElementById('myName').value = '老三';
+    dC.getElementById('btnJoinRoom').click();
+    await waitUntil(() => GC.online && GC.isSpectator, 8000, 'C 变看客');
+    ok(GC.isSpectator, '座位满了 → 第 5 个真人直接标注成「看客」');
+    ok(GC.mySeat === 0, '看客的屏幕仍以东家在下方（mySeat 归 0，只影响转桌）');
+    ok(dC.body.classList.contains('spec-mode'), 'body 挂上 spec-mode（隐藏操作区）');
+
+    await waitUntil(() => !dC.getElementById('specPanel').hidden, 5000, '看客面板');
+    ok(true, '看客面板 #specPanel 打开');
+    ok(dC.getElementById('handRow0').hidden, '看客没有自己的手牌行');
+    const specBlocks = dC.querySelectorAll('#specHands .spec-block');
+    ok(specBlocks.length === 4, '看客面板列出四家手牌，实际 ' + specBlocks.length);
+    const faceCounts = Array.from(specBlocks)
+      .map((b) => b.querySelectorAll('.seat-hand-face .card').length);
+    ok(faceCounts.every((n) => n === 25), '四家手牌全是明牌且各 25 张：' + faceCounts.join(','));
+    ok(!!dC.querySelector('#specHands .dir-badge.sm.dir-e') &&
+       !!dC.querySelector('#specHands .dir-badge.sm.dir-n'),
+      '看客面板里也带东南西北徽章');
+    await waitUntil(() => dC.querySelectorAll('#specKitty .card').length === 8, 8000, '看客看底牌');
+    ok(dC.querySelectorAll('#specKitty .card').length === 8, '看客看得到 8 张底牌');
+    ok(dC.getElementById('specRoom').textContent === GA.netRoomCode, '看客面板显示房间名');
+    ok(dC.querySelectorAll('#seat1 .card-back').length > 0, '看客在牌桌上仍看到牌背（明牌在下面面板）');
+
+    /* ---- 同房看客：看客自己**和在座真人**都要看得到同一份名单 ---- */
+    await waitUntil(() => !dA.getElementById('specCard').hidden &&
+      /老三/.test(dA.getElementById('specList').textContent), 8000, 'A 看到同房看客');
+    ok(!dA.getElementById('specCard').hidden, '**在座真人**左栏也有「👥 同房看客」卡片');
+    ok(/老三/.test(dA.getElementById('specList').textContent),
+      'A 看到的看客名单含 C：' + dA.getElementById('specList').textContent.trim());
+    ok(/\d/.test(dA.getElementById('specCount').textContent),
+      'A 看到的看客计数：' + dA.getElementById('specCount').textContent.trim());
+    ok(!dC.getElementById('specCard').hidden, '看客自己左栏也有同房看客卡片');
+    ok(/老三（你）/.test(dC.getElementById('specList').textContent),
+      'C 在名单里被标成自己：' + dC.getElementById('specList').textContent.trim());
+    // B 转看客又坐回「西」，之后再没进过房 → 名单里不该有他
+    ok(!/小北/.test(dA.getElementById('specList').textContent),
+      '坐在「西」的真人不会被误列成看客：' + dA.getElementById('specList').textContent.trim());
+
+    /* 看客的四家明牌 / 底牌要**展开**：整行铺开 + 牌面放大 + 手牌区放高
+     * （jsdom 这边没有加载外部 css/style.css，getComputedStyle 拿不到级联结果，
+     *   所以直接对样式表做契约断言 —— 与 test/dom.js 的做法一致） */
+    const specCss = fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8');
+    ok(/\.seat-hand-face \{[^}]*max-width: none/.test(specCss),
+      '看客明牌整行铺开（去掉旧的 190px 限宽）');
+    ok(/\.seat-hand-face \.card \{[^}]*width: 46px; height: 66px/.test(specCss),
+      '看客手牌牌面放大到 46×66（旧版 22×32 的小牌）');
+    ok(/body\.spec-mode \.hand-dock \{[^}]*max-height: 62vh/.test(specCss),
+      '看客手牌区放高到 62vh（旧版 46vh）并允许内部滚动');
+    ok(!!dC.getElementById('specKitty').classList.contains('seat-hand-face'),
+      '看客底牌挂 .seat-hand-face → 走放大后的铺开样式');
+
+    /* ================= 6. 真人自己出牌 + 退出房间 → 机器人接管 ================= */
+    section('第一轮出牌：真人自己出牌（操作栏必须是「出牌」）');
+    dA.getElementById('btnAuto').click();
+    dB.getElementById('btnAuto').click();
+    await waitUntil(() => GA.auto && GA.auto.on && GB.auto && GB.auto.on, 5000, '两家都开托管');
+    ok(true, '两个真人各自开托管（托管由服务端执行），先把定主 / 扣底走完');
+
+    await waitUntil(() => GA.round && GA.round.phase === 'playing', 60000, '进入出牌阶段');
+    ok(true, '牌局进入第一轮出牌阶段');
+    ok(!/立即开始定主/.test(dA.getElementById('actionbar').textContent),
+      '出牌阶段没有残留「立即开始定主」');
+
+    // 关掉 A 的托管 → 服务端把出牌权交回真人，验证「出牌」按钮真的显示出来
+    dA.getElementById('btnAuto').click();
+    await waitUntil(() => !GA.auto.on, 5000, 'A 关掉托管');
+    await waitUntil(() => GA.pendingType === 'play' && GA.pendingSeat === 0, 60000, '轮到 A 出牌');
+    const barTxt = dA.getElementById('actionbar').textContent;
+    ok(!!dA.getElementById('btnPlay'), '真人轮到自己出牌时显示「出牌」按钮');
+    ok(!/立即开始定主/.test(barTxt), '「出牌」没有被「立即开始定主」盖住');
+    dA.getElementById('btnAuto').click();          // 再开托管，把剩下的牌打完
+    await waitUntil(() => GA.auto.on, 5000, 'A 重新开托管');
+
+    /* ---- 真人退出房间 → 机器人接管 ---- */
+    section('真人退出房间 → 机器人接管（相当于托管）');
+    dB.getElementById('btnAuto').click();          // B 先关托管，否则分不清是谁在打
+    await waitUntil(() => !GB.auto.on, 5000, 'B 关掉托管');
+    dB.getElementById('btnOnline').click();
+    await waitUntil(() => !dB.getElementById('modalLobby').classList.contains('hidden'), 3000, 'B 的大厅');
+    ok(!!dB.getElementById('btnLobbyLeave'), '牌局进行中 B 也能「离开房间」');
+    dB.getElementById('btnLobbyLeave').click();
+    await waitUntil(() => !GB.online, 8000, 'B 离开房间');
+    ok(!GB.online, '真人中途退出房间（座位保留，交给机器人）');
+
+    // A 这边看到 B 的座位挂上「接管中」
+    await waitUntil(() => GA.netAbsent && GA.netAbsent[2], 8000, 'B 的座位标记为接管中');
+    ok(/接管中/.test(dA.getElementById('seat2').textContent),
+      'A 眼里「西家」座位挂着「🤖接管中」徽章');
+
+    /* ---- 一局打完 → 服务端持久化的回顾 ---- */
+    section('回顾 · 服务端持久化');
+    await waitUntil(() => GA.phaseName === '本局结算', 90000, '一局打完');
+    ok(true, 'B 退出后由机器人接管，第 1 局照样打完');
+    await waitUntil(() => GA.history.length >= 1, 8000, '回顾读回');
+    ok(GA.history.length >= 1, '客户端的回顾列表来自服务端，实际 ' + GA.history.length + ' 局');
+    ok(Array.isArray(GA.history[0].log) && GA.history[0].log.length > 0,
+      '回顾记录含完整出牌日志，共 ' + (GA.history[0].log || []).length + ' 轮');
+    const replayTxt = (dA.getElementById('replayCard') || {}).textContent || '';
+    ok(replayTxt.indexOf('第 1 局') !== -1, '侧栏「回顾」列出第 1 局');
+
+    const recs = await api('GET', '/api/records?code=' + GA.netRoomCode);
+    ok(recs.records && recs.records.length >= 1, 'HTTP /api/records 返回记录');
+    ok(recs.records[0].log && recs.records[0].log.length > 0, '服务端记录里有出牌日志');
+    const diskFile = path.join(DATA_DIR, GA.netRoomCode, 'round-001.json');
+    ok(fs.existsSync(diskFile), '磁盘上有 ' + path.relative(ROOT, diskFile));
+    ok(JSON.parse(fs.readFileSync(diskFile, 'utf8')).round === 1, '落盘文件内容就是第 1 局');
+
+    /* ================= 7. 离开房间回单机 ================= */
+    section('离开房间 → 回到单机模式');
+    ok(!!dA.getElementById('btnOnline'), '顶栏仍可回到在线入口');
+    wA.ShuangShengApp.leaveOnline();
+    await waitUntil(() => !GA.online && GA.round, 8000, '回到单机');
+    ok(!GA.online, '已退出在线模式');
+    ok(!dA.body.classList.contains('online-mode'), 'body 上的 online-mode 已摘掉');
+    ok(!dA.body.classList.contains('spec-mode'), 'body 上的 spec-mode 已摘掉');
+    ok(dA.querySelectorAll('#hand0 .card').length > 0, '单机牌局重新跑起来，手牌在下方');
+
+    /* ================= 8. 反复进出房间 ================= */
+    section('反复进出房间（「在线多人」不再卡在「正在等待房间状态」）');
+    const codeX = ROOM_A;
+    const rejoin = async (tag, leaveIt) => {
+      dA.getElementById('btnOnline').click();
+      await waitUntil(() => !dA.getElementById('modalOnline').classList.contains('hidden'), 3000, '在线窗 ' + tag);
+      dA.getElementById('joinCode').value = codeX;
+      dA.getElementById('myName').value = '阿东';
+      dA.getElementById('btnJoinRoom').click();
+      await waitUntil(() => GA.online && GA.netRoomCode === codeX, 8000,
+        '第 ' + tag + ' 次进房（在线窗报错：' +
+        ((dA.getElementById('onlineErr') || {}).textContent || '无') + '）');
+      // 关键回归：点「在线多人」打开的大厅必须有内容，不能一直「正在等待房间状态」
+      dA.getElementById('btnOnline').click();
+      await waitUntil(() => !dA.getElementById('modalLobby').classList.contains('hidden'), 3000, '大厅 ' + tag);
+      await waitUntil(() => !/正在等待房间状态/.test(dA.getElementById('lobbyBody').textContent),
+        8000, '大厅有内容 ' + tag);
+      const lbTxt = dA.getElementById('lobbyBody').textContent;
+      ok(!/正在等待房间状态/.test(lbTxt), '第 ' + tag + ' 次进房，「在线多人」打开的大厅有内容');
+      ok(lbTxt.indexOf('阿东') !== -1, '第 ' + tag + ' 次进房，大厅里能看到自己「阿东」落座');
+      ok(lbTxt.indexOf('离开房间') !== -1, '第 ' + tag + ' 次进房，大厅里仍可「离开房间」');
+      const sp = GA.netSpectators || [];
+      ok(sp.filter((n) => n === '阿东').length === 0,
+        '第 ' + tag + ' 次进房，看客名单里没有「阿东」的幽灵：' + JSON.stringify(sp));
+      ok(new Set(sp).size === sp.length, '第 ' + tag + ' 次进房，看客名单没有重复项：' + JSON.stringify(sp));
+      const lvb = dA.getElementById('btnLobbyLeave');
+      ok(!!lvb, '第 ' + tag + ' 次进房有「离开房间」按钮');
+      if (leaveIt) {
+        if (lvb) lvb.click();
+        await waitUntil(() => !GA.online, 8000, '第 ' + tag + ' 次离开');
+        ok(!GA.online, '第 ' + tag + ' 次离开房间成功');
+      }
+    };
+    for (let i = 1; i <= 3; i++) await rejoin(String(i), true);
+
+    // 最后再进一次（不退），确认名单里只有真围观的那位，没有进出留下的同名残留
+    await rejoin('末', false);
+    await waitUntil(() => Array.isArray(GA.netSpectators), 5000, '拿到看客名单');
+    const spFinal = GA.netSpectators || [];
+    ok(spFinal.indexOf('老三') >= 0, '真正围观的「老三」还在名单里：' + JSON.stringify(spFinal));
+    ok(spFinal.filter((n) => n === '阿东').length === 0,
+      '反复进出 4 轮后看客名单没有「阿东」幽灵：' + JSON.stringify(spFinal));
+    ok(new Set(spFinal).size === spFinal.length, '反复进出后看客名单无重复：' + JSON.stringify(spFinal));
+    ok(spFinal.length <= 2, '看客名单总人数 ' + spFinal.length + '（没有越攒越多）');
+    ok(/老三/.test(dA.getElementById('specList').textContent),
+      '左栏「同房看客」列出老三：' + dA.getElementById('specList').textContent.trim());
+  } catch (e) {
+    fail++;
+    console.log('  FAIL  未捕获：' + ((e && e.stack) || e));
+  }
+
+  /* ---- 收尾 ---- */
+  try { liveES.forEach((es) => es.close()); } catch (e) {}
+  for (const p of pages) { try { p.window.close(); } catch (e) {} }
+  try { srv.server.close(); } catch (e) {}
+
+  console.log('\n----------------------------------------');
+  console.log('online: passed=' + pass + ' failed=' + fail);
+  process.exit(fail ? 1 : 0);
+})();
