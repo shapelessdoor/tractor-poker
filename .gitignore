@@ -1,0 +1,4 @@
+data/
+.gitnexus/
+node_modules/
+*.log
