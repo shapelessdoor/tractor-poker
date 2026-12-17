@@ -55,8 +55,7 @@
     netBots: null,          // 四个座位上坐的是不是机器人（在线，用来挂 🤖）
     netAbsent: null,        // 每个座位上的真人是否已退出房间（在线）
     netLobby: null,         // 房间大厅快照（在线，**任何阶段都带**）
-    netSpectators: null,    // 看客名单（在线）
-    netSpecMeIdx: -1,       // 自己在看客名单里的下标（-1 = 不是看客）
+    netSpectators: null,    // 看客名单（在线，只有名字，完整字段在 netLobby.spectators）
     netRoomCode: '',        // 当前房间名（在线）
     netIsHost: false,       // 本机是否房主（在线）
     lobbyWaitErr: '',       // 拉不到房间状态时的说明（房间被回收 / 令牌失效…）
@@ -398,7 +397,6 @@
     G.memory = { played: [] };
     G.netNames = null; G.netLobby = null; G.netSpectators = null;
     G.netBots = null;
-    G.netSpecMeIdx = -1;
     G.netRoomCode = sess.code; G.netIsHost = false;
     G.netAbsent = null;
     G.lobbyWaitErr = '';
@@ -434,7 +432,6 @@
     G.round = null;
     G.netNames = null; G.netLobby = null; G.netSpectators = null; G.netRoomCode = '';
     G.netBots = null;
-    G.netSpecMeIdx = -1;
     G.netIsHost = false;
     G.netAbsent = null;
     G.lobbyWaitErr = '';
@@ -494,11 +491,9 @@
     // 牌局进行中也要能看落座方位与看客名单（否则「开局后再进房」的客户端
     // 永远拿不到 lobby → 落座大厅一直停在「正在等待房间状态」）。
     if (snap.lobby) {
-      var sps = snap.lobby.spectators || [];
+      // 名字清单只是给「本房人员」卡片用的派生量，完整字段在 G.netLobby 里
       G.netLobby = snap.lobby;
-      G.netSpectators = sps.map(function (s) { return s.name; });
-      G.netSpecMeIdx = -1;
-      for (var si = 0; si < sps.length; si++) if (sps[si] && sps[si].isMe) G.netSpecMeIdx = si;
+      G.netSpectators = (snap.lobby.spectators || []).map(function (s) { return s.name; });
       G.netIsHost = !!snap.lobby.isHost;
       G.lobbyWaitErr = '';
     }
@@ -814,9 +809,10 @@
   // 进入在线：顶栏按钮 / 建桌 / 加入 / 深链 / 断线重连
   // ------------------------------------------------------------------
   // ------------------------------------------------------------------
-  // 玩家取名：真人没填昵称时，自动发一个「二字文雅词」（梅兰 / 琴棋 / 纸砚 …）
+  // 玩家取名：真人没填昵称时，自动发一个「二字文雅词」（梅兰 / 琴棋 / 梅书 …）
   // 字池在 js/naming.js —— 7 组 × 每组 4 字 = 28 个文雅字，
-  // 同组任取两字即成一个文雅词，共 7 × 4 × 3 = 84 种，且不会出「梅书」这种怪词。
+  // 任取两个**不同的**字即成一个文雅词（**跨组也行**），再按 28 字固有次序排一次，
+  // 共 C(28,2) = 378 种：不出倒序（兰梅）、也不出叠字（梅梅）。
   // ------------------------------------------------------------------
   function defaultPlayerName() {
     var N = (typeof window !== 'undefined' && window.ShuangShengNaming) || null;
@@ -2241,7 +2237,7 @@
   // ------------------------------------------------------------------
   function render() {
     renderAuto();
-    renderSpectatorList();       // 同房看客：在线就显示（在座真人 / 看客都一样）
+    renderRoomMembers();         // 本房人员（真人 / 看客 / 机器人）：在线就显示，每份快照都重画
     if (!G.round) {
       var cp = $('chipPhase'); if (cp) cp.textContent = G.phaseName;
       renderLobby();
@@ -2360,28 +2356,92 @@
     }
   }
 
-  // ---- 同房看客名单（左栏）----
-  // **在座真人与看客都看得到**：这块在 #sidePanel 里、只在在线模式出现，
-  // 单机牌局保持隐藏。以前它只塞在看客面板里，于是真人玩家根本看不到谁在围观。
-  function renderSpectatorList() {
-    var card = $('specCard');
+  // ---- 本房人员（左栏）----
+  // 真人（在线 / 掉线 · 🤖接管中 · 🤖托管）· 看客（在线 / 掉线中 / 已离开）· 机器人 · 空位。
+  // **在座真人与看客看到的是同一份**，随每份快照实时刷新；单机牌局整块隐藏。
+  var memberTick = null;
+  function renderRoomMembers() {
+    var card = $('memberCard');
     if (!card) return;
-    if (!G.online) { card.hidden = true; return; }
-    card.hidden = false;
-    var specs = G.netSpectators || [];
-    var list = $('specList');
-    if (list) {
-      list.innerHTML = specs.map(function (n, i) {
-        return '<span class="spec-chip' + (i === G.netSpecMeIdx ? ' me' : '') + '">👁 ' +
-          esc(n) + (i === G.netSpecMeIdx ? '（你）' : '') + '</span>';
-      }).join('') || '<span class="hint">暂无看客</span>';
+    if (!G.online) {
+      if (memberTick) { clearTimeout(memberTick); memberTick = null; }
+      card.hidden = true;
+      return;
     }
-    var sc = $('specCount');
-    if (sc) sc.textContent = specs.length + ' 人';
+    card.hidden = false;
+
+    var list = $('memberList');
+    var cnt = $('memberCount');
+    var lb = G.netLobby;
+    if (!lb) {                                  // 还没等到房间状态
+      if (list) list.innerHTML = '<span class="hint">正在等待房间状态…</span>';
+      if (cnt) cnt.textContent = '--';
+      return;
+    }
+
+    var rows = ['<div class="mem-head">四方座位</div>'];
+    var humans = 0, bots = 0, pend = false;     // pend = 有人掉线但还没过宽限期 → 到点自己再翻一次牌
+
+    (lb.seats || []).forEach(function (s, i) {
+      var head = '<span class="dir-badge sm dir-' + DIR_KEYS[i] + '">' + DIR_FULL[i] + '</span>';
+      if (!s || s.empty) {
+        rows.push('<div class="mem-row free">' + head + '<span class="mem-name">空位</span></div>');
+        return;
+      }
+      var tags = [];
+      if (s.isMe) tags.push('<span class="mem-tag me">你</span>');
+      if (s.isBot) {
+        bots++;
+        tags.push('<span class="mem-tag bot">🤖 机器人</span>');
+      } else {
+        humans++;
+        tags.push('<span class="mem-tag ' + (s.connected ? 'on' : 'off') + '">' +
+          (s.connected ? '在线' : '掉线') + '</span>');
+        if (!s.connected && !s.absent) pend = true;   // 还在宽限期里，稍后会翻成「接管中」
+        if (s.absent) tags.push('<span class="mem-tag takeover">🤖接管中</span>');
+        if (s.auto) tags.push('<span class="mem-tag auto">🤖托管</span>');
+      }
+      rows.push('<div class="mem-row">' + head +
+        '<span class="mem-name">' + esc(s.name || '') + '</span>' +
+        '<span class="mem-tags">' + tags.join('') + '</span></div>');
+    });
+
+    var specs = lb.spectators || [];
+    if (specs.length) {
+      rows.push('<div class="mem-head">👁 看客（' + specs.length + '）</div>');
+      specs.forEach(function (sp) {
+        var tags = [];
+        if (sp.isMe) tags.push('<span class="mem-tag me">你</span>');
+        if (sp.connected === false) {
+          if (!sp.left) pend = true;                 // 还在宽限期里，稍后会翻成「已离开」
+          tags.push('<span class="mem-tag ' + (sp.left ? 'left' : 'off') + '">' +
+            (sp.left ? '已离开' : '掉线中') + '</span>');
+        } else {
+          tags.push('<span class="mem-tag on">在线</span>');
+        }
+        rows.push('<div class="mem-row spec">' +
+          '<span class="mem-name">👁 ' + esc(sp.name || '') + (sp.isMe ? '（你）' : '') + '</span>' +
+          '<span class="mem-tags">' + tags.join('') + '</span></div>');
+      });
+    }
+
+    if (list) list.innerHTML = rows.join('');
+    if (cnt) cnt.textContent = '真' + humans + ' · 机' + bots + ' · 看' + specs.length;
+
+    // 「掉线 → 🤖接管中」「掉线中 → 已离开」是服务端**宽限期到点**才发生的，
+    // 那一刻并不会推快照 —— 自己定时再画一次，徽章才不会一直卡在旧状态。
+    if (pend && !memberTick) {
+      memberTick = setTimeout(function () {
+        memberTick = null;
+        if (G.online) renderRoomMembers();
+      }, 1000);
+    } else if (!pend && memberTick) {
+      clearTimeout(memberTick); memberTick = null;
+    }
   }
 
   // ---- 看客：底部手牌区换成「底牌 + 四家明牌」 ----
-  // （同房看客名单已挪到左栏 renderSpectatorList，这里不再重复填 #specList）
+  // （本房人员名单在左栏 renderRoomMembers 里画，这里不再重复填 #memberList）
   function renderSpectatorDock() {
     var r = G.round;
     var mi = $('myInfo');

@@ -11,11 +11,11 @@
  *     风花雪月   四时之景
  *     春夏秋冬   四时之序
  *
- * 取名时**只在同一组里、按这一组的固有次序挑两个不同的字**拼成一个二字文雅词，
- * 例如「梅兰」「棋画」「纸砚」「歌赋」「楼阁」「雪月」「春秋」——
- * 这样无论怎么组合都通顺雅致；如果跨组硬拼会出「梅书」「兰笔」这类怪词，
- * 如果把组内次序倒过来又会出「兰梅」「棋琴」「画书」这种别扭的倒序词，
- * 所以**一律按组内次序取**，7 组各 C(4,2)=6 种，共 7 × 6 = **42 种**文雅词。
+ * 取名时**从这 28 个字里任取两个不同的字**拼成一个二字文雅词——**跨组也行**，
+ * 例如「梅兰」「棋画」「梅书」「兰笔」「纸月」；
+ * 拿到两个字后**一律按这 28 字的固有次序**（组序 × 组内次序）排一次，
+ * 于是只出正序不出倒序（出「梅兰」不出「兰梅」），也**不出叠字**（不出「梅梅」）。
+ * 28 个字两两组合，共 C(28,2) = **378 种**文雅词。
  *
  * 用在哪：
  *   · 真人玩家进房间没填昵称 → 自动发一个文雅词；
@@ -54,19 +54,17 @@
   })();
 
   /**
-   * 所有 42 种二字文雅词 —— 同组两字、**只按组内固有次序**（i < j），
-   * 这样每个词读起来都是顺的（「梅兰」而不是「兰梅」）。主要给测试与文档用。
+   * 所有 378 种二字文雅词 —— **28 字全池任取两个不同的字**（跨组也行）、
+   * **只按这 28 字的固有次序**（i < j），所以每个词读起来都是顺的（「梅兰」而不是「兰梅」），
+   * 也绝不会是叠字（「梅梅」）。主要给测试与文档用。
    */
   var WENYA_WORDS = (function () {
     var out = [];
-    WENYA_GROUPS.forEach(function (g) {
-      var cs = Array.from(g.chars);
-      for (var i = 0; i < cs.length; i++) {
-        for (var j = i + 1; j < cs.length; j++) {
-          out.push(cs[i] + cs[j]);
-        }
+    for (var i = 0; i < WENYA_CHARS.length; i++) {
+      for (var j = i + 1; j < WENYA_CHARS.length; j++) {
+        out.push(WENYA_CHARS[i] + WENYA_CHARS[j]);
       }
-    });
+    }
     return out;
   })();
 
@@ -87,22 +85,20 @@
   /**
    * 取一个二字文雅词。
    * @param {Array<string>|string} [used] 已经被占用的名字（同房间的真人 / 机器人），会自动避开
-   * @returns {string} 两个不同的文雅字拼成的词，如「梅兰」
+   * @returns {string} 两个不同的文雅字拼成的词，如「梅兰」「梅书」
    */
   function randomName(used) {
     var taken = toSet(used);
     var fallback = null;
 
-    for (var t = 0; t < 500; t++) {
-      var g = WENYA_GROUPS[randInt(WENYA_GROUPS.length)];
-      var cs = Array.from(g.chars);
-      var i = randInt(cs.length);
-      var j = randInt(cs.length - 1);        // 0 .. len-2
-      if (j >= i) j++;                        // 保证 j ≠ i（不同字，不要叠字）
-      if (i > j) { var t = i; i = j; j = t; } // 一律按组内固有次序，读起来才顺（「梅兰」而不是「兰梅」）
-      var word = cs[i] + cs[j];
+    for (var n = 0; n < 500; n++) {
+      var i = randInt(WENYA_CHARS.length);
+      var j = randInt(WENYA_CHARS.length - 1);   // 0 .. 26
+      if (j >= i) j++;                           // 保证 j ≠ i（不同字，不要叠字）
+      if (i > j) { var tmp = i; i = j; j = tmp; } // 一律按 28 字固有次序，读起来才顺（「梅兰」而不是「兰梅」）
+      var word = WENYA_CHARS[i] + WENYA_CHARS[j];
       if (!taken[word]) return word;
-      if (!fallback) fallback = word;         // 兜底：万一全都撞名
+      if (!fallback) fallback = word;            // 兜底：万一全都撞名
     }
     return fallback || WENYA_WORDS[randInt(WENYA_WORDS.length)];
   }
@@ -115,21 +111,17 @@
   }
 
   /**
-   * 这个名字是不是「二字文雅词」（同组两字、且按组内固有次序）——给测试 / 校验用。
-   * 「梅兰」算，「梅书」（跨组）和「兰梅」（倒序）都不算。
+   * 这个名字是不是「二字文雅词」（28 字里任取两个**不同的**字、且按固有次序）—— 给测试 / 校验用。
+   * 「梅兰」「梅书」算，「兰梅」（倒序）、「梅梅」（叠字）、「玩家」（不在字池里）都不算。
    */
   function isWenyaName(name) {
-    var s = String(name == null ? '' : name);
-    if (Array.from(s).length !== 2) return false;
-    for (var i = 0; i < WENYA_GROUPS.length; i++) {
-      var chars = Array.from(WENYA_GROUPS[i].chars);
-      var a = chars.indexOf(s[0]), b = chars.indexOf(s[1]);
-      if (a >= 0 && b >= 0 && a < b) return true;
-    }
-    return false;
+    var cs = Array.from(String(name == null ? '' : name));
+    if (cs.length !== 2) return false;
+    var a = WENYA_CHARS.indexOf(cs[0]), b = WENYA_CHARS.indexOf(cs[1]);
+    return a >= 0 && b >= 0 && a < b;
   }
 
-  /** 人能读懂的一句话说明（放在线上开桌提示里） */
+  /** 字池的一句话说明（7 组连读，放在线上开桌提示里） */
   function describe() {
     return WENYA_GROUPS.map(function (g) { return g.chars; }).join(' · ');
   }

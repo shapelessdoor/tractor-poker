@@ -385,7 +385,7 @@ if (require.main === module) {
 
 module.exports = {
   server, rooms, DATA_DIR, makeCode, AUSPICIOUS_CHARS, listRooms, roomSummary,
-  // 玩家取名策略的字池（7 组 × 4 字 = 28 字 / 42 个二字文雅词），供测试与文档引用
+  // 玩家取名策略的字池（7 组 × 4 字 = 28 字 / 378 个二字文雅词），供测试与文档引用
   WENYA_GROUPS: Naming.WENYA_GROUPS,
   WENYA_CHARS: Naming.WENYA_CHARS,
   WENYA_WORDS: Naming.WENYA_WORDS,

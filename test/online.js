@@ -418,20 +418,34 @@ const DIRS = ['E', 'N', 'W', 'S'];
     ok(dC.getElementById('specRoom').textContent === GA.netRoomCode, '看客面板显示房间名');
     ok(dC.querySelectorAll('#seat1 .card-back').length > 0, '看客在牌桌上仍看到牌背（明牌在下面面板）');
 
-    /* ---- 同房看客：看客自己**和在座真人**都要看得到同一份名单 ---- */
-    await waitUntil(() => !dA.getElementById('specCard').hidden &&
-      /老三/.test(dA.getElementById('specList').textContent), 8000, 'A 看到同房看客');
-    ok(!dA.getElementById('specCard').hidden, '**在座真人**左栏也有「👥 同房看客」卡片');
-    ok(/老三/.test(dA.getElementById('specList').textContent),
-      'A 看到的看客名单含 C：' + dA.getElementById('specList').textContent.trim());
-    ok(/\d/.test(dA.getElementById('specCount').textContent),
-      'A 看到的看客计数：' + dA.getElementById('specCount').textContent.trim());
-    ok(!dC.getElementById('specCard').hidden, '看客自己左栏也有同房看客卡片');
-    ok(/老三（你）/.test(dC.getElementById('specList').textContent),
-      'C 在名单里被标成自己：' + dC.getElementById('specList').textContent.trim());
-    // B 转看客又坐回「西」，之后再没进过房 → 名单里不该有他
-    ok(!/小北/.test(dA.getElementById('specList').textContent),
-      '坐在「西」的真人不会被误列成看客：' + dA.getElementById('specList').textContent.trim());
+    /* ---- 本房人员：看客自己**和在座真人**都要看得到同一份名单 ---- */
+    await waitUntil(() => !dA.getElementById('memberCard').hidden &&
+      /老三/.test(dA.getElementById('memberList').textContent), 8000, 'A 看到本房人员');
+    ok(!dA.getElementById('memberCard').hidden, '**在座真人**左栏也有「👥 本房人员」卡片');
+    const memTxtA = dA.getElementById('memberList').textContent;
+    ok(/老三/.test(memTxtA), 'A 看到的名单里有看客 C：' + memTxtA.trim());
+    ok(/老三/.test(memTxtA) && /在线/.test(memTxtA),
+      '看客「老三」在本房人员里标成在线：' + memTxtA.trim());
+    ok(dA.getElementById('memberCount').textContent.replace(/\s/g, '') === '真2·机2·看1',
+      'A 看到的人数统计「真 · 机 · 看」：' + dA.getElementById('memberCount').textContent.trim());
+    const rowsA = Array.from(dA.querySelectorAll('#memberList .mem-row'));
+    const specRowsA = rowsA.filter((r) => r.classList.contains('spec'));
+    ok(specRowsA.length === 1 && /老三/.test(specRowsA[0].textContent),
+      '看客区只列「老三」一人：' + specRowsA.map((r) => r.textContent.trim()).join(' | '));
+    ok(rowsA.some((r) => /阿东/.test(r.textContent)) && rowsA.some((r) => /小北/.test(r.textContent)),
+      '四位在座玩家都出现在「四方座位」里：' + rowsA.map((r) => r.textContent.trim()).join(' | '));
+    ok(rowsA.filter((r) => /🤖 机器人/.test(r.textContent)).length === 2,
+      '两席机器人各自挂「🤖 机器人」徽章');
+    ok(!specRowsA.some((r) => /小北/.test(r.textContent)),
+      '坐在「西」的真人不会被误列成看客');
+    ok(!dC.getElementById('memberCard').hidden, '看客自己左栏也有本房人员卡片');
+    const memTxtC = dC.getElementById('memberList').textContent;
+    ok(/老三（你）/.test(memTxtC),
+      'C 在名单里被标成自己：' + memTxtC.trim());
+    ok(/老三/.test(memTxtC) && /在线/.test(memTxtC),
+      'C 看自己也是「在线」：' + memTxtC.trim());
+    ok(/阿东/.test(memTxtC) && /小北/.test(memTxtC),
+      'C 看得到四位在座玩家：' + memTxtC.trim());
 
     /* 看客的四家明牌 / 底牌要**展开**：整行铺开 + 牌面放大 + 手牌区放高
      * （jsdom 这边没有加载外部 css/style.css，getComputedStyle 拿不到级联结果，
@@ -452,6 +466,18 @@ const DIRS = ['E', 'N', 'W', 'S'];
     dB.getElementById('btnAuto').click();
     await waitUntil(() => GA.auto && GA.auto.on && GB.auto && GB.auto.on, 5000, '两家都开托管');
     ok(true, '两个真人各自开托管（托管由服务端执行），先把定主 / 扣底走完');
+
+    // 托管一开，本房人员里对应座位立刻挂上「🤖托管」
+    await waitUntil(() => /🤖托管/.test(dA.getElementById('memberList').textContent), 8000,
+      '本房人员标出托管');
+    const memRowsAuto = Array.from(dA.querySelectorAll('#memberList .mem-row'));
+    const rowNamed = (n) => memRowsAuto.find((r) => r.textContent.indexOf(n) !== -1);
+    ok(!!rowNamed('阿东') && /🤖托管/.test(rowNamed('阿东').textContent),
+      '开了托管的真人 A 在本房人员里挂「🤖托管」：' +
+      (rowNamed('阿东') ? rowNamed('阿东').textContent.trim() : '(没有阿东的行)'));
+    ok(memRowsAuto.filter((r) => /🤖 机器人/.test(r.textContent))
+      .every((r) => r.textContent.indexOf('托管') === -1),
+      '机器人座位不会被标成托管（它们本来就是机器打的）');
 
     await waitUntil(() => GA.round && GA.round.phase === 'playing', 60000, '进入出牌阶段');
     ok(true, '牌局进入第一轮出牌阶段');
@@ -483,6 +509,16 @@ const DIRS = ['E', 'N', 'W', 'S'];
     await waitUntil(() => GA.netAbsent && GA.netAbsent[2], 8000, 'B 的座位标记为接管中');
     ok(/接管中/.test(dA.getElementById('seat2').textContent),
       'A 眼里「西家」座位挂着「🤖接管中」徽章');
+
+    // 本房人员要同步：B 还挂在名单里（座位没丢），但状态从「在线」翻成「掉线 + 接管中」
+    await waitUntil(() => /接管中/.test(dA.getElementById('memberList').textContent), 8000,
+      '本房人员标出接管中');
+    const memAfterLeave = dA.getElementById('memberList').textContent;
+    ok(/小北/.test(memAfterLeave) && /掉线/.test(memAfterLeave) && /接管中/.test(memAfterLeave),
+      'B 离房后本房人员仍列着他，状态是「掉线 + 🤖接管中」：' + memAfterLeave.trim());
+    ok(dA.getElementById('memberCount').textContent.replace(/\s/g, '') === '真2·机2·看1',
+      'B 离房座位仍算真人席（同名可回来），计数不变：' +
+      dA.getElementById('memberCount').textContent.trim());
 
     /* ---- 一局打完 → 服务端持久化的回顾 ---- */
     section('回顾 · 服务端持久化');
@@ -556,8 +592,13 @@ const DIRS = ['E', 'N', 'W', 'S'];
       '反复进出 4 轮后看客名单没有「阿东」幽灵：' + JSON.stringify(spFinal));
     ok(new Set(spFinal).size === spFinal.length, '反复进出后看客名单无重复：' + JSON.stringify(spFinal));
     ok(spFinal.length <= 2, '看客名单总人数 ' + spFinal.length + '（没有越攒越多）');
-    ok(/老三/.test(dA.getElementById('specList').textContent),
-      '左栏「同房看客」列出老三：' + dA.getElementById('specList').textContent.trim());
+    ok(/老三/.test(dA.getElementById('memberList').textContent),
+      '左栏「本房人员」列出老三：' + dA.getElementById('memberList').textContent.trim());
+    const specRowsEnd = Array.from(dA.querySelectorAll('#memberList .mem-row'))
+      .filter((r) => r.classList.contains('spec'));
+    ok(specRowsEnd.length === 1 && /老三/.test(specRowsEnd[0].textContent),
+      '反复进出 4 轮后看客区仍只有「老三」，没有同名幽灵：' +
+      specRowsEnd.map((r) => r.textContent.trim()).join(' | '));
   } catch (e) {
     fail++;
     console.log('  FAIL  未捕获：' + ((e && e.stack) || e));

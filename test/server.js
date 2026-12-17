@@ -257,6 +257,26 @@ async function tableTests() {
   ok(tg.spectators[0].token === gs2.token, '名单里留下的是新令牌');
   ok(tg.hasToken(gs.token) === false, '旧的残留令牌作废');
 
+  // 看客的「在线 / 已离开」也要在快照里交代清楚（本房人员卡片靠它打徽章）
+  var th = newTable('GK');
+  var hk = th.join('甲K'); th.join('乙K'); th.join('丙K'); th.join('丁K');
+  th.absentGraceMs = 300;                // 宽限期缩到 300 毫秒，便于测「已离开」
+  var hs = th.join('戊K');
+  ok(hs.spectator === true, '戊K 是看客');
+  var snapK = function () { return th.snapshot(hk.token).lobby.spectators; };
+  var k0 = snapK();
+  ok(k0.length === 1 && k0[0].connected === true && k0[0].left === false,
+    '在线看客标成 connected=true / left=false');
+  th.disconnect(hs.token);
+  var k1 = snapK();
+  ok(k1.length === 1 && k1[0].connected === false && k1[0].left === false,
+    '刚掉线、还没过宽限期 → connected=false / left=false（多半只是在刷新页面）：' +
+    JSON.stringify(k1));
+  await sleep(450);
+  var k2 = snapK();
+  ok(k2.length === 1 && k2[0].connected === false && k2[0].left === true,
+    '掉线超过宽限期 → left=true（本房人员里显示「已离开」）：' + JSON.stringify(k2));
+
   /* ---- 快照任何阶段都带 lobby ---- */
   section('快照任何阶段都带 lobby（牌局中也能看落座与看客）');
   var tp = newTable('PL');
@@ -264,8 +284,21 @@ async function tableTests() {
   var pb = tp.join('乙P');
   var s0 = tp.snapshot(pa.token);
   ok(!!s0.lobby && s0.lobby.running === false, '大厅阶段快照带 lobby，running=false');
+  ok(s0.lobby.seats.every(function (s) { return typeof s.auto === 'boolean'; }),
+    '每个座位都交代了「托管」状态（auto 是布尔）');
+  ok(s0.lobby.seats[0].auto === false && s0.lobby.seats[1].auto === false,
+    '还没人开托管 → 两个真人座位 auto=false');
+  ok(tp.act(pb.token, { type: 'auto', on: true }).ok, '乙（北）开托管');
+  ok(tp.snapshot(pa.token).lobby.seats[1].auto === true, '甲看到乙的座位挂着 auto=true');
+  ok(tp.snapshot(pa.token).lobby.seats[0].auto === false, '甲自己的座位仍是 auto=false');
+  ok(tp.act(pb.token, { type: 'auto', on: false }).ok, '乙关掉托管（回到真人自己打）');
+  ok(tp.snapshot(pa.token).lobby.seats[1].auto === false, '关掉后 auto 立刻回到 false');
   ok(tp.act(pa.token, { type: 'bot', dir: 'W', on: true }).ok, '东家把西位设成机器人');
   ok(tp.act(pa.token, { type: 'bot', dir: 'S', on: true }).ok, '东家把南位设成机器人');
+  var sBots = tp.snapshot(pa.token);
+  ok(sBots.lobby.seats[2].isBot === true && sBots.lobby.seats[2].auto === false &&
+    sBots.lobby.seats[3].isBot === true && sBots.lobby.seats[3].auto === false,
+    '机器人座位 auto 恒为 false（托管是真人才有的开关）');
   ok(tp.act(pa.token, { type: 'start' }).ok, '东家开局');
   await waitUntil(function () { return tp.phase !== 'lobby'; }, 30000).catch(function () {});
   var pm = tp.snapshot(pb.token);
@@ -275,6 +308,11 @@ async function tableTests() {
   ok(Array.isArray(pm.lobby.seats) && pm.lobby.seats.length === 4,
     '牌局中的 lobby 也含四方座位');
   ok(Array.isArray(pm.lobby.spectators), '牌局中的 lobby 也含看客名单');
+  ok(pm.lobby.seats.every(function (s) { return typeof s.auto === 'boolean'; }),
+    '牌局中的 lobby 也带每个座位的托管状态');
+  ok(pm.lobby.spectators.every(function (s) {
+    return typeof s.connected === 'boolean' && typeof s.left === 'boolean';
+  }), '牌局中的 lobby 也带看客的在线 / 已离开状态');
   ok(pm.lobby.seats[0].name === '甲P' && pm.lobby.seats[0].label === '东',
     '牌局中照样能看到谁坐在东位');
   ok(pm.lobby.canStart === false && pm.lobby.ready === false, '牌局中大厅只读（canStart=false）');
@@ -375,26 +413,54 @@ async function httpTests() {
   }
   ok(!nameDup, '连续取 20 个房间名互不重复');
 
-  /* ---- 玩家取名策略：7 组 × 每组 4 字 = 28 个文雅字，同组两字成词 ---- */
+  /* ---- 玩家取名策略：7 组 × 每组 4 字 = 28 个文雅字，任取两字成词（跨组也行） ---- */
   section('玩家取名策略（二字文雅词）');
   ok(srv.WENYA_GROUPS.length === 7, '预置 7 组文雅字，实际 ' + srv.WENYA_GROUPS.length + ' 组');
   ok(srv.WENYA_GROUPS.every(function (g) { return Array.from(g.chars).length === 4; }),
     '每组正好 4 个字（梅兰竹菊 / 琴棋书画 …）');
   ok(srv.WENYA_CHARS.length === 28 && new Set(srv.WENYA_CHARS).size === 28,
     '28 个文雅字互不重复，实际 ' + srv.WENYA_CHARS.length + ' 个');
-  ok(srv.WENYA_WORDS.length === 42 && new Set(srv.WENYA_WORDS).size === 42,
-    '同组两字成词（按组内固有次序）共 42 个，实际 ' + srv.WENYA_WORDS.length + ' 个');
+  ok(srv.WENYA_WORDS.length === 378 && new Set(srv.WENYA_WORDS).size === 378,
+    '28 字任取两个不同的字（跨组也行、按固有次序）共 378 个，实际 ' +
+    srv.WENYA_WORDS.length + ' 个');
   ok(srv.WENYA_WORDS.every(function (w) { return srv.isWenyaName(w); }),
-    '42 个词全部通过文雅词校验');
+    '378 个词全部通过文雅词校验');
   ok(srv.WENYA_WORDS.every(function (w) { return srv.isWenyaName(w) && !srv.isWenyaName(w[1] + w[0]); }),
-    '每个词都是组内正序，倒过来不算（出「梅兰」不出「兰梅」）');
+    '每个词都是 28 字固有正序，倒过来不算（出「梅兰」不出「兰梅」）');
   ok(srv.WENYA_WORDS.every(function (w) {
     return Array.from(w).length === 2 && w[0] !== w[1];
   }), '每个文雅词都是两个不同的字（不出「梅梅」这种叠字）');
 
+  // 词库必须**完整覆盖** 28 字的两两组合，一个不漏
+  var full = [];
+  for (var ci = 0; ci < srv.WENYA_CHARS.length; ci++) {
+    for (var cj = ci + 1; cj < srv.WENYA_CHARS.length; cj++) {
+      full.push(srv.WENYA_CHARS[ci] + srv.WENYA_CHARS[cj]);
+    }
+  }
+  ok(full.length === 378 && full.every(function (w) { return srv.WENYA_WORDS.indexOf(w) >= 0; }),
+    '词库完整覆盖 28 字两两组合（C(28,2)=378，无遗漏）');
+  // 跨组两字现在**算**文雅词；倒序与叠字仍然不算
+  ok(srv.isWenyaName('梅书') && srv.isWenyaName('兰笔') && srv.isWenyaName('棋砚') &&
+    ['梅书', '兰笔', '棋砚'].every(function (w) { return srv.WENYA_WORDS.indexOf(w) >= 0; }),
+    '跨组两字也算文雅词，且都进了词库：梅书 / 兰笔 / 棋砚');
+  ok(!srv.isWenyaName('兰梅') && !srv.isWenyaName('书梅') && !srv.isWenyaName('梅梅') &&
+    !srv.isWenyaName('玩家') && !srv.isWenyaName('梅'),
+    '倒序（兰梅 / 书梅）、叠字（梅梅）、非字池（玩家 / 单字）仍然不算');
+
   var poolOk = true;
   for (var pi = 0; pi < 40; pi++) if (!srv.isWenyaName(srv.randomName())) poolOk = false;
   ok(poolOk, '随机取 40 次，每次都是合法的二字文雅词');
+
+  // 取名也必须真的会跨组（否则词库放开了、随机取名还缩在同一组里）
+  var crossCnt = 0;
+  for (var xi = 0; xi < 200; xi++) {
+    var rw = srv.randomName();
+    var grpA = Math.floor(srv.WENYA_CHARS.indexOf(rw[0]) / 4);   // 每组正好 4 字，按 4 整除即得组号
+    var grpB = Math.floor(srv.WENYA_CHARS.indexOf(rw[1]) / 4);
+    if (grpA !== grpB) crossCnt++;
+  }
+  ok(crossCnt > 0, '随机取 200 次里取到过跨组文雅词，实际 ' + crossCnt + ' 次');
 
   var six = [];
   for (var si = 0; si < 6; si++) six.push(srv.randomName(six));
@@ -510,11 +576,18 @@ async function httpTests() {
   ok(midSt.json.lobby.running === true && midSt.json.lobby.canStart === false,
     '牌局中 lobby.running=true / canStart=false');
   ok(midSt.json.lobby.seats.length === 4, '牌局中的 lobby 仍含四方座位');
+  ok(midSt.json.lobby.seats[0].auto === true && midSt.json.lobby.seats[1].auto === false,
+    '东家刚开了托管 → lobby.seats[0].auto=true，别人仍是 false：' +
+    midSt.json.lobby.seats.map(function (s) { return s.auto; }).join('/'));
   var specSt = await req('GET', '/api/state?code=' + EC + '&token=' + SPEC);
   ok(specSt.status === 200 && Array.isArray(specSt.json.lobby.spectators) &&
     specSt.json.lobby.spectators.length >= 1,
-    '看客拿得到同房看客名单（真人拿得到同一份）：' +
+    '看客拿得到本房人员里的看客名单（真人拿得到同一份）：' +
     (specSt.json && specSt.json.lobby.spectators.map(function (s) { return s.name; }).join('/')));
+  ok(specSt.json.lobby.spectators.every(function (s) {
+    return typeof s.connected === 'boolean' && typeof s.left === 'boolean';
+  }), '每个看客都交代了 connected / left：' +
+  JSON.stringify(specSt.json.lobby.spectators));
 
   section('对局中的快照裁剪（SSE）');
   var done = false;

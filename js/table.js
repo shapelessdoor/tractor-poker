@@ -25,8 +25,9 @@
   var path = nodeFs && nodeFs.path;
 
   // 玩家取名策略（js/naming.js）：没填昵称的真人、东家指定的机器人，
-  // 都自动发一个「二字文雅词」（梅兰 / 琴棋 / 纸砚 …，7 组 × 4 字 = 28 字，
-  // 同组两字成词，共 84 种）。字池缺失时退回「玩家」，保证房间永远开得出来。
+  // 都自动发一个「二字文雅词」（梅兰 / 琴棋 / 梅书 …，7 组 × 4 字 = 28 字，
+  // 任取两个不同的字即成词、跨组也行，按 28 字固有次序排一次，共 C(28,2) = 378 种）。
+  // 字池缺失时退回「玩家」，保证房间永远开得出来。
   function makeName(used) {
     if (Naming && typeof Naming.randomName === 'function') {
       var n = Naming.randomName(used);
@@ -1078,11 +1079,22 @@
           name: s ? s.name : null,
           connected: s ? s.connected !== false : false,
           absent: tbl._absentSeat(s),
+          // 这位真人自己开了托管（机器人座位恒为 false）
+          auto: tbl._autoOn(i),
           isMe: !!(e && s && !s.isBot && s.token === e.token)
         };
       }),
+      // 看客也要交代清楚「在不在线 / 是不是已经走了」，
+      // 否则名单里躺着一个早退了的人，别人看不出他还在不在。
       spectators: this.spectators.map(function (s) {
-        return { name: s.name, isMe: !!(e && s.token === e.token) };
+        var off = s.connected === false;
+        return {
+          name: s.name,
+          isMe: !!(e && s.token === e.token),
+          connected: !off,
+          // 掉线超过宽限期（与座位接管同一个 grace）→ 标成「已离开」
+          left: off && (Date.now() - (s.lastSeen || 0)) > tbl.absentGraceMs
+        };
       }),
       hostSeat: host,
       isHost: this._isHost(token),

@@ -78,9 +78,17 @@ ok(/\.lobby-wait \{/.test(css),
   '落座大厅兜底面板 .lobby-wait 有样式（不再是一句干等的「正在等待房间状态」）');
 ok(/\.lobby-wait \.modal-foot \{[^}]*justify-content: center/.test(css),
   '兜底面板把「离开房间 / 重新获取」居中摆出来');
-ok(/\.spec-card \{/.test(css), '左栏「同房看客」卡片 .spec-card 有样式');
-ok(/\.spec-card \.spec-row \{[^}]*border-top: none/.test(css),
-  '卡片里的看客行抹掉分隔虚线（否则标题下会多一条悬空横线）');
+ok(/\.member-card \{/.test(css), '左栏「本房人员」卡片 .member-card 有样式');
+ok(/\.member-list \{[^}]*flex-direction: column/.test(css),
+  '本房人员名单 .member-list 竖排成行（不是一排会挤爆侧栏的 chip）');
+ok(/\.mem-row \{[^}]*flex-wrap: wrap/.test(css),
+  '名单行 .mem-row 允许换行（左栏最窄只有 196px，徽章多了不会溢出）');
+ok(/\.mem-row\.free\s*\{/.test(css) && /\.mem-row\.spec\s*\{/.test(css),
+  '空位行 / 看客行各有各的样子');
+for (const st of ['on', 'off', 'left', 'auto', 'takeover', 'bot', 'me']) {
+  ok(new RegExp('\\.mem-tag\\.' + st + '\\s*\\{').test(css),
+    '状态徽章 .mem-tag.' + st + ' 有样式（在线 / 掉线 / 已离开 / 托管 / 接管中 / 机器人 / 你）');
+}
 
 /* ---------- 把 <script src> 内联，便于 jsdom 直接执行 ---------- */
 const html0 = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
@@ -551,19 +559,21 @@ function groupSnapshot(doc) {
     '左栏同样不出现「出完顺序」');
   ok(!!$('sidePanelRight'), '右栏 #sidePanelRight 存在');
 
-  /* ---------- 同房看客：挂在左栏，在座真人与看客都看得到 ---------- */
-  ok(!!$('specCard') && !!cols[0].contains($('specCard')),
-    '「👥 同房看客」卡片挂在左栏（**在座真人**也看得到）');
-  ok(!!$('specList') && !!$('specCount') && !!cols[0].contains($('specList')) &&
-    !!cols[0].contains($('specCount')),
-    '同房看客的名单与计数在左栏 #specList / #specCount');
-  ok(!!$('specPanel') && !$('specPanel').contains($('specCard')),
-    '看客面板里不再重复放一份同房看客（两份会不同步）');
-  ok($('specCard').hidden === true, '单机牌局里「同房看客」卡片是隐藏的');
+  /* ---------- 本房人员：挂在左栏，真人 / 看客 / 机器人都列得出 ---------- */
+  ok(!!$('memberCard') && !!cols[0].contains($('memberCard')),
+    '「👥 本房人员」卡片挂在左栏（**在座真人**也看得到）');
+  ok(!!$('memberList') && !!$('memberCount') && !!cols[0].contains($('memberList')) &&
+    !!cols[0].contains($('memberCount')),
+    '本房人员的名单与计数在左栏 #memberList / #memberCount');
+  ok(/👥 本房人员/.test($('memberCard').textContent),
+    '卡片标题改成「本房人员」，不再是只列看客的「同房看客」');
+  ok(!!$('specPanel') && !$('specPanel').contains($('memberCard')),
+    '看客面板里不再重复放一份本房人员（两份会不同步）');
+  ok($('memberCard').hidden === true, '单机牌局里「本房人员」卡片是隐藏的');
   console.log('    三栏子块：左[' + (cols[0] ? [...cols[0].children].map((e) => e.className.split(' ')[0]).join(' / ') : '-') +
     '] 中[.table-wrap] 右[' + (cols[2] ? [...cols[2].children].map((e) => e.className.split(' ')[0]).join(' / ') : '-') + ']');
 
-  /* ---------- 玩家取名策略：7 组 × 每组 4 字 = 28 个文雅字，同组两字成词 ---------- */
+  /* ---------- 玩家取名策略：7 组 × 每组 4 字 = 28 个文雅字，任取两字成词（跨组也行） ---------- */
   section('玩家取名策略（二字文雅词）');
   const NM = doc.defaultView.ShuangShengNaming;
   ok(!!NM, 'js/naming.js 已随 index.html 加载（window.ShuangShengNaming）');
@@ -573,20 +583,23 @@ function groupSnapshot(doc) {
       '每组正好 4 个字：' + NM.WENYA_GROUPS.map((g) => g.chars).join(' / '));
     ok(NM.WENYA_CHARS.length === 28 && new Set(NM.WENYA_CHARS).size === 28,
       '28 个文雅字互不重复，实际 ' + NM.WENYA_CHARS.length + ' 个');
-    ok(NM.WENYA_WORDS.length === 42 && new Set(NM.WENYA_WORDS).size === 42,
-      '同组两字成词（按组内固有次序）共 42 个，实际 ' + NM.WENYA_WORDS.length + ' 个');
-    ok(NM.WENYA_WORDS.every((w) => NM.isWenyaName(w)), '42 个词全部通过文雅词校验');
+    ok(NM.WENYA_WORDS.length === 378 && new Set(NM.WENYA_WORDS).size === 378,
+      '28 字任取两个不同的字（跨组也行、按固有次序）共 378 个，实际 ' +
+      NM.WENYA_WORDS.length + ' 个');
+    ok(NM.WENYA_WORDS.every((w) => NM.isWenyaName(w)), '378 个词全部通过文雅词校验');
     ok(NM.WENYA_WORDS.every((w) => !NM.isWenyaName(w[1] + w[0])),
-      '每个词都是组内正序（出「梅兰」不出「兰梅」）');
+      '每个词都是 28 字固有正序（出「梅兰」不出「兰梅」）');
     ok(NM.WENYA_WORDS.every((w) => Array.from(w).length === 2 && w[0] !== w[1]),
       '每个词都是两个不同的字（不出「梅梅」这种叠字）');
+    ok(['梅书', '兰笔', '棋砚'].every((w) => NM.isWenyaName(w) && NM.WENYA_WORDS.indexOf(w) >= 0),
+      '跨组两字既通过校验、也进了词库：' + ['梅书', '兰笔', '棋砚'].join(' / '));
     const sixN = [];
     for (let i = 0; i < 6; i++) sixN.push(NM.randomName(sixN));
     ok(new Set(sixN).size === 6 && sixN.every((w) => NM.isWenyaName(w)),
       '连续取 6 个互不重复的文雅词：' + sixN.join(' '));
-    ok(NM.isWenyaName('梅兰') && !NM.isWenyaName('梅书') && !NM.isWenyaName('梅梅') &&
+    ok(NM.isWenyaName('梅兰') && NM.isWenyaName('梅书') && !NM.isWenyaName('梅梅') &&
        !NM.isWenyaName('兰梅') && !NM.isWenyaName('玩家'),
-      '校验器只认「同组、正序、两个不同的字」');
+      '校验器只认「28 字里任取两个不同的字、且是固有正序」');
     ok(String((doc.getElementById('myName') || {}).placeholder || '').indexOf('文雅名') >= 0,
       '开桌/加入的昵称框提示「留空自动取个文雅名」');
     console.log('    文雅字池：' + NM.describe());
