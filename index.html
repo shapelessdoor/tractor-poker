@@ -66,9 +66,9 @@
     <button class="chip chip-btn" id="chipCounter" title="记牌：查看 108 张牌的出牌情况">记牌 · 已出 <b id="playedCount">0</b>/108</button>
   </div>
 
-  <!-- 主体：左（状态 / 记牌）· 中（牌桌）· 右（设置 / 回顾） -->
+  <!-- 主体：左（状态）· 中（牌桌）· 右（设置 / 回顾 / 记牌） -->
   <main class="board">
-    <!-- ============ 左栏：状态类 + 记牌类 ============ -->
+    <!-- ============ 左栏：状态类（当前定主 / 本局得分 / 本房人员）============ -->
     <aside class="side-panel side-left" id="sidePanel">
       <!-- 当前定主（大图标展示块） -->
       <div class="trump-card" id="trumpCard"></div>
@@ -80,12 +80,6 @@
         <div class="score-row"><span class="team team-b">对方</span><b id="scoreB">0</b></div>
         <div class="score-cards" id="scoreCardsB"></div>
         <div class="score-sub" id="scoreSub"></div>
-      </div>
-
-      <div class="counter-card">
-        <div class="score-title">记牌</div>
-        <div class="counter-sub" id="counterSub">已出 0 / 108</div>
-        <button class="btn btn-primary" id="btnCounter" style="width:100%;margin-top:8px">打开记牌器</button>
       </div>
 
       <!-- 本房人员（在线才有；**在座真人与看客都看得到**，单机隐藏） -->
@@ -135,7 +129,7 @@
       </div>
     </section>
 
-    <!-- ============ 右栏：设置类 + 回顾类（含「前几轮出牌」） ============ -->
+    <!-- ============ 右栏：设置类 + 回顾类（记牌 / 前几轮出牌 / 已结束的局） ============ -->
     <aside class="side-panel side-right" id="sidePanelRight">
       <div class="settings-card">
         <div class="score-title">设置</div>
@@ -175,8 +169,12 @@
         <div class="settings-tip">手牌固定分为 <b>常主组 → 花色主组 → 各花色辅牌组</b>；<b>用鼠标拖动手牌</b>即可调换组的先后，这里只决定<b>组内</b>牌的大小方向。</div>
       </div>
 
-      <!-- 回顾类：前几轮出牌（本局进行中随时回看） + 所有已结束的局 -->
+      <!-- 回顾类：记牌 → 前几轮出牌（本局进行中随时回看） → 所有已结束的局 -->
       <div class="replay-card">
+        <!-- 记牌：从左栏搬来，与下面的「前几轮出牌」**同款 .recent-btn**，
+             样式、字号档（fs-large / fs-xl）、手机 44px 触控高度全部自动继承 -->
+        <button class="recent-btn" id="btnCounter"
+                title="记牌：查看 108 张牌的出牌情况">🎴 记牌 · <b id="counterSub">已出 0 / 108 张</b></button>
         <button class="recent-btn" id="chipRecent"
                 title="查看前面几轮各方的出牌情况（默认 2 轮，可在弹窗里改）">⏱ 前几轮出牌 · <b id="recentN">2 轮</b></button>
         <div class="rp-rounds" id="replayCard"></div>

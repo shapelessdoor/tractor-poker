@@ -416,11 +416,20 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   padding-right: 2px;
   scrollbar-width: thin;
 }
+/* 侧栏卡片一律不许被压扁 —— 和下面 `.hand-dock > *` 是**同一个坑**：
+ * flex 子项的「自动最小尺寸」在 `overflow: visible` 时等于内容高度（压不动），
+ * 但一旦 `overflow` 不是 visible 就**归零**。左栏三张卡里只有 `.trump-card`
+ * 带 `overflow: hidden`（为了裁住 ::before 径向渐变与图标辉光），
+ * 于是内容一超出面板高度，浏览器就**只牺牲它**：1280×800 实测被从 171px
+ * 压到 84px，fs-xl 下更只剩 22px，再由 overflow:hidden 把底下的
+ * 「主牌说明 / 谁定主 / 主牌梯队」三行整段裁掉 —— 这就是「当前定主显示不全」。
+ * 关掉收缩 → 各卡保持自然高度，超出的部分交给面板自己的 overflow-y 滚动。
+ * （窄屏/矮屏里 .side-panel 是 grid，flex-shrink 不参与，那档本来就 overflow:visible。） */
+.side-panel > * { flex-shrink: 0; }
 .score-card, .trump-card, .replay-card, .settings-card, .counter-card {
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
   box-shadow: var(--shadow); padding: 10px 12px; font-size: 12px;
 }
-.counter-sub { color: var(--ink-soft); }
 .score-title { font-weight: 700; margin-bottom: 6px; color: var(--ink-soft); }
 .score-row { display: flex; align-items: center; justify-content: space-between; padding: 3px 0; }
 .score-row b { font-size: 16px; }

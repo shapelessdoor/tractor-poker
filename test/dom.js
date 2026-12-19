@@ -531,14 +531,14 @@ function groupSnapshot(doc) {
     console.log('    定主块：' + tTxt.replace(/\s+/g, ' ').trim());
   }
 
-  /* ---------- 三栏布局：左（状态 / 记牌）· 中（牌桌）· 右（设置 / 回顾） ---------- */
-  section('三栏布局（左状态/记牌 · 中牌桌 · 右设置/回顾）');
+  /* ---------- 三栏布局：左（状态）· 中（牌桌）· 右（设置 / 回顾 / 记牌） ---------- */
+  section('三栏布局（左状态 · 中牌桌 · 右设置/回顾/记牌）');
   const boardEl = doc.querySelector('main.board');
   ok(!!boardEl, '主体是 <main class="board">');
   const cols = boardEl ? [...boardEl.children] : [];
   ok(cols.length === 3, '主体正好三栏，实际 ' + cols.length + ' 栏');
   ok(!!cols[0] && cols[0].id === 'sidePanel' && cols[0].classList.contains('side-left'),
-    '第一栏 = 状态类 + 记牌类（#sidePanel.side-left）');
+    '第一栏 = 状态类（#sidePanel.side-left）');
   ok(!!cols[1] && cols[1].classList.contains('table-wrap') && !!cols[1].querySelector('#table'),
     '第二栏 = 牌桌（.table-wrap > #table）');
   ok(!!cols[2] && cols[2].id === 'sidePanelRight' && cols[2].classList.contains('side-right'),
@@ -546,7 +546,18 @@ function groupSnapshot(doc) {
   ok(!!$('trumpCard') && !!cols[0].contains($('trumpCard')), '定主块挂在左栏');
   ok(!!$('scoreCardsA') && !!$('scoreCardsB') && !!cols[0].contains($('scoreCardsA')),
     '本局得分挂在左栏');
-  ok(!!$('btnCounter') && !!cols[0].contains($('btnCounter')), '记牌块挂在左栏');
+  ok(!!$('btnCounter') && !!cols[2].contains($('btnCounter')),
+    '记牌入口已搬进右栏回顾区（不再占左栏高度）');
+  /* 记牌必须排在「前几轮出牌」**上方**：
+     btnCounter.compareDocumentPosition(chipRecent) 的 bit4 = chipRecent 跟在后面
+     = btnCounter 在前 = 记牌在上。 */
+  ok(!!$('btnCounter') && !!$('chipRecent') &&
+    (($('btnCounter').compareDocumentPosition($('chipRecent')) & 4) === 4),
+    '记牌排在「前几轮出牌」上方');
+  ok(!!$('btnCounter') && !!cols[2].querySelector('.replay-card') &&
+    !!cols[2].querySelector('.replay-card > .recent-btn#btnCounter') &&
+    !!cols[2].querySelector('.replay-card > .recent-btn#chipRecent'),
+    '记牌与「前几轮出牌」同款 .recent-btn（并列于 .replay-card 内）');
   ok(!!cols[2].querySelector('.settings-card'), '设置块挂在右栏');
   ok(!!$('replayCard') && !!cols[2].contains($('replayCard')), '回顾块挂在右栏');
   ok(!!$('chipRecent') && !!cols[2].contains($('chipRecent')),
