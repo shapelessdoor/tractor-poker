@@ -416,6 +416,21 @@
       Net.connect();
     }
     document.body.classList.add('online-mode');
+
+    // ---- §6.2③ 快照本地缓存：握手还没回来，先用上一次的快照把牌桌画出来 ----
+    // 不这么做，刷新页面会先闪一屏 startGame() 撞出来的**单机牌桌**（错的人、
+    // 错的手牌），弱网时这一屏能停好几秒。
+    // 画完必须把 seq 清零：缓存里的 seq 是**上一次会话**的计数，服务端重启后
+    // 会从 0 重新数 —— 不清零，第一帧（seq 更小）就会被 onNetState 当成迟到的
+    // 旧包丢掉，页面永远停在旧快照上。清零后任何一帧都进得来，最坏也只是被
+    // 更新的那份覆盖掉。整段包在 try 里：缓存坏了就当没有，绝不能影响进房。
+    if (Net && typeof Net.loadCachedState === 'function') {
+      try {
+        var cachedSnap = Net.loadCachedState(sess.code, sess.token);
+        if (cachedSnap) { onNetState(cachedSnap); G.snapSeq = 0; }
+      } catch (e) { /* 当作没有缓存，照常等服务端推首帧 */ }
+    }
+
     render();
     toast('已加入房间 ' + sess.code);
   }

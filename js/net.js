@@ -118,6 +118,43 @@
   };
 
   // ------------------------------------------------------------------
+  // §6.2③ 快照本地缓存：弱网 / 冷启动时**先画上一次的牌桌**，再等服务端推新的。
+  //
+  // 解决的问题：刷新页面后要等 WebSocket 握手 + 首帧才画图，这段时间页面
+  // 显示的是 `startGame()` 撞出来的**单机牌桌**（错的人、错的手牌）。网络差时
+  // 这个错误画面能停好几秒。小程序那边对应 `wx.getStorageSync('ss-cache')`，
+  // 网页版就是 localStorage —— 同一套改造，两边通用。
+  //
+  // 为什么只存**一条**、且按 (房间码, 令牌) 认：
+  //   · localStorage 是全浏览器共享的。只按房间码存，同一台手机换个人加入
+  //     同一间房就会先闪出上一个人的手牌 —— 本地串号。
+  //   · 只保留最近一条就够了：缓存只为「刷新页面」这一次续命，历史会话留着
+  //     既没用又会慢慢把 5MB 配额吃光。
+  // ------------------------------------------------------------------
+  var CACHE_KEY = 'ss-cache:last';
+
+  /** 每收到一帧状态就落一次盘（服务端已做去重广播，帧数很少）。 */
+  Net.cacheState = function (snap) {
+    if (!snap || !Net.state.code || !Net.state.token) return;
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({
+        code: Net.state.code, token: Net.state.token, snap: snap
+      }));
+    } catch (e) { /* 隐私模式 / 配额满 —— 缓存只是锦上添花，丢了不影响对局 */ }
+  };
+
+  /** 只有**同一次会话**（同房间 + 同令牌）才命中；否则返回 null。 */
+  Net.loadCachedState = function (code, token) {
+    try {
+      var raw = localStorage.getItem(CACHE_KEY);
+      if (!raw) return null;
+      var c = JSON.parse(raw);
+      if (!c || c.code !== code || c.token !== token || !c.snap) return null;
+      return c.snap;
+    } catch (e) { return null; }
+  };
+
+  // ------------------------------------------------------------------
   // WebSocket：状态推送（断线后按指数退避重连）
   //
   // 服务端推的是 JSON 信封：{ t:'hello'|'state', ... }。
@@ -161,7 +198,10 @@
         return;
       }
       // hello 只是握手回执（状态已经在 onopen 里报过了）
-      if (msg.t === 'state' && Net.onState) Net.onState(msg.data);
+      if (msg.t === 'state') {
+        Net.cacheState(msg.data);          // 同一份存进 localStorage，刷新时先画它
+        if (Net.onState) Net.onState(msg.data);
+      }
     };
 
     sock.onclose = function () {
