@@ -69,6 +69,12 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .brand .subtitle { font-size: 12px; color: var(--ink-soft); }
 
 .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* .ctl-more：桌面端 display:contents 把自己「摊平」，子项直接成为 .controls 的弹性项，
+   于是 HTML 里多包一层对布局零影响；手机端（见文末）才收成一整块。 */
+.ctl-more { display: contents; }
+.top-actions { display: inline-flex; align-items: center; gap: 6px; }
+/* 「⚙ 更多」只在手机上出现（见文末媒体查询） */
+.controls-toggle { display: none; }
 .ctl { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-soft); }
 .ctl select, .ctl input {
   font-size: 13px; padding: 6px 9px; border-radius: 10px;
@@ -1042,12 +1048,269 @@ body.online-mode .dir-badge { cursor: default; }
   /* 手机上两侧名牌收窄到 90px（名字 + 徽章会自动折行），
      中央出牌区 = 桌宽 − 2×90 − 2×10 − 2×14 = 桌宽 − 248，两边各留 14px */
   .seat-info { max-width: 90px; font-size: 11px; padding: 3px 8px; gap: 5px; }
+  /* 「方位 + 名字 + 我方/对方 + 庄 + 定主 + 出」全塞在一个 .pname 里，
+     而 .pname 默认 flex-wrap:nowrap —— 整条是一行，90px 装不下就直接
+     顶出牌桌、顶出屏幕（右座的「定主 ♦3♦3」就是这么被裁掉的）。
+     让它折行，徽章一行一枚，名字本身因为 white-space:nowrap 不会被拆开。 */
+  .seat-info .pname { flex-wrap: wrap; justify-content: center; }
   .trick-area { width: max(120px, min(340px, calc(100% - 240px))); height: clamp(130px, 36%, 200px); }
   .trick-card { transform: scale(0.62); }
+
+  /* ④ 出牌评估的策略卡片改成**一行横滑**。
+     竖着 wrap 会堆 3 行 → .play-eval 高达 380px，而手牌区在手机上只有
+     58vh 上限，一屏里就再也看不到自己的手牌了。横滑后只剩一行，
+     6 个策略全都还在（右边缘故意露半张卡片，就是在提示「能往右划」）。 */
+  .pev-list { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 3px; }
+  .pstrat { flex: 0 0 auto; }
+
+  /* ⑤ 托管的「间隔 / 策略」压成一行。
+     竖着堆两行会把工具栏顶到 180px 高，同样吃掉手牌的高度。 */
+  .auto-tools { gap: 5px; padding: 3px 7px; flex-wrap: nowrap; }
+  .auto-tools .ctl { gap: 5px; }
+  .auto-tools .ctl .unit { display: none; }      /* 「毫秒」省掉，title 里已写明 */
+  .auto-tools .ctl input { width: 62px; }
+  .auto-tools .ctl select { max-width: 92px; }
+
+  /* ⑦ 离线时 #chipRoom 没内容 → 不要留出一颗空药丸白占一行状态条 */
+  .net-chip:empty { display: none; }
+
   .hand-label { display: none; }
   .board { padding: 8px; }
   .side-left, .side-right { grid-template-columns: 1fr; }
 }
+
+/* ============================================================
+ * 手机 / 触屏适配（≤760px）——「适老」单屏应用壳
+ *
+ * 结构一个字不改，只重新分配空间：
+ *   顶栏（固定） → 状态条（固定） → 内容区 .board（**只有它滚**：牌桌 + 两侧卡片）
+ *                → 手牌区 .hand-dock（固定在底部，内部可滚，操作栏 sticky 常驻）
+ *
+ * 与上面③（≤1200px 上下堆叠）的关系：③已经把三栏改成纵向堆叠，这里只是
+ * 把「整页滚」换成「中间滚、上下固定」—— 手机上**手牌和出牌按钮必须永远
+ * 在拇指够得到的地方**，绝不能滚着滚着就没影了。
+ *
+ * 另外两件适老的事：
+ *   · 手牌叠放（.hand-stack，由 js/app.js 的 layoutHands() 算好列数与步长）；
+ *   · 字号三档（body.fs-large / body.fs-xl，顶栏「Aa」一键切换并记住）。
+ * ============================================================ */
+
+/* ---- 顶栏：低频按钮收进「⚙ 更多」，字号 / 全屏常驻 ---- */
+@media (max-width: 760px) {
+  .controls { flex-wrap: nowrap; gap: 6px; }
+  .controls-toggle { display: inline-flex; }
+  .ctl-more { display: none; }
+  .topbar.open .controls { flex-wrap: wrap; }
+  .topbar.open .ctl-more {
+    display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: 8px;
+    padding-top: 6px; border-top: 1px dashed var(--line);
+  }
+  .topbar { padding: 6px 8px; gap: 8px; }
+  .brand { gap: 6px; }
+  .brand .logo { font-size: 20px; }
+  .brand .title { font-size: 16px; }
+  .topbar .btn { padding: 9px 11px; font-size: 14px; }
+}
+
+/* ---- 极窄屏（≤360px，如 320×568 的老机器）：顶栏压成一行，别让标题把按钮挤到第二行 ----
+ * 第二行会让顶栏从 55px 变成 88px，直接吃掉 33px 的牌桌高度。 */
+@media (max-width: 360px) {
+  .topbar { padding: 6px; gap: 6px; }
+  .topbar .btn { padding: 8px 9px; font-size: 13px; }
+  .brand { gap: 5px; }
+  .brand .logo { font-size: 18px; }
+  .brand .title { font-size: 15px; }
+  .controls { gap: 5px; }
+}
+
+/* ---- 状态条：稍微加高，「轮到谁」与「记牌」排到最前面 ---- */
+@media (max-width: 760px) {
+  .statusbar { padding: 6px 8px; gap: 6px; }
+  .chip { font-size: 13px; padding: 7px 11px; }
+  .chip-turn { order: -2; }     /* 打牌时最要紧的一条，永远排第一 */
+  .chip-btn { order: -1; }      /* 记牌器入口其次 */
+}
+
+/* ---- 单屏应用壳：只有中间的 .board 滚 ---- */
+@media (max-width: 760px) and (min-height: 500px) {
+  body { height: 100dvh; overflow: hidden; }
+  .board {
+    flex: 1 1 auto; min-height: 0;
+    overflow-y: auto; -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+  .hand-dock { max-height: 58vh; overflow-y: auto; padding: 0 8px 8px; }
+  /* .hand-dock 是 flex 纵向容器又带 max-height → 内容一超高，flexbox 默认会
+     把子项**压扁**而不是让容器滚动：操作栏被压到 min-height:42px，可它的内容
+     有 85px，于是「推荐出牌 / 清空 / 出牌」整排被挤到盒子外面、顶到屏幕底下
+     被裁掉；更糟的是点这颗按钮时浏览器会把它滚进视野，连带把手牌区滚走、
+     手牌第一行被切。关掉收缩 → 内容保持原尺寸，交给 overflow-y 滚动。 */
+  .hand-dock > * { flex-shrink: 0; }
+  /* 分组提示是**随牌变长的**（"成对 4 · 拖拉机 1（最长 2 连对）" 有 230px 宽）。
+     .grp-hint 带 white-space:nowrap → 它的最小宽度 = 整句宽度，而 .hand-tools 是
+     flex-wrap 容器：按内容排版时「提示 + 重置分组」正好挤一行、「托管」被顶到第三行，
+     工具栏就从 2 行变 3 行（77px → 125px）—— 手牌整体下移，最后一行正好被 sticky
+     出牌栏压住。同一副牌、不同牌型，界面高度还不一样，最要命。
+     改法：flex-basis:0 + min-width:0 + 省略号 —— 排版时它按 0 宽参与分排（不再挤掉别人），
+     再把行内剩余空间吃掉、超长就截断。工具栏于是**恒为 2 行**，
+     提示短就整句显示，长则显示到 "成对 4 · 拖拉机 1（最…"。 */
+  .grp-hint { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* 操作栏 sticky 常驻：手牌再多、出牌评估再高，
+     「推荐出牌 / 出牌 / 清空」永远贴在手牌区底部。
+     注意：**工具栏（.hand-toolbar）不能 sticky** —— 手机上它要装
+     「我的信息 + 理牌分组 + 托管设置」三块，足足 180px 高，
+     一旦 sticky 就会在 dock 内滚动时把整只手牌盖在它底下（露牌区直接看不见）。
+     它是低频操作（重置分组 / 托管设置），随内容滚走即可。 */
+  .actionbar { position: sticky; bottom: 0; z-index: 50; }
+  /* 牌桌**正好铺满中间那一块**，而不是按 vh 定死。
+     按 vh 定死时牌桌永远比可视区高一截（实测 390×844：桌 338px / 可视 222px），
+     被裁掉的正好是**下半张**，而中央出牌区就长在下半张上 —— 于是
+     「看得到三个名字、看不到谁出了什么牌」。改成 height:100% 后，整张桌子
+     （含中央出牌区）任何屏高都一屏看全；下面的左右两栏卡片照常排在后面，
+     由 .board 自己滚动查看。 */
+  .table-wrap { flex: 0 0 auto; height: 100%; }
+  /* min-height 只是兜底：万一 100% 解析不出来，也不至于塌成 0 高 */
+  .table { height: 100%; min-height: 140px; }
+  /* 两侧竖排牌背**最多 8 张**：牌背是竖着排的，13 张连起来有 220px 高，
+     而牌桌现在正好等于可视区高度（390×844 时只有 206px），整根柱子会比桌子还高、
+     两端被 overflow:hidden 切掉，名牌「上家 / 下家」跟着被削掉半截。
+     张数本来就写在名牌的「23 张」里，牌背只是示意。矮屏块里再降到 6 张。 */
+  .seat-hand-back.vertical .card-back:nth-child(n + 9) { display: none; }
+}
+
+/* ---- 矮屏（≤700px 高：360×640、320×568 这类老机器）----
+ * 这种高度下「顶栏 + 状态条 + 牌桌 + 手牌区」本来就挤不下。旧做法是把牌桌
+ * 按 vh 定死再裁 —— 裁掉的正好是**下半张**，而打牌最要紧的中央出牌区就长在
+ * 下半张上，于是「看得到三个名字、看不到谁出了什么牌」。
+ * 这里改四件事：
+ *   ① 手牌区改用**像素预算**而不是 vh：calc(100dvh − 307px)。
+ *      307 = 顶栏 55 + 状态条 74 + 牌桌 178（含 .board 上下 padding 20）。
+ *      这样牌桌在所有矮屏上恒为 158px（不会因为屏矮就再被裁一次），
+ *      屏高多出来的全给手牌区；640px 高时手牌区 = 333px，而
+ *      sticky 操作栏占 93 + 8（dock 底 padding）= 101，
+ *      两行手牌 146 + 工具栏 77 + 间距 4 = 227 ≤ 333 − 101 = 232 ✓
+ *      —— 手牌与出牌按钮**同屏可见**、互不压盖；
+ *   ② 牌桌铺满中间那块（height:100%）已提到上面的通用块，任何屏高都整张看得见；
+ *   ③ 两侧竖排牌背只留 6 张 —— 张数本来就写在名牌的「23 张」里；
+ *   ④ 状态条药丸缩一号，能少折一行是一行（每折一行牌桌就矮 40px）。 */
+@media (max-width: 760px) and (min-height: 500px) and (max-height: 700px) {
+  .hand-dock { max-height: calc(100dvh - 307px); }
+  .seat-top { top: 6px; }
+  .seat-hand-back.vertical .card-back:nth-child(n + 7) { display: none; }
+  .statusbar { padding: 5px 8px; gap: 5px; }
+  .chip { font-size: 12px; padding: 5px 9px; }
+}
+
+/* 托管的「间隔 / 策略」是低频设置：**只在矮屏上**、且没开托管时整块收起来，
+ * 让工具栏少折一行（手机上工具栏每多一行，手牌就往下被挤一行）。
+ * 屏幕够高时一律全量显示；用 @supports 包住 → 不支持 :has() 的老浏览器整条
+ * 跳过、设置照常显示，绝不会出现「设置项凭空消失、又不知道去哪开」。 */
+@supports selector(:has(*)) {
+  @media (max-width: 760px) and (max-height: 700px) {
+    .hand-tools:not(:has(#btnAuto.on)) .auto-tools .ctl { display: none; }
+  }
+}
+
+/* ---- 手牌叠放（自适应重叠）----
+ * 布局全部由 js/app.js 的 layoutHands() 算好写进来：
+ *   · grid-template-columns 的每一列 = 相邻两张牌的**步长**（= 每张牌露出的宽度），
+ *     最后一列放宽到「牌宽 + 组间空隙」，整行宽度 = 真实视觉宽度，居中不偏；
+ *   · 用 grid 而不是 flex-wrap：换行点由列数唯一决定，行首牌不需要负 margin
+ *     补偿，绝不会因为重叠而整行左偏；
+ *   · 牌少露得多、牌多露得少，但**每张牌的点数与花色始终落在露出的那一条里**。
+ * 放得下平铺就不进叠放模式（layoutHands 会摘掉 .hand-stack）。 */
+.hand.hand-stack {
+  display: grid;
+  grid-auto-rows: min-content;
+  justify-content: center;
+  align-items: end;
+  column-gap: 0;
+  row-gap: 6px;
+}
+.hand.hand-stack .card { margin-left: 0; }
+/* 叠放时每张牌只露出一条窄边，「露出多少」= 字形右边缘离牌左边的距离。
+   把左边距从 5px 收到 2px，全手牌最宽的「大王 / 小王」need 就从 26 降到 23 ——
+   360px 宽的手机因此从 12 列变 13 列，手牌由 3 行变 2 行；
+   只有两行手牌才塞得下「完整手牌 + sticky 出牌按钮」，不会互相压盖。 */
+.hand.hand-stack .card { padding-left: 2px; }
+/* 组界不额外留空隙（留了就一行塞不下几张），改用「新组首牌的左边一条竖线」标：
+   这条线画在**本张牌自己的左边缘**上，不占用任何额外宽度，
+   因为本张牌的 z-index 比前一张高，压在前一张的露出部分上也照样看得见。 */
+.hand.hand-stack .card.grp-start { margin-left: 0; }
+.hand.hand-stack .card.grp-start:first-child { margin-left: 0; }
+.hand.hand-stack .card.grp-start::before {
+  left: 0; border-left-width: 2px; border-left-color: var(--ink-soft);
+}
+/* 叠放时右半张被下一张盖住 → 右下角那个重复点数的角标没有意义，藏掉省地方 */
+.hand.hand-stack .card .corner { display: none; }
+/* 「大王 / 小王」两个汉字 + 表情是全手牌最宽的内容，压到 10/15px 才塞得进露出的那一条。
+   11px 时 need=28 → 390px 宽的手机只能排 12 列（12+12+1，末行孤零零一张）；
+   10px → need=26 → 13 列 → 13+12 两行，末行不再落单。 */
+.hand.hand-stack .card.joker .rank { font-size: 10px; }
+.hand.hand-stack .card.joker .suit { font-size: 15px; }
+/* 组标签必须完整落在「露出的那一条」里，否则会被下一张牌压住 */
+.hand.hand-stack .grp-tag { left: 2px; bottom: 2px; font-size: 8px; padding: 1px 2px; }
+/* 选中的牌浮到整叠之上（z-index 由 layoutHands 按序写在行内，这里给个下限） */
+.hand.hand-stack .card.selected { z-index: 999; }
+.hand.hand-stack .card:hover { z-index: 998; }
+
+/* ---- 触控目标：老年玩家的手指比鼠标准不了多少 ---- */
+@media (max-width: 760px) {
+  .btn { padding: 10px 14px; font-size: 15px; min-height: 42px; }
+  .ctl select, .ctl input { font-size: 15px; padding: 9px 10px; min-height: 42px; }
+  .actionbar { padding: 8px 6px; gap: 8px; }
+  .actionbar .btn { min-height: 48px; font-size: 17px; padding: 10px 18px; }
+  .actionbar .hint { font-size: 15px; }
+  .kstrat, .pstrat { min-height: 44px; padding: 8px 10px; }
+  .recent-btn { min-height: 44px; font-size: 14px; }
+  .modal-head .close { min-width: 44px; min-height: 44px; }
+  .modal-foot .btn { min-height: 46px; font-size: 16px; }
+  .hand-tools .btn { min-height: 40px; }
+  /* 防双击缩放；钉住不等于禁止 —— 双指捏合放大依然可用（老年玩家常用） */
+  button, select, input, .card { touch-action: manipulation; -webkit-touch-callout: none; }
+  /* 操作栏按钮一排放不下就整行换行，提示文字独占一行居中 */
+  .actionbar .hint, .actionbar .recommend { flex: 1 0 100%; text-align: center; }
+  .actionbar .spacer { display: none; }
+  .actionbar .btn { flex: 1 1 auto; }
+}
+
+/* ---- 字号三档：标准 / 大 / 特大（顶栏「Aa」切换，localStorage 记住）----
+ * 只做加法：在既有 px 字号上按选择器特异性再抬一档，**不改动基础样式表里的
+ * 任何一条规则**，所以桌面版观感与 CSS 契约测试完全不受影响。 */
+body.fs-large { font-size: 16px; }
+body.fs-large .btn, body.fs-large .chip, body.fs-large .ctl { font-size: 15px; }
+body.fs-large .actionbar, body.fs-large .actionbar .hint { font-size: 16px; }
+body.fs-large .seat-info { font-size: 14px; }
+body.fs-large .seat-info .pcount { font-size: 13px; }
+body.fs-large .badge { font-size: 11.5px; }
+body.fs-large .card .rank { font-size: 19px; }
+body.fs-large .card .suit { font-size: 23px; }
+body.fs-large .score-card, body.fs-large .trump-card, body.fs-large .settings-card,
+body.fs-large .counter-card, body.fs-large .replay-card, body.fs-large .lobby-wait { font-size: 15px; }
+body.fs-large .grp-hint, body.fs-large .my-info { font-size: 14px; }
+body.fs-large .modal-body { font-size: 16px; }
+body.fs-large .recent-btn, body.fs-large .rp-round { font-size: 15px; }
+body.fs-large .center-msg, body.fs-large .trick-center-info { font-size: 15px; }
+
+body.fs-xl { font-size: 18px; }
+body.fs-xl .btn, body.fs-xl .chip, body.fs-xl .ctl { font-size: 17px; }
+body.fs-xl .actionbar, body.fs-xl .actionbar .hint { font-size: 18px; }
+body.fs-xl .seat-info { font-size: 15.5px; }
+body.fs-xl .seat-info .pcount { font-size: 14px; }
+body.fs-xl .badge { font-size: 13px; }
+body.fs-xl .card .rank { font-size: 22px; }
+body.fs-xl .card .suit { font-size: 26px; }
+body.fs-xl .score-card, body.fs-xl .trump-card, body.fs-xl .settings-card,
+body.fs-xl .counter-card, body.fs-xl .replay-card, body.fs-xl .lobby-wait { font-size: 17px; }
+body.fs-xl .grp-hint, body.fs-xl .my-info { font-size: 15.5px; }
+body.fs-xl .modal-body { font-size: 18px; }
+body.fs-xl .recent-btn, body.fs-xl .rp-round { font-size: 16.5px; }
+body.fs-xl .center-msg, body.fs-xl .trick-center-info { font-size: 16.5px; }
+
+/* 王牌的「大王 / 小王」两个汉字比普通点数宽得多，字号档位一上去就会撑破牌面，
+   所以王单独封顶（叠放模式下还会再压一档，见上面的 .hand-stack 规则） */
+body.fs-large .card.joker .rank, body.fs-xl .card.joker .rank { font-size: 15px; }
+body.fs-large .card.joker .suit, body.fs-xl .card.joker .suit { font-size: 28px; }
 
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }

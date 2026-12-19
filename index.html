@@ -16,28 +16,40 @@
       <span class="subtitle">4 人两队 · 双扣</span>
     </div>
 
-    <div class="controls">
-      <label class="ctl">
-        <span>机器人难度</span>
-        <select id="difficulty">
-          <option value="easy">简单</option>
-          <option value="medium" selected>中等</option>
-          <option value="hard">困难</option>
-        </select>
-      </label>
+    <div class="controls" id="controls">
+      <!-- 常驻操作：字号档位（老年玩家常用）与全屏 —— 手机上也**不**收进「更多」 -->
+      <span class="top-actions">
+        <button id="btnFontSize" class="btn btn-ghost" title="切换字号：标准 / 大 / 特大。看不清就点一下，会记住你的选择">Aa 标准</button>
+        <button id="btnFullscreen" class="btn btn-ghost" title="浏览器全屏显示，再点一次退出全屏">全屏</button>
+      </span>
 
-      <label class="ctl" id="ctlPartner">
-        <span>对家</span>
-        <select id="partnerBot">
-          <option value="bot" selected>机器人搭档</option>
-          <option value="human">双人同屏</option>
-        </select>
-      </label>
+      <!-- 低频操作：手机上收进「⚙ 更多」；桌面端 display:contents 直接摊平，和从前一模一样 -->
+      <span class="ctl-more" id="ctlMore">
+        <label class="ctl">
+          <span>机器人难度</span>
+          <select id="difficulty">
+            <option value="easy">简单</option>
+            <option value="medium" selected>中等</option>
+            <option value="hard">困难</option>
+          </select>
+        </label>
 
-      <button id="btnRestart" class="btn btn-ghost" title="重新开始一局">重新开始</button>
-      <button id="btnRules" class="btn btn-ghost" title="游戏规则">规则</button>
-      <button id="btnScore" class="btn btn-ghost" title="得分统计">统计</button>
-      <button id="btnOnline" class="btn btn-ghost" title="开一个房间，和朋友联网打双升（吉庆房间名开桌，真人 / 机器人都行）">🌐 在线多人</button>
+        <label class="ctl" id="ctlPartner">
+          <span>对家</span>
+          <select id="partnerBot">
+            <option value="bot" selected>机器人搭档</option>
+            <option value="human">双人同屏</option>
+          </select>
+        </label>
+
+        <button id="btnRestart" class="btn btn-ghost" title="重新开始一局">重新开始</button>
+        <button id="btnRules" class="btn btn-ghost" title="游戏规则">规则</button>
+        <button id="btnScore" class="btn btn-ghost" title="得分统计">统计</button>
+        <button id="btnOnline" class="btn btn-ghost" title="开一个房间，和朋友联网打双升（吉庆房间名开桌，真人 / 机器人都行）">🌐 在线多人</button>
+      </span>
+
+      <button id="btnControls" class="btn btn-ghost controls-toggle" aria-expanded="false"
+              aria-controls="ctlMore" title="展开 / 收起其余设置按钮">⚙ 更多</button>
     </div>
   </header>
 
@@ -333,7 +345,7 @@
           <br /><b>座位 = 方位</b>：东 / 北 / 西 / 南，出牌永远<b>逆时针</b>，你自己的座位永远在屏幕<b>下方</b>，下一家（<b>下家</b>）在<b>右边</b>，上一家（<b>上家</b>）在<b>左边</b>。
           <br /><b>超过 4 人</b>自动成为<b>看客</b>：能看<b>所有人的手牌和底牌</b>，但不能操作。
           <br /><b>回顾服务端持久化</b>：每一局的出牌 / 得分 / 扣底都存在服务器上，刷新、换设备都还在。
-          <br />通信走 <b>SSE + POST</b>，<b>零 npm 依赖</b>，<b>单机模式照常可用</b>。
+          <br />通信走 <b>WebSocket + POST</b>，<b>零 npm 依赖</b>，<b>单机模式照常可用</b>。
         </div>
       </div>
       <div class="modal-foot">

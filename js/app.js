@@ -71,6 +71,7 @@
     trickDisplayMs: 2000,    // 每轮出完后展示时长（可配置）
     declareThinkMs: 15000,   // 每局「定主思考」阶段时长（可配置，0 = 跳过）
     recentTricks: 2,         // 「前几轮出牌」默认回看几轮（0 = 全部）
+    fontSize: 'std',         // 字号档位：'std' 标准 | 'large' 大 | 'xl' 特大（适老，顶栏「Aa」切换）
     auto: { on: false, intervalMs: 1200, strategy: 'follow' }, // 自动托管
     showingTrick: false,      // 是否正在展示已完成的轮次
     lastTrick: null,          // { plays, winner, points }
@@ -334,7 +335,7 @@
   }
 
   // ==================================================================
-  // 在线多人：房间名开桌 · SSE 推送 · 服务端权威
+  // 在线多人：房间名开桌 · WebSocket 推送 · 服务端权威
   //   - 本地只做「渲染 + 发意图」，牌局永远在服务端
   //   - 屏幕按 G.mySeat 转桌：自己永远在下方，下一家永远在右边
   // ==================================================================
@@ -656,7 +657,7 @@
   // ------------------------------------------------------------------
   // 落座大厅
   // ------------------------------------------------------------------
-  // 快照没到位时（刚进房、SSE 断了、房间被服务端回收）**主动拉一次**，
+  // 快照没到位时（刚进房、推送断了、房间被服务端回收）**主动拉一次**，
   // 免得大厅永远停在「正在等待房间状态」。2 秒内只拉一次，避免刷屏。
   var lobbyReqAt = 0;
   var lobbyRetryTimer = null;
@@ -976,8 +977,11 @@
         if (s.autoStrategy) G.auto.strategy = s.autoStrategy;
         if (typeof s.recentTricks === 'number') G.recentTricks = clampRecent(s.recentTricks);
         if (typeof s.declareThinkMs === 'number') G.declareThinkMs = clampThink(s.declareThinkMs);
+        if (s.fontSize === 'large' || s.fontSize === 'xl') G.fontSize = s.fontSize;
       }
     } catch (e) {}
+
+    applyFontTier(G.fontSize);   // 先把 body 的字号档位类挂上，后面的渲染才按新字号算
 
     // 托管策略选项（唯一数据源：bots.js 的 AUTO_STRATEGIES）
     var sel = $('autoStrategy');
@@ -1021,9 +1025,239 @@
         difficulty: G.difficulty, sortDir: G.sortDir, groupOrder: G.groupOrder, dealStyle: G.dealStyle,
         trickDisplayMs: G.trickDisplayMs, partnerHuman: G.partnerHuman,
         autoIntervalMs: G.auto.intervalMs, autoStrategy: G.auto.strategy,
-        recentTricks: G.recentTricks, declareThinkMs: G.declareThinkMs
+        recentTricks: G.recentTricks, declareThinkMs: G.declareThinkMs, fontSize: G.fontSize
       }));
     } catch (e) {}
+  }
+
+  /* ==================================================================
+   * 移动端 / 适老改造
+   *   ① layoutHands  —— 手牌自适应叠放（牌少露得多、牌多露得少）
+   *   ② 字号三档     —— 顶栏「Aa」一键切换，localStorage 记住
+   *   ③ 全屏切换     —— 顶栏「全屏」，浏览器不支持就整颗按钮藏起来
+   *   ④ 「⚙ 更多」   —— 手机上把低频设置按钮收起来，桌面端不受影响
+   *   ⑤ 触屏换组     —— 长按 400ms 拖动，替代桌面端的鼠标拖拽
+   * ================================================================== */
+
+  var FONT_LABEL = { std: 'Aa 标准', large: 'Aa 大', xl: 'Aa 特大' };
+  var FONT_NAME = { std: '标准', large: '大', xl: '特大' };
+
+  function applyFontTier(t) {
+    if (t !== 'large' && t !== 'xl') t = 'std';
+    G.fontSize = t;
+    if (document.body) {
+      document.body.classList.toggle('fs-large', t === 'large');
+      document.body.classList.toggle('fs-xl', t === 'xl');
+    }
+    var b = $('btnFontSize');
+    if (b) b.textContent = FONT_LABEL[t];
+    layoutHands();          // 字号变了，手牌的行宽与列数要重算
+  }
+
+  /* ---------------- ① 手牌叠放：自适应重叠量 ---------------- */
+  var HAND_MIN_EXPOSE = 26;        // 桌面：每张牌至少露出 26px 的保底值
+  var HAND_MIN_EXPOSE_NARROW = 20; // 手机：20px（牌本身只有 46px 宽）
+  var HAND_FLAT_GAP = 4;           // 平铺时的牌间距，必须和 style.css 里 .hand 的 gap 一致
+
+  function unstackHand(handEl, cards) {
+    handEl.classList.remove('hand-stack');
+    handEl.style.gridTemplateColumns = '';
+    for (var i = 0; i < cards.length; i++) cards[i].style.zIndex = '';
+  }
+
+  /**
+   * 这张牌**必须露出来**多少像素，才不会把字压在下一张牌底下。
+   * 量的是 .rank / .suit / .grp-tag 的**实际字形**右边缘离牌左边多远 ——
+   * 不能量盒子（.rank 的盒子是整块牌宽，会一律误判成「露不下」）。
+   * 关键：这个数只跟牌面内容有关，跟牌之间怎么摆**无关**，
+   * 所以在重排之前量一次就是准的，也不会因为排版变了来回震荡。
+   */
+  function cardContentNeed(card) {
+    var cr = card.getBoundingClientRect();
+    if (!(cr.width > 0)) return 0;
+    var need = 0;
+    var els = card.querySelectorAll('.rank, .suit, .grp-tag');
+    for (var i = 0; i < els.length; i++) {
+      var rg = document.createRange();
+      rg.selectNodeContents(els[i]);
+      var g = rg.getBoundingClientRect();
+      if (g.width > 0 && g.right - cr.left > need) need = g.right - cr.left;
+    }
+    return Math.ceil(need);
+  }
+
+  /**
+   * 给 #hand0 / #hand2 排一版「叠放」手牌。
+   *
+   * 算法（全部在这一处，CSS 只负责把结果画出来）：
+   *   1. 平铺本来放得下 → 不叠，摘掉 .hand-stack，桌面小手牌观感不变；
+   *   2. 量出所有牌里最宽的字形需要露多少（need），取
+   *        minExpose = max(保底值, need)     ← 「显示清晰」的硬指标
+   *   3. 一行最多放几张 = floor((可用宽 − 牌宽) / minExpose) + 1；
+   *   4. 相邻两张的步长 = 让这一行尽量填满，但既 ≥ minExpose（读得清），
+   *      又 ≤ 牌宽 − 6（永远保留一点重叠，才是「叠放」而不是「平铺」）。
+   *      于是**牌少时露得多**（接近平铺）、**牌多时露得少**（紧紧叠在一起）。
+   *
+   * 换行完全由 grid 的列数决定：网格总宽 = (列数−1)×步长 + 牌宽 = 整行的
+   * 真实视觉宽度，居中不偏；行首牌也不需要负 margin 补偿。
+   * 组与组之间不额外留空隙（那样每行塞不下几张），改用 .grp-start 的左边
+   * 分隔线 + 组标签来标 —— 省下来的宽度全换成更少的行数。
+   *
+   * jsdom / 该行还没布局时 clientWidth 为 0 → 直接返回，一行样式都不加。
+   */
+  function layoutHand(handEl) {
+    if (!handEl) return;
+    var cards = handEl.querySelectorAll('.card');
+    var n = cards.length;
+    if (!n) { unstackHand(handEl, cards); return; }
+
+    var cs = window.getComputedStyle ? window.getComputedStyle(handEl) : null;
+    var padX = cs ? (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) : 4;
+    var avail = handEl.clientWidth - padX;
+    if (!(avail > 0)) { unstackHand(handEl, cards); return; }        // 还没布局（jsdom / 隐藏行）
+
+    var cw = cards[0].getBoundingClientRect().width;
+    if (!(cw > 0)) { unstackHand(handEl, cards); return; }
+
+    // 平铺（gap 4px）放得下就别叠 —— 小手牌保持原来的样子
+    if (n * cw + (n - 1) * HAND_FLAT_GAP <= avail) { unstackHand(handEl, cards); return; }
+
+    var need = 0;
+    for (var m = 0; m < n; m++) need = Math.max(need, cardContentNeed(cards[m]));
+
+    var minExpose = (window.innerWidth || 0) <= 760 ? HAND_MIN_EXPOSE_NARROW : HAND_MIN_EXPOSE;
+    if (need > minExpose) minExpose = need;
+    if (minExpose > cw - 6) minExpose = cw - 6;      // 再宽也不能把牌整张露出来（那就不是叠放了）
+    if (minExpose < 12) minExpose = 12;
+
+    var maxCols = Math.floor((avail - cw) / minExpose) + 1;
+    if (maxCols > n) maxCols = n;
+    if (maxCols < 1) maxCols = 1;
+
+    // 拿到「放得下且露得够」的最大列数后，再按**行数最少**回头收一次列数。
+    // 例：25 张最多能塞 16 列（两行 16 + 9），但收成 13 列就是 13 + 12 ——
+    // 行数一样、每张反而露得更多、两行也齐整，不会出现「最后一行孤零零一张」。
+    // 收窄只会让步长变大（分母变小），所以仍然 ≥ minExpose，可放心直接用。
+    var rows = Math.ceil(n / maxCols);
+    var balanced = Math.ceil(n / rows);
+    if (balanced > 1 && balanced < maxCols) maxCols = balanced;
+
+    var cols = 0, step = cw - 6;
+    for (var c = maxCols; c >= 1; c--) {
+      var s = c > 1 ? Math.floor((avail - cw) / (c - 1)) : cw - 6;
+      if (s > cw - 6) s = cw - 6;
+      if (s < minExpose) continue;                   // 露得不够 → 少放一张重来
+      cols = c; step = s; break;
+    }
+    if (!cols) { cols = 1; step = cw - 6; }          // 兜底：容器窄到一张都挤不下也得显示
+
+    var tmpl = [];
+    for (var k = 0; k < cols; k++) tmpl.push((k === cols - 1 ? cw : step) + 'px');
+
+    handEl.classList.add('hand-stack');
+    handEl.style.gridTemplateColumns = tmpl.join(' ');
+    for (var q = 0; q < n; q++) {
+      // 越靠右的牌压在越上面（真实扇形）；选中的牌永远在最上层
+      cards[q].style.zIndex = String(cards[q].classList.contains('selected') ? n + 1 : q + 1);
+    }
+  }
+
+  function layoutHands() {
+    layoutHand($('hand0'));
+    layoutHand($('hand2'));
+  }
+
+  /* ---------------- ③ 全屏 ---------------- */
+  function fsSupported() {
+    var de = document.documentElement;
+    return !!(de && (de.requestFullscreen || de.webkitRequestFullscreen));
+  }
+  function fsOn() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+  }
+  function renderFullscreenBtn() {
+    var b = $('btnFullscreen');
+    if (!b) return;
+    if (!fsSupported()) { b.hidden = true; return; }
+    b.hidden = false;
+    // 不用 ⛶ 这类符号字：部分字体里没有对应字形，会渲染成一个空方块（豆腐块）
+    b.textContent = fsOn() ? '退出全屏' : '全屏';
+    b.title = fsOn() ? '退出浏览器全屏' : '浏览器全屏显示，再点一次退出全屏';
+    b.setAttribute('aria-pressed', fsOn() ? 'true' : 'false');
+  }
+  function toggleFullscreen() {
+    try {
+      if (fsOn()) {
+        var ex = document.exitFullscreen || document.webkitExitFullscreen;
+        if (ex) ex.call(document);
+      } else {
+        var de = document.documentElement;
+        var p = (de.requestFullscreen || de.webkitRequestFullscreen).call(de);
+        if (p && p.catch) p.catch(function () { toast('浏览器不允许进入全屏'); });
+      }
+    } catch (e) { toast('这个浏览器不支持全屏'); }
+  }
+
+  /* ---------------- ⑤ 触屏换组：长按 400ms 进入，拖到目标组松手 ---------------- */
+  function wireTouchGroupDrag() {
+    var dock = $('handDock');
+    if (!dock || !dock.addEventListener) return;
+    var timer = null, srcGrp = null, tgtGrp = null, active = false, sx = 0, sy = 0;
+
+    function cardUnder(x, y) {
+      var el = document.elementFromPoint ? document.elementFromPoint(x, y) : null;
+      return (el && el.closest) ? el.closest('#handDock .card[data-grp]') : null;
+    }
+    function reset() {
+      if (timer) { clearTimeout(timer); timer = null; }
+      clearDragMarks();
+      srcGrp = null; tgtGrp = null; active = false;
+    }
+
+    dock.addEventListener('touchstart', function (ev) {
+      if (!ev.touches || ev.touches.length !== 1) return;
+      var t = ev.touches[0];
+      var el = (t.target && t.target.closest) ? t.target.closest('#handDock .card[data-grp]') : null;
+      if (!el) return;
+      sx = t.clientX; sy = t.clientY;
+      srcGrp = null; tgtGrp = null; active = false;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(function () {
+        timer = null;
+        srcGrp = el.getAttribute('data-grp');
+        if (!srcGrp) return;
+        active = true;
+        markGroup(srcGrp, 'dragging', true);
+        if (navigator.vibrate) { try { navigator.vibrate(15); } catch (e) {} }
+        toast('已选中这一组，手指滑到要交换的组上松手');
+      }, 400);
+    }, { passive: true });
+
+    dock.addEventListener('touchmove', function (ev) {
+      if (!ev.touches || !ev.touches.length) return;
+      var t = ev.touches[0];
+      if (!active) {
+        // 还没进换组状态：手指一挪就取消长按，让页面照常滚动
+        if (timer && (Math.abs(t.clientX - sx) > 10 || Math.abs(t.clientY - sy) > 10)) reset();
+        return;
+      }
+      if (ev.cancelable) ev.preventDefault();     // 换组途中不许把页面滚走
+      var el = cardUnder(t.clientX, t.clientY);
+      var g = el ? el.getAttribute('data-grp') : null;
+      if (g === srcGrp) g = null;
+      if (g !== tgtGrp) {
+        markGroup(tgtGrp, 'drop-target', false);
+        tgtGrp = g;
+        markGroup(tgtGrp, 'drop-target', true);
+      }
+    }, { passive: false });
+
+    function endTouch() {
+      if (active && srcGrp && tgtGrp) moveGroup(srcGrp, tgtGrp);
+      reset();
+    }
+    dock.addEventListener('touchend', endTouch, { passive: true });
+    dock.addEventListener('touchcancel', reset, { passive: true });
   }
 
   function wireStatic() {
@@ -1138,6 +1372,49 @@
       if (G.auto.on) return; // 托管中不接受手动选牌
       if (G.pendingType === 'play' && G.pendingSeat === seat) toggleCard(seat, cardId);
     });
+
+    /* ---------- 移动端 / 适老：字号、全屏、「更多」、触屏换组 ---------- */
+    var fsBtn = $('btnFontSize');
+    if (fsBtn) fsBtn.addEventListener('click', function () {
+      var next = G.fontSize === 'std' ? 'large' : (G.fontSize === 'large' ? 'xl' : 'std');
+      applyFontTier(next);
+      persistSettings();
+      toast('字号：' + FONT_NAME[next] + (next === 'std' ? '' : '（看不清可以继续点，三档循环）'));
+    });
+
+    var fcBtn = $('btnFullscreen');
+    if (fcBtn) {
+      if (fsSupported()) {
+        fcBtn.addEventListener('click', toggleFullscreen);
+        document.addEventListener('fullscreenchange', renderFullscreenBtn);
+        document.addEventListener('webkitfullscreenchange', renderFullscreenBtn);
+        window.addEventListener('resize', renderFullscreenBtn);
+      }
+      renderFullscreenBtn();
+    }
+
+    var ctBtn = $('btnControls');
+    if (ctBtn) ctBtn.addEventListener('click', function () {
+      var tb = document.querySelector('.topbar');
+      var open = !!(tb && tb.classList.contains('open'));
+      if (tb) tb.classList.toggle('open', !open);
+      ctBtn.setAttribute('aria-expanded', open ? 'false' : 'true');
+      ctBtn.textContent = open ? '⚙ 更多' : '✕ 收起';
+      ctBtn.title = open ? '展开 / 收起其余设置按钮' : '收起设置按钮';
+      layoutHands();      // 展开会改变顶栏高度 → 手牌可用宽度可能变
+    });
+
+    wireTouchGroupDrag();
+
+    // 视口一变（转屏 / 拖窗口 / 调字号）就重排手牌；rAF 去抖，连拖不会排几十遍
+    if (window.addEventListener) {
+      var layoutRaf = 0;
+      window.addEventListener('resize', function () {
+        if (layoutRaf) return;
+        var raf = window.requestAnimationFrame || function (f) { return setTimeout(f, 16); };
+        layoutRaf = raf(function () { layoutRaf = 0; layoutHands(); });
+      });
+    }
   }
 
   function startGame() {
@@ -2712,6 +2989,11 @@
       $('handRow2').hidden = true;
       $('handLabel0').textContent = G.online ? seatName(me) + '（你）' : '你';
     }
+
+    // 手牌 DOM 刚重画完 → 重算叠放的列数与步长。
+    // 这是**纯追加**的一行：上面的渲染逻辑一个字没动，layoutHand 在
+    // jsdom（clientWidth 为 0）里直接返回，不写任何样式。
+    layoutHands();
   }
 
   function renderTrick() {
