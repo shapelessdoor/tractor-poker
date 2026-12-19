@@ -64,6 +64,12 @@
     <span class="chip chip-turn" id="chipTurn"></span>
     <span class="chip chip-auto" id="chipAuto"></span>
     <button class="chip chip-btn" id="chipCounter" title="记牌：查看 108 张牌的出牌情况">记牌 · 已出 <b id="playedCount">0</b>/108</button>
+    <!-- 「前几轮出牌」快捷入口：状态条（记牌之后）与右栏回顾区**两处并存**，
+         与「记牌」的两处并存完全对称；点开的是同一个 #modalRecent。
+         id 用 chipRecentTop 以区别右栏那个 #chipRecent（右栏按钮保持原 id 不动）。
+         「· N 轮」整段包进 #recentNTop —— 手机上整段 display:none 才不会留个孤零零的「·」。 -->
+    <button class="chip chip-btn" id="chipRecentTop"
+            title="查看前面几轮各方的出牌情况（默认 2 轮，可在弹窗里改）">前几轮出牌<b id="recentNTop"> · 2 轮</b></button>
   </div>
 
   <!-- 主体：左（状态）· 中（牌桌）· 右（设置 / 回顾 / 记牌） -->

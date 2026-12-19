@@ -561,9 +561,19 @@ function groupSnapshot(doc) {
   ok(!!cols[2].querySelector('.settings-card'), '设置块挂在右栏');
   ok(!!$('replayCard') && !!cols[2].contains($('replayCard')), '回顾块挂在右栏');
   ok(!!$('chipRecent') && !!cols[2].contains($('chipRecent')),
-    '「前几轮出牌」已搬进右栏回顾区（不再挤在状态条里）');
+    '右栏回顾区保留「前几轮出牌」');
+  ok(!!$('statusbar') && $('statusbar').contains($('chipRecentTop')),
+    '状态条也放「前几轮出牌」快捷入口（与右栏两处并存）');
+  /* 顺序：状态条里「前几轮出牌」必须**紧跟在「记牌」之后** ——
+     chipCounter.compareDocumentPosition(chipRecentTop) 的 bit4 = 后者跟在前者后面。 */
+  ok(!!$('chipCounter') && !!$('chipRecentTop') &&
+    (($('chipCounter').compareDocumentPosition($('chipRecentTop')) & 4) === 4),
+    '状态条里「前几轮出牌」排在「记牌」后方');
+  ok(!!$('chipRecentTop') && $('chipRecentTop').classList.contains('chip-btn') &&
+    !!$('chipCounter') && $('chipCounter').classList.contains('chip-btn'),
+    '状态条「前几轮出牌」与「记牌」同款 .chip-btn 药丸');
   ok(!!$('statusbar') && !$('statusbar').contains($('chipRecent')),
-    '状态条不再放「前几轮出牌」');
+    '右栏那个 #chipRecent 仍在右栏（两处是两个不同元素，不是搬来搬去）');
   ok(!!$('statusbar') && $('statusbar').contains($('chipCounter')),
     '状态条仍保留「记牌」快捷按钮');
   ok(!!$('sidePanel') && !$('sidePanel').textContent.includes('出完顺序'),

@@ -1291,6 +1291,8 @@
     $('btnCounter').addEventListener('click', function () { buildCounter(); openModal('modalCounter'); });
     $('chipCounter').addEventListener('click', function () { buildCounter(); openModal('modalCounter'); });
     $('chipRecent').addEventListener('click', function () { buildRecent(); openModal('modalRecent'); });
+    // 状态条上的「前几轮出牌」快捷入口 —— 与右栏 #chipRecent 打开的是**同一个弹窗**
+    $('chipRecentTop').addEventListener('click', function () { buildRecent(); openModal('modalRecent'); });
     $('btnReview').addEventListener('click', function () { if (G.currentRecord) openReplay(G.currentRecord); });
     $('btnReviewEnd').addEventListener('click', function () { if (G.currentRecord) openReplay(G.currentRecord); });
     $('btnNextRound').addEventListener('click', function () { closeModal('modalResult'); nextRound(); });
@@ -2572,6 +2574,9 @@
     $('chipPhase').textContent = G.phaseName;
     var pc = $('playedCount'); if (pc) pc.textContent = G.memory.played.length;
     var rn = $('recentN'); if (rn) rn.textContent = G.recentTricks === 0 ? '全部' : G.recentTricks + ' 轮';
+    /* 状态条上的同款计数（#recentNTop）—— **只追加、不改上面任何既有语句**，
+       元素不在就直接跳过，因此不会影响 renderStatus 的其余 20 条执行流。 */
+    var rnT = $('recentNTop'); if (rnT) rnT.textContent = ' · ' + (G.recentTricks === 0 ? '全部' : G.recentTricks + ' 轮');
     var cr = $('chipRecent');
     if (cr) {
       var nDone = G.roundLog.length;
@@ -2579,6 +2584,9 @@
         ? ('查看前面几轮各方的出牌情况（当前已打完 ' + nDone + ' 轮，默认 2 轮，可在弹窗里改）')
         : '本局还没有打完的轮次，出完一轮后即可查看';
     }
+    // 状态条入口的 tooltip 跟着右栏一起刷新（同样只在元素存在时才动）
+    var crT = $('chipRecentTop');
+    if (crT && cr) crT.title = cr.title;
     var turnEl = $('chipTurn');
     if (G.showingTrick) turnEl.textContent = '本轮出牌展示中…';
     else if (r.phase === 'playing') turnEl.textContent = '轮到：' + seatName(r.turn);

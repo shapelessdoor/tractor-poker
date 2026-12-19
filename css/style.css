@@ -509,7 +509,9 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   grid-area: go; align-self: center; font-size: 10.5px; font-weight: 700;
   color: var(--brand); border: 1px solid currentColor; border-radius: 5px; padding: 2px 7px;
 }
-/* 回顾类顶部的「前几轮出牌」入口（从状态条搬到了右栏回顾区） */
+/* 「前几轮出牌」入口 —— 这是**右栏回顾区**那颗（.recent-btn 蓝框样式）；
+   状态条另有一颗同名快捷药丸 #chipRecentTop（.chip-btn，紧跟在「记牌」之后），
+   两处并存、点开的是同一个 #modalRecent。 */
 .recent-btn {
   display: block; width: 100%; text-align: center; cursor: pointer;
   font-family: inherit; font-size: 12.5px; font-weight: 700;
@@ -1130,6 +1132,10 @@ body.online-mode .dir-badge { cursor: default; }
   .brand .logo { font-size: 18px; }
   .brand .title { font-size: 15px; }
   .controls { gap: 5px; }
+  /* 同一条原则用在状态条上：320×568 连「前几轮出牌」这 80px 都塞不进原来那行，
+     整颗让位 —— 状态条 74→108px 会让牌桌少 34px（牌桌 178→144px，掉 19%）。
+     右栏回顾区那颗「⏱ 前几轮出牌」按钮照旧可点，快捷入口没丢。 */
+  #chipRecentTop { display: none; }
 }
 
 /* ---- 状态条：稍微加高，「轮到谁」与「记牌」排到最前面 ---- */
@@ -1138,6 +1144,10 @@ body.online-mode .dir-badge { cursor: default; }
   .chip { font-size: 13px; padding: 7px 11px; }
   .chip-turn { order: -2; }     /* 打牌时最要紧的一条，永远排第一 */
   .chip-btn { order: -1; }      /* 记牌器入口其次 */
+  /* 手机状态条本来已经两行，「前几轮出牌」后面那段「· N 轮」会让它**多折一行**、
+     白吃 34px 牌桌高度（74→108px，牌桌 178→144px）。轮数右栏回顾区那颗按钮
+     照样看得到，这里整段藏掉 —— 只留名字（113→80px），正好塞回原来那行。 */
+  #recentNTop { display: none; }
 }
 
 /* ---- 单屏应用壳：只有中间的 .board 滚 ---- */
