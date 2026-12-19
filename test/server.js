@@ -2,7 +2,7 @@
  * 在线多人服务端测试
  *   node test/server.js
  * 覆盖：落座阶段 / 东家指定机器人 / 看客 / 快照裁剪（不泄露隐藏信息）
- *       / 完整一局 / 回顾持久化 / HTTP + SSE 接口 / 静态服务安全
+ *       / 完整一局 / 回顾持久化 / HTTP + WebSocket 接口 / 静态服务安全
  * ============================================================ */
 'use strict';
 
@@ -10,6 +10,9 @@ var fs = require('fs');
 var os = require('os');
 var path = require('path');
 var http = require('http');
+var net = require('net');
+var crypto = require('crypto');
+var zlib = require('zlib');
 
 // 必须在 require server.js 之前设好
 var TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-server-'));
@@ -17,6 +20,9 @@ process.env.SS_DATA = TMP;
 process.env.SS_BOT_DELAY_MS = '1';
 process.env.SS_PLAY_DELAY_MS = '1';
 process.env.SS_TRICK_MS = '0';
+// 心跳压到 0.5 秒：整个用例跑下来要几十秒，等于顺带做了一次
+// 「活连接能不能一直扛住 ping/pong」的浸泡测试（坏了这里就会挂）。
+process.env.SS_HEARTBEAT_MS = '500';
 
 var Table = require('../js/table.js');
 var srv = require('../server.js');
@@ -320,25 +326,28 @@ async function tableTests() {
 }
 
 /* ============================================================
- * 二、HTTP + SSE 接口测试
+ * 二、HTTP + WebSocket 接口测试
  * ============================================================ */
-function req(method, p, body) {
+function req(method, p, body, extra) {
   return new Promise(function (resolve, reject) {
     var data = body ? JSON.stringify(body) : null;
+    var headers = data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {};
+    if (extra) { for (var k in extra) headers[k] = extra[k]; }
     var r = http.request({
       host: '127.0.0.1',
       port: PORT,
       method: method,
       path: p,
-      headers: data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}
+      headers: headers
     }, function (res) {
       var chunks = [];
       res.on('data', function (c) { chunks.push(c); });
       res.on('end', function () {
-        var text = Buffer.concat(chunks).toString('utf8');
+        var raw = Buffer.concat(chunks);
+        var text = raw.toString('utf8');
         var json = null;
         try { json = JSON.parse(text); } catch (e) {}
-        resolve({ status: res.statusCode, headers: res.headers, text: text, json: json });
+        resolve({ status: res.statusCode, headers: res.headers, text: text, raw: raw, json: json });
       });
     });
     r.on('error', reject);
@@ -347,32 +356,25 @@ function req(method, p, body) {
   });
 }
 
-/** 打开一条 SSE 长连接，持续收集 state 事件 */
+/** 打开一条 WebSocket 长连接，持续收集按观看者裁剪过的 state 快照 */
 function collectStream(p) {
   var handle = {
     states: [],
-    req: null,
-    close: function () { try { handle.req.destroy(); } catch (e) {} }
+    ws: null,
+    close: function () { try { handle.ws.close(); } catch (e) {} }
   };
-  var buf = '';
-  handle.req = http.request({ host: '127.0.0.1', port: PORT, method: 'GET', path: p }, function (res) {
-    res.on('data', function (c) {
-      buf += c.toString('utf8').replace(/\r\n/g, '\n');
-      for (;;) {
-        var i = buf.indexOf('event: state\n');
-        if (i < 0) break;
-        var j = buf.indexOf('\n\n', i);
-        if (j < 0) { buf = buf.slice(i); break; }
-        var block = buf.slice(i, j);
-        buf = buf.slice(j + 2);
-        var m = /data: ([\s\S]*)/.exec(block);
-        if (m) { try { handle.states.push(JSON.parse(m[1])); } catch (e) {} }
-      }
-      if (buf.length > 65536) buf = buf.slice(-8192);
-    });
+  var sock = new WebSocket('ws://127.0.0.1:' + PORT + p);
+  handle.ws = sock;
+  sock.addEventListener('message', function (ev) {
+    var msg = null;
+    try { msg = JSON.parse(ev.data); } catch (e) { return; }
+    if (msg && msg.t === 'ping') {              // 业务级心跳要回，否则会被当成僵尸掐掉
+      try { sock.send('{"t":"pong"}'); } catch (e) {}
+      return;
+    }
+    if (msg && msg.t === 'state') handle.states.push(msg.data);
   });
-  handle.req.on('error', function () {});
-  handle.req.end();
+  sock.addEventListener('error', function () { /* 由 close 统一处理 */ });
   return handle;
 }
 
@@ -384,13 +386,48 @@ async function httpTests() {
 
   var home = await req('GET', '/');
   ok(home.status === 200 && home.text.indexOf('双升') >= 0, 'GET / 返回 index.html');
-  ok(String(home.headers['cache-control']).indexOf('no-store') >= 0, '静态文件带 Cache-Control: no-store');
+  ok(String(home.headers['cache-control']).indexOf('no-store') >= 0, '入口页 index.html 带 Cache-Control: no-store（改完刷新就生效）');
   ok((await req('GET', '/css/style.css')).status === 200, 'GET /css/style.css');
   var js = await req('GET', '/js/table.js');
   ok(js.status === 200 && js.text.indexOf('ShuangShengTable') >= 0, 'GET /js/table.js');
   var trav = await req('GET', '/%2e%2e%2f%2e%2e%2fetc%2fpasswd');
   ok(trav.status === 403 || trav.status === 404, '路径穿越被挡住（' + trav.status + '）');
   ok((await req('GET', '/no-such-file.html')).status === 404, '不存在的文件返回 404');
+
+  /* ---- 缓存头 / gzip 协商 / 条件请求（ARCHITECTURE §6.2 服务端改造项）---- */
+  section('静态资源缓存与压缩');
+  var cssPlain = await req('GET', '/css/style.css');
+  var baseEtag = String(cssPlain.headers['etag'] || '');
+  ok(baseEtag.indexOf('W/"') === 0, '静态资源带弱 ETag（' + baseEtag + '）');
+  ok(String(cssPlain.headers['cache-control']) === 'no-cache',
+    '非入口资源 Cache-Control: no-cache（可缓存但每次回源校验，实际 ' +
+    cssPlain.headers['cache-control'] + '）');
+  ok(String(cssPlain.headers['vary']).indexOf('Accept-Encoding') >= 0,
+    '静态资源带 Vary: Accept-Encoding（压没压是两种表示，缓存必须分开）');
+
+  var cssGz = await req('GET', '/css/style.css', null, { 'Accept-Encoding': 'gzip' });
+  ok(cssGz.headers['content-encoding'] === 'gzip',
+    'Accept-Encoding: gzip → Content-Encoding: gzip（实际 ' + cssGz.headers['content-encoding'] + '）');
+  ok(String(cssGz.headers['etag']).slice(-3) === ':g"',
+    'gzip 表示的 ETag 带 :g 后缀（' + cssGz.headers['etag'] + '）');
+  ok(cssGz.raw.length > 100 && cssGz.raw.length < cssPlain.raw.length,
+    'style.css 被真正压小了：' + cssPlain.raw.length + ' → ' + cssGz.raw.length + ' 字节');
+  var roundTrip = '';
+  try { roundTrip = zlib.gunzipSync(cssGz.raw).toString('utf8'); } catch (e) { roundTrip = '__gunzip_failed__'; }
+  ok(roundTrip === cssPlain.text, 'gzip 解压后与未压缩原文逐字节一致（' + roundTrip.length + ' 字节）');
+
+  var cond1 = await req('GET', '/css/style.css', null, { 'If-None-Match': baseEtag });
+  ok(cond1.status === 304 && cond1.raw.length === 0,
+    'If-None-Match 命中 → 304 且空响应体（实际 ' + cond1.status + ' / ' + cond1.raw.length + ' 字节）');
+  var cond2 = await req('GET', '/css/style.css', null,
+    { 'Accept-Encoding': 'gzip', 'If-None-Match': String(cssGz.headers['etag']) });
+  ok(cond2.status === 304, '带 :g 后缀的校验子也能命中 → 304（实际 ' + cond2.status + '）');
+  var cond3 = await req('GET', '/css/style.css', null, { 'If-None-Match': 'W/"nope-nope"' });
+  ok(cond3.status === 200 && cond3.raw.length > 0, '校验子对不上 → 照常回 200 全量内容');
+  var jsGz = await req('GET', '/js/table.js', null, { 'Accept-Encoding': 'gzip' });
+  ok(jsGz.headers['content-encoding'] === 'gzip' &&
+    zlib.gunzipSync(jsGz.raw).toString('utf8') === js.text,
+    'js/table.js 同样可 gzip 且往返一致');
 
   section('房间接口');
   var created = await req('POST', '/api/room', { name: '房主' });
@@ -505,14 +542,14 @@ async function httpTests() {
   section('鉴权');
   ok((await req('POST', '/api/action', { code: CODE, token: 'bogus', action: { type: 'start' } })).status === 401,
     '错误令牌 → 401');
-  ok((await req('GET', '/api/stream?code=' + EC + '&token=bogus')).status === 401, '错误令牌的 SSE → 401');
+  ok((await req('GET', '/api/stream?code=' + EC + '&token=bogus')).status === 401, '错误令牌的 /api/stream → 401');
   ok((await req('POST', '/api/action', { code: 'ZZZZ', token: T1, action: { type: 'start' } })).status === 404,
     '错误房间名 → 404');
   var badType = await req('POST', '/api/action', { code: CODE, token: T1, action: { type: 'frobnicate' } });
   ok(badType.status === 409 && badType.json && badType.json.ok === false && !!badType.json.error,
     '未知动作被拒绝（HTTP ' + badType.status + '）');
 
-  section('主动拉快照 /api/state（SSE 没推送时的兜底）');
+  section('主动拉快照 /api/state（推送没到时的兜底）');
   var stOk = await req('GET', '/api/state?code=' + EC + '&token=' + T1);
   ok(stOk.status === 200 && stOk.json && stOk.json.code === CODE,
     'GET /api/state 返回 200 且是本房间的快照');
@@ -526,32 +563,73 @@ async function httpTests() {
     '/api/state 房间不存在 → 404');
   ok((await req('GET', '/api/state')).status === 404, '/api/state 没带参数 → 404');
 
-  section('SSE 推送');
+  section('WebSocket 推送');
   var one = await new Promise(function (resolve, reject) {
-    var r = http.request({ host: '127.0.0.1', port: PORT, method: 'GET',
-      path: '/api/stream?code=' + EC + '&token=' + T1 }, function (res) {
-      var buf = '';
-      var got = [];
-      res.on('data', function (c) {
-        buf += c.toString('utf8');
-        var re = /event: (\w+)\r?\ndata: (.*)\r?\n/g;
-        var m;
-        while ((m = re.exec(buf))) got.push({ ev: m[1], data: m[2] });
-        if (got.length >= 2) { r.destroy(); resolve(got); }
-      });
+    var got = [];
+    var sock = new WebSocket('ws://127.0.0.1:' + PORT +
+      '/api/stream?code=' + EC + '&token=' + T1);
+    var to = setTimeout(function () {
+      try { sock.close(); } catch (e) {}
+      reject(new Error('等首帧超时（已收到 ' + got.length + ' 条）'));
+    }, 5000);
+    sock.addEventListener('message', function (ev) {
+      var msg = null;
+      try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      if (msg && msg.t === 'ping') { try { sock.send('{"t":"pong"}'); } catch (e) {} return; }
+      got.push(msg);
+      if (got.length >= 2) {
+        clearTimeout(to);
+        try { sock.close(); } catch (e) {}
+        resolve(got);
+      }
     });
-    r.on('error', reject);
-    r.end();
+    sock.addEventListener('error', function () { /* 由 close 统一处理 */ });
+    sock.addEventListener('close', function () {
+      clearTimeout(to);
+      if (got.length < 2) reject(new Error('连接被服务端关闭（只收到 ' + got.length + ' 条）'));
+    });
   });
-  ok(one.length >= 2 && one[0].ev === 'hello', 'SSE 先发 hello 再发 state');
-  var st = JSON.parse(one[1].data);
+  ok(one.length >= 2 && one[0].t === 'hello', 'WebSocket 先发 hello 再发 state');
+  ok(one[0].code === CODE && one[0].token === T1, 'hello 里带房间名与令牌');
+  var st = one[1].data;
   ok(st.code === CODE && st.me && st.me.seat === 0, '快照带房间名与我的座位');
   ok(st.phase === 'lobby' && st.lobby && st.lobby.seats.length === 4, '大厅快照含四个方位');
   ok(st.lobby.seats[0].isMe === true, '东家高亮为自己');
   ok(st.lobby.seats[0].label === '东' && st.dirs.join('') === 'ENWS', '方位标注为东 / 北 / 西 / 南');
 
+  section('WebSocket 鉴权');
+  var plain = await req('GET', '/api/stream?code=' + EC + '&token=' + T1);
+  ok(plain.status === 426,
+    '普通 GET（没带 Upgrade 头）→ 426 提示要用 WebSocket（实际 ' + plain.status + '）');
+  var wsRejected = await new Promise(function (resolve) {
+    var sock = new WebSocket('ws://127.0.0.1:' + PORT +
+      '/api/stream?code=' + EC + '&token=bogus');
+    var to = setTimeout(function () { resolve('timeout'); }, 5000);
+    sock.addEventListener('error', function () { /* 由 close 统一处理 */ });
+    sock.addEventListener('close', function (ev) {
+      clearTimeout(to);
+      resolve(String(ev && ev.code));
+    });
+  });
+  ok(wsRejected !== 'timeout',
+    '错误令牌的 WebSocket 握手被服务端拒绝（close code ' + wsRejected + '）');
+  var wsNoRoom = await new Promise(function (resolve) {
+    var sock = new WebSocket('ws://127.0.0.1:' + PORT +
+      '/api/stream?code=ZZZZ&token=' + T1);
+    var to = setTimeout(function () { resolve('timeout'); }, 5000);
+    sock.addEventListener('error', function () {});
+    sock.addEventListener('close', function (ev) {
+      clearTimeout(to);
+      resolve(String(ev && ev.code));
+    });
+  });
+  ok(wsNoRoom !== 'timeout',
+    '不存在房间的 WebSocket 握手被服务端拒绝（close code ' + wsNoRoom + '）');
+
   section('东家指定机器人并开局');
-  // 先挂上两条 SSE，才能看到定主 / 底牌阶段
+  // 先挂上两条 WebSocket，才能看到定主 / 底牌阶段。
+  // 心跳已被压到 500ms —— 这两条连接要一路扛完整局的 ping/pong，
+  // 谁的 pong 逻辑坏了，下面「真人收到 88 份快照」就会先挂掉。
   var hStream = collectStream('/api/stream?code=' + EC + '&token=' + T1);
   var sStream = collectStream('/api/stream?code=' + EC + '&token=' + SPEC);
 
@@ -589,7 +667,7 @@ async function httpTests() {
   }), '每个看客都交代了 connected / left：' +
   JSON.stringify(specSt.json.lobby.spectators));
 
-  section('对局中的快照裁剪（SSE）');
+  section('对局中的快照裁剪（WebSocket）');
   var done = false;
   for (var k = 0; k < 1200 && !done; k++) {
     await sleep(25);
@@ -602,6 +680,19 @@ async function httpTests() {
   var sStates = sStream.states.filter(function (s) { return s.round; });
   ok(hStates.length > 5, '真人收到 ' + hStates.length + ' 份带对局的快照');
   ok(sStates.length > 5, '看客收到 ' + sStates.length + ' 份带对局的快照');
+
+  // 去重复广播（ARCHITECTURE §6.2）：同一条 seq 只准推一次，且 seq 只增不减。
+  // 一次动作如果被推成两帧（旧版就是这样），客户端会重放同一份状态、白花一次渲染。
+  [['真人', hStream], ['看客', sStream]].forEach(function (pair) {
+    var all = pair[1].states.map(function (s) { return s.seq; });
+    var dup = 0, back = 0;
+    for (var q = 1; q < all.length; q++) {
+      if (all[q] === all[q - 1]) dup++;
+      else if (all[q] < all[q - 1]) back++;
+    }
+    ok(all.length > 5 && dup === 0 && back === 0,
+      pair[0] + '收到的 ' + all.length + ' 份快照 seq 严格递增（重复 ' + dup + ' 份 / 倒退 ' + back + ' 份）');
+  });
 
   var badHands = hStates.filter(function (s) {
     return s.round.hands.some(function (h, i) { return i !== 0 && h !== null; });
@@ -681,6 +772,88 @@ async function httpTests() {
   var roomFiles = [];
   try { roomFiles = fs.readdirSync(path.join(TMP, CODE)); } catch (e) {}
   ok(roomFiles.indexOf('round-001.json') >= 0, '磁盘上有 ' + CODE + '/round-001.json');
+
+  /* ---- 心跳：只握手、之后一个 pong 都不回 → 服务端必须主动掐掉 ----
+   * 这条连接用独立房间，免得它被回收时把 T1 标成掉线，影响后面的断言。 */
+  section('WebSocket 心跳（不回 pong 的僵尸连接被回收）');
+  var zombie = await new Promise(function (resolve) {
+    var room = null;
+    req('POST', '/api/room', {}).then(function (r) {
+      return req('POST', '/api/join', { code: r.json.code, name: '僵尸甲' });
+    }).then(function (j) { room = j.json.code; start(j.json.token); })
+      .catch(function (e) { resolve('setup: ' + (e && e.message || e)); });
+
+    function start(token) {
+      var t0 = Date.now();
+      var upgraded = false;
+      var done = false;
+      var to = setTimeout(function () { finish('timeout'); }, 6000);
+      var sock = net.connect(PORT, '127.0.0.1', function () {
+        sock.write(
+          'GET /api/stream?code=' + encodeURIComponent(room) +
+          '&token=' + encodeURIComponent(token) + ' HTTP/1.1\r\n' +
+          'Host: 127.0.0.1:' + PORT + '\r\n' +
+          'Upgrade: websocket\r\n' +
+          'Connection: Upgrade\r\n' +
+          'Sec-WebSocket-Key: ' + crypto.randomBytes(16).toString('base64') + '\r\n' +
+          'Sec-WebSocket-Version: 13\r\n\r\n');
+      });
+      sock.on('data', function (c) {
+        // 握手成功之后**故意不回 pong**，模拟拔网线的对端
+        if (!upgraded) upgraded = c.toString('latin1').indexOf('101 Switching Protocols') >= 0;
+      });
+      sock.on('close', function () { finish(upgraded ? (Date.now() - t0) : 'no-upgrade'); });
+      sock.on('error', function () { /* 由 close 收尾 */ });
+
+      function finish(v) {
+        if (done) return;
+        done = true;
+        clearTimeout(to);
+        try { sock.destroy(); } catch (e) {}
+        resolve(v);
+      }
+    }
+  });
+  ok(typeof zombie === 'number' && zombie >= 400 && zombie < 3000,
+    '握手成功后不回 pong → 服务端在 2~3 个心跳周期内掐掉（' +
+    (typeof zombie === 'number' ? zombie + 'ms' : zombie) + '）');
+
+  /* ---- 反面：老实回 pong 的连接必须一直活着 ----
+   * 这条是 _emit 派发名写错（'message' vs 'onMessage'）那类 bug 的守门员：
+   * 一旦业务级 pong 收不到，连接会在第 2 个心跳就被掐，这里立刻红。 */
+  var survived = await new Promise(function (resolve) {
+    req('POST', '/api/room', {}).then(function (r) {
+      return req('POST', '/api/join', { code: r.json.code, name: '心跳乙' });
+    }).then(function (j) { start(j.json.code, j.json.token); })
+      .catch(function (e) { resolve('setup: ' + (e && e.message || e)); });
+
+    function start(code, token) {
+      var sock = new WebSocket('ws://127.0.0.1:' + PORT +
+        '/api/stream?code=' + encodeURIComponent(code) + '&token=' + encodeURIComponent(token));
+      var pings = 0;
+      var done = false;
+      var to = setTimeout(function () { finish('timeout'); }, 6000);
+      var alive = setTimeout(function () { finish(pings); }, 2200);  // 2.2s ≈ 4 个心跳周期
+
+      sock.addEventListener('message', function (ev) {
+        var m = null;
+        try { m = JSON.parse(ev.data); } catch (e) { return; }
+        if (m && m.t === 'ping') { pings++; try { sock.send('{"t":"pong"}'); } catch (e) {} }
+      });
+      sock.addEventListener('close', function () { finish('closed@' + pings); });
+
+      function finish(v) {
+        if (done) return;
+        done = true;
+        clearTimeout(to);
+        clearTimeout(alive);
+        try { sock.close(); } catch (e) {}
+        resolve(v);
+      }
+    }
+  });
+  ok(typeof survived === 'number' && survived >= 3,
+    '老实回 pong 的连接扛过 4 个心跳周期仍在线（收到 ' + survived + ' 次 ping）');
 }
 
 /* ============================================================ */

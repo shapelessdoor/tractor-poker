@@ -1,12 +1,17 @@
 /* ============================================================
- * 双升扑克 · 在线多人客户端（零依赖：fetch + EventSource/SSE）
+ * 双升扑克 · 在线多人客户端（零依赖：fetch + WebSocket）
  *
  * 只负责「搬运」：
+ *   WS   /api/stream   状态推送（断线按指数退避重连）
  *   POST /api/room | /api/join | /api/action
- *   GET  /api/stream (SSE，断线自动重连)
  *   GET  /api/records | /api/record
  * 并把服务端**按观看者裁剪过的快照**变成一个「看起来像 Round」的门面对象，
  * 让 app.js 的渲染代码不用关心自己是在本地还是在线。
+ *
+ * 为什么是 WebSocket 而不是 SSE：EventSource 会让**每个标签页永久占住
+ * 一条 HTTP/1.1 连接**，把浏览器「每主机 6 条连接」的池子吃满 —— 后开的
+ * 页面 CSS/JS 全在排队，状态栏一直「正在传输数据」。WebSocket 一条连接
+ * 双向复用，没有这个副作用。
  *
  * 令牌与房间名存在 sessionStorage：刷新页面不会掉线。
  * ============================================================ */
@@ -26,7 +31,7 @@
     online: false,
     state: { code: null, token: null, name: null },
 
-    _es: null,
+    _ws: null,
     _retryTimer: null,
     _retry: 0,
     _leaving: false
@@ -79,7 +84,7 @@
   Net.rooms = function () { return http('GET', '/api/rooms'); };
 
   /**
-   * 主动拉一次快照（SSE 没推送 / 断了 / 房间状态没到位时兜底）。
+   * 主动拉一次快照（推送没到 / 连接断了 / 房间状态没到位时兜底）。
    * 404 = 房间已被回收，401 = 令牌失效 —— 调用方据此让用户「离开房间」。
    */
   Net.fetchState = function () {
@@ -113,43 +118,61 @@
   };
 
   // ------------------------------------------------------------------
-  // SSE：状态推送（断线后按指数退避重连）
+  // WebSocket：状态推送（断线后按指数退避重连）
+  //
+  // 服务端推的是 JSON 信封：{ t:'hello'|'state', ... }。
+  // 心跳由协议层的 ping/pong 负责，浏览器自动应答，JS 这边不用管。
   // ------------------------------------------------------------------
+  function wsURL() {
+    var loc = (typeof location !== 'undefined' && location) ? location : null;
+    var secure = !!(loc && /^https:$/i.test(String(loc.protocol)));
+    var host = (loc && (loc.host || loc.hostname)) || '';
+    return (secure ? 'wss://' : 'ws://') + host +
+      '/api/stream?code=' + encodeURIComponent(Net.state.code) +
+      '&token=' + encodeURIComponent(Net.state.token);
+  }
+
   Net.connect = function () {
     Net._leaving = false;
     if (!Net.online || !Net.state.code || !Net.state.token) return;
     Net._closeStream();
 
-    var url = '/api/stream?code=' + encodeURIComponent(Net.state.code) +
-      '&token=' + encodeURIComponent(Net.state.token);
-    var es;
-    try { es = new EventSource(url); } catch (e) {
+    var sock;
+    try { sock = new WebSocket(wsURL()); } catch (e) {
       Net._scheduleReconnect();
       return;
     }
-    Net._es = es;
+    Net._ws = sock;
 
-    es.addEventListener('hello', function () {
+    sock.onopen = function () {
       Net._retry = 0;
       if (Net.onStatus) Net.onStatus('已连接房间 ' + Net.state.code, false);
-    });
+    };
 
-    es.addEventListener('state', function (ev) {
-      var snap = null;
-      try { snap = JSON.parse(ev.data); } catch (e) { return; }
-      if (Net.onState) Net.onState(snap);
-    });
-
-    es.addEventListener('error', function () {
-      // EventSource 自己会重连；只有彻底 CLOSED 才需要我们接手
-      if (Net._leaving) return;
-      if (es.readyState === EventSource.CLOSED) {
-        Net._closeStream();
-        Net._scheduleReconnect();
-      } else if (Net.onStatus) {
-        Net.onStatus('连接中断，正在重连…', true);
+    sock.onmessage = function (ev) {
+      var msg = null;
+      try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      if (!msg || typeof msg.t !== 'string') return;
+      // 业务级心跳：服务端 ping 过来就回一声 pong。
+      // 协议级 ping 浏览器会自动应答，但有些 JS WebSocket 实现（Node 的
+      // undici 就是）不会 —— 两层都答，服务端才不会把活连接当成僵尸掐掉。
+      if (msg.t === 'ping') {
+        try { sock.send('{"t":"pong"}'); } catch (e) { /* 断了就断了 */ }
+        return;
       }
-    });
+      // hello 只是握手回执（状态已经在 onopen 里报过了）
+      if (msg.t === 'state' && Net.onState) Net.onState(msg.data);
+    };
+
+    sock.onclose = function () {
+      // WebSocket 的 error 之后必定跟着 close —— 重连只挂在 close 上，
+      // 免得同一次断线排出两个重连定时器。
+      if (Net._leaving) return;
+      Net._closeStream();
+      Net._scheduleReconnect();
+    };
+
+    sock.onerror = function () { /* 具体处理统一放在 onclose */ };
   };
 
   Net._scheduleReconnect = function () {
@@ -161,7 +184,14 @@
   };
 
   Net._closeStream = function () {
-    if (Net._es) { try { Net._es.close(); } catch (e) {} Net._es = null; }
+    if (!Net._ws) return;
+    var sock = Net._ws;
+    Net._ws = null;
+    // 先摘回调再 close：否则 close() 会再触发一次 onclose，排出第二个重连定时器
+    try {
+      sock.onopen = sock.onmessage = sock.onerror = sock.onclose = null;
+    } catch (e) {}
+    try { sock.close(); } catch (e) {}
   };
 
   Net.disconnect = function () {

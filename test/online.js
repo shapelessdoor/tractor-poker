@@ -1,4 +1,4 @@
-/* 在线多人端到端测试：真实 server.js（HTTP + SSE）+ jsdom 页面
+/* 在线多人端到端测试：真实 server.js（HTTP + WebSocket）+ jsdom 页面
  *
  *   npm i jsdom      # 仅本测试需要，站点本身无任何构建 / 依赖
  *   node test/online.js
@@ -57,10 +57,12 @@ async function waitUntil(fn, ms, label) {
 }
 
 let BASE = '';
+let PORT = 0;
 function listen() {
   return new Promise((resolve, reject) => {
     srv.server.listen(0, '127.0.0.1', () => {
-      BASE = 'http://127.0.0.1:' + srv.server.address().port;
+      PORT = srv.server.address().port;
+      BASE = 'http://127.0.0.1:' + PORT;
       resolve();
     });
     srv.server.on('error', reject);
@@ -118,59 +120,22 @@ function makeFetch() {
   };
 }
 
-/* ---- 注入页面的 EventSource（把 SSE 流解析出来） ---- */
-const liveES = [];
-function EventSourceShim(url) {
-  const self = this;
-  this.readyState = 0;
-  this._ls = {};
-  this._closed = false;
-  liveES.push(this);
-  const req = http.get(new URL(url, BASE), (res) => {
-    self.readyState = 1;
-    let buf = '';
-    res.setEncoding('utf8');
-    res.on('data', (chunk) => {
-      buf += chunk;
-      let i;
-      while ((i = buf.indexOf('\n\n')) >= 0) {
-        const raw = buf.slice(0, i);
-        buf = buf.slice(i + 2);
-        let ev = null, data = '';
-        raw.split('\n').forEach((line) => {
-          if (line.indexOf('event:') === 0) ev = line.slice(6).trim();
-          else if (line.indexOf('data:') === 0) data += line.slice(5).trim();
-        });
-        if (ev) self._emit(ev, data);
-      }
-    });
-    const dead = () => self._die();
-    res.on('end', dead);
-    res.on('error', dead);
-  });
-  this._req = req;
-  req.on('error', () => self._die());
+/* ---- 注入页面的 WebSocket（用 Node 自带的 RFC 6455 客户端）----
+ *
+ * 不用 jsdom 自带的实现：细节不可控（尤其是 ping/pong 与 close code）。
+ * 这里换掉之后顺便把每条连接登记下来，收尾时一次性关掉，
+ * 免得残留连接把 srv.server.close() 拖住。 */
+const liveWS = [];
+class TrackedWS extends WebSocket {
+  constructor(url) {
+    super(url);
+    liveWS.push(this);
+  }
 }
-EventSourceShim.prototype.addEventListener = function (t, fn) {
-  (this._ls[t] = this._ls[t] || []).push(fn);
-};
-EventSourceShim.prototype._emit = function (t, d) {
-  (this._ls[t] || []).forEach((fn) => { try { fn({ data: d }); } catch (e) { /* 页面自己的错 */ } });
-};
-EventSourceShim.prototype._die = function () {
-  if (this._closed) return;
-  this._closed = true;
-  this.readyState = 2;
-  this._emit('error', '');
-};
-EventSourceShim.prototype.close = function () {
-  this._closed = true;
-  this.readyState = 2;
-  try { this._req.destroy(); } catch (e) {}
-};
-EventSourceShim.CONNECTING = 0;
-EventSourceShim.OPEN = 1;
-EventSourceShim.CLOSED = 2;
+TrackedWS.CONNECTING = 0;
+TrackedWS.OPEN = 1;
+TrackedWS.CLOSING = 2;
+TrackedWS.CLOSED = 3;
 
 /* ---- 把 <script src> 内联，便于 jsdom 直接执行 ---- */
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
@@ -187,11 +152,12 @@ function openPage() {
   const dom = new JSDOM(html, {
     runScripts: 'dangerously',
     pretendToBeVisual: true,
-    url: 'http://localhost/',
+    url: 'http://127.0.0.1:' + PORT + '/',
     virtualConsole: vc,
     beforeParse(window) {
       window.fetch = makeFetch();
-      window.EventSource = EventSourceShim;
+      // 页面里的 ws:// 地址由 location.host 拼出来，所以 url 必须带上端口
+      window.WebSocket = TrackedWS;
       window.__errs = pageErrs;
       window.addEventListener('error', (ev) => pageErrs.push(String(ev.message || ev.error)));
       try {
@@ -605,7 +571,7 @@ const DIRS = ['E', 'N', 'W', 'S'];
   }
 
   /* ---- 收尾 ---- */
-  try { liveES.forEach((es) => es.close()); } catch (e) {}
+  try { liveWS.forEach((ws) => ws.close()); } catch (e) {}
   for (const p of pages) { try { p.window.close(); } catch (e) {} }
   try { srv.server.close(); } catch (e) {}
 
