@@ -1288,11 +1288,13 @@
     $('btnRestart').addEventListener('click', startGame);
     $('btnRules').addEventListener('click', function () { buildRules(); openModal('modalRules'); });
     $('btnScore').addEventListener('click', function () { buildScoreModal(); openModal('modalScore'); });
-    $('btnCounter').addEventListener('click', function () { buildCounter(); openModal('modalCounter'); });
+    // 记牌 / 前几轮出牌：右栏那两颗（#btnCounter / #chipRecent）已随右栏清空删除，
+    // 状态条上的同名药丸是**唯一**入口，打开的仍是原来那两个弹窗。
     $('chipCounter').addEventListener('click', function () { buildCounter(); openModal('modalCounter'); });
-    $('chipRecent').addEventListener('click', function () { buildRecent(); openModal('modalRecent'); });
-    // 状态条上的「前几轮出牌」快捷入口 —— 与右栏 #chipRecent 打开的是**同一个弹窗**
     $('chipRecentTop').addEventListener('click', function () { buildRecent(); openModal('modalRecent'); });
+    // 顶栏「⚙ 设置」：机器人难度 / 对家 / 每轮展示 / 定主思考 / 发牌牌风 / 组内顺序 /
+    // 托管间隔 / 托管策略 —— 所有设置项都收在这一个弹窗里（id 未变，下面的接线照旧生效）
+    $('btnSettings').addEventListener('click', function () { openModal('modalSettings'); });
     $('btnReview').addEventListener('click', function () { if (G.currentRecord) openReplay(G.currentRecord); });
     $('btnReviewEnd').addEventListener('click', function () { if (G.currentRecord) openReplay(G.currentRecord); });
     $('btnNextRound').addEventListener('click', function () { closeModal('modalResult'); nextRound(); });
@@ -1408,6 +1410,25 @@
         window.addEventListener('resize', renderFullscreenBtn);
       }
       renderFullscreenBtn();
+    }
+
+    /* 顶栏实测高度 → --topbar-h：.modal 从顶栏**下沿**开始盖，
+       于是顶栏永远可见、可点，不被任何弹窗遮罩压暗（CSS: inset: var(--topbar-h) 0 0 0）。
+       顶栏高度会随视口折行变化（实测 1920/1440/1280/1024 → 58px；820 → 102px；
+       768 → 149px；≤760px 收成 55px），只能量不能猜 → 用 ResizeObserver 跟踪。
+       jsdom 没有该 API，退化成 resize 监听；量到 0（未渲染）时保留 CSS 兜底值 58px。 */
+    function syncTopbarH() {
+      var tb = document.querySelector('.topbar');
+      if (!tb) return;
+      var h = Math.round(tb.getBoundingClientRect().height);
+      if (h > 0) document.documentElement.style.setProperty('--topbar-h', h + 'px');
+    }
+    syncTopbarH();
+    var tbForH = document.querySelector('.topbar');
+    if (tbForH && typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(syncTopbarH).observe(tbForH);
+    } else {
+      window.addEventListener('resize', syncTopbarH);
     }
 
     var ctBtn = $('btnControls');

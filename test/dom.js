@@ -35,7 +35,7 @@ const css = fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8');
  '.trump-card', '.trump-main', '.trump-icon', '.big-ic',
  '.score-cards', '.sc-list', '.sc-cap',
  '.replay-card', '.rp-round', '.replay-score',
- '.recent-btn', '.rp-order', '.trick-order',
+ '.rp-order', '.trick-order',
  '.side-left', '.side-right', '.bot-tag',
  '.decl-score', '.decl-score-num', '.decl-score-bar', '.decl-score-tag',
  '.think-num',
@@ -78,11 +78,11 @@ ok(/\.lobby-wait \{/.test(css),
   '落座大厅兜底面板 .lobby-wait 有样式（不再是一句干等的「正在等待房间状态」）');
 ok(/\.lobby-wait \.modal-foot \{[^}]*justify-content: center/.test(css),
   '兜底面板把「离开房间 / 重新获取」居中摆出来');
-ok(/\.member-card \{/.test(css), '左栏「本房人员」卡片 .member-card 有样式');
+ok(/\.member-card \{/.test(css), '右栏「本房人员」卡片 .member-card 有样式');
 ok(/\.member-list \{[^}]*flex-direction: column/.test(css),
   '本房人员名单 .member-list 竖排成行（不是一排会挤爆侧栏的 chip）');
 ok(/\.mem-row \{[^}]*flex-wrap: wrap/.test(css),
-  '名单行 .mem-row 允许换行（左栏最窄只有 196px，徽章多了不会溢出）');
+  '名单行 .mem-row 允许换行（右栏最窄 226px，徽章多了不会溢出）');
 ok(/\.mem-row\.free\s*\{/.test(css) && /\.mem-row\.spec\s*\{/.test(css),
   '空位行 / 看客行各有各的样子');
 for (const st of ['on', 'off', 'left', 'auto', 'takeover', 'bot', 'me']) {
@@ -251,7 +251,9 @@ function groupSnapshot(doc) {
 
   // —— 发牌牌风设置 ——
   const dsSel = $('dealStyle');
-  ok(!!dsSel, '侧栏「设置」里有 #dealStyle 下拉');
+  ok(!!dsSel, '顶栏「⚙ 设置」弹窗里有 #dealStyle 下拉');
+  ok(!!dsSel && !!$('modalSettings') && !!$('modalSettings').contains(dsSel),
+    '#dealStyle 确实挂在 #modalSettings 里（不再是右栏）');
   const dsOpts = dsSel ? [...dsSel.options].map((o) => o.value) : [];
   ok(dsOpts.join(',') === 'balanced,tractor,points,trump,single',
     '发牌牌风 5 个选项：' + dsOpts.join(','));
@@ -306,7 +308,9 @@ function groupSnapshot(doc) {
   const DEFAULT_GROUPS = ['const', 'main', 'C', 'D', 'S', 'H'];
   const sdSel = $('sortDir');
   ok(!$('sortMode'), '旧的 #sortMode（4 种理牌方式）已移除');
-  ok(!!sdSel, '侧栏「设置」里有 #sortDir（组内顺序）下拉');
+  ok(!!sdSel, '顶栏「⚙ 设置」弹窗里有 #sortDir（组内顺序）下拉');
+  ok(!!sdSel && !!$('modalSettings') && !!$('modalSettings').contains(sdSel),
+    '#sortDir 确实挂在 #modalSettings 里（不再是右栏）');
   const sdOpts = sdSel ? [...sdSel.options].map((o) => o.value) : [];
   ok(sdOpts.join(',') === 'desc,asc', '组内顺序只有 2 个选项：' + sdOpts.join(','));
   ok(sdSel && [...sdSel.options].map((o) => o.textContent).join(',') === '从大到小,从小到大',
@@ -507,12 +511,14 @@ function groupSnapshot(doc) {
   section('侧栏改造：删出完顺序 / 回顾空态 / 定主大图标');
   ok(!$('orderCard'), '侧栏「出完顺序」展示块已删除（#orderCard 不存在）');
   ok(!$('sidePanel').textContent.includes('出完顺序'), '侧栏不再出现「出完顺序」字样');
-  ok(!!$('replayCard'), '侧栏有「回顾」展示块 #replayCard');
+  ok(!!$('replayCard'), '统计弹窗里有「回顾」展示块 #replayCard');
+  ok(!!$('replayCard') && !!$('modalScore') && !!$('modalScore').contains($('replayCard')),
+    '#replayCard 挂在 #modalScore 里（不再是右栏）');
   ok(/还没有已结束的局/.test(($('replayCard') || {}).textContent || ''),
     '尚无已结束的局时回顾块显示空态提示');
 
   const tcEl = $('trumpCard');
-  ok(!!tcEl, '侧栏有「当前定主」展示块 #trumpCard');
+  ok(!!tcEl, '左栏有「当前定主」展示块 #trumpCard');
   if (tcEl) {
     const tTxt = tcEl.textContent;
     ok(/当前定主/.test(tTxt), '定主块标题为「当前定主」');
@@ -542,28 +548,31 @@ function groupSnapshot(doc) {
   ok(!!cols[1] && cols[1].classList.contains('table-wrap') && !!cols[1].querySelector('#table'),
     '第二栏 = 牌桌（.table-wrap > #table）');
   ok(!!cols[2] && cols[2].id === 'sidePanelRight' && cols[2].classList.contains('side-right'),
-    '第三栏 = 设置类 + 回顾类（#sidePanelRight.side-right）');
+    '第三栏 = 本房人员（#sidePanelRight.side-right，设置 / 回顾 / 记牌已全部清空）');
   ok(!!$('trumpCard') && !!cols[0].contains($('trumpCard')), '定主块挂在左栏');
   ok(!!$('scoreCardsA') && !!$('scoreCardsB') && !!cols[0].contains($('scoreCardsA')),
     '本局得分挂在左栏');
-  ok(!!$('btnCounter') && !!cols[2].contains($('btnCounter')),
-    '记牌入口已搬进右栏回顾区（不再占左栏高度）');
-  /* 记牌必须排在「前几轮出牌」**上方**：
-     btnCounter.compareDocumentPosition(chipRecent) 的 bit4 = chipRecent 跟在后面
-     = btnCounter 在前 = 记牌在上。 */
-  ok(!!$('btnCounter') && !!$('chipRecent') &&
-    (($('btnCounter').compareDocumentPosition($('chipRecent')) & 4) === 4),
-    '记牌排在「前几轮出牌」上方');
-  ok(!!$('btnCounter') && !!cols[2].querySelector('.replay-card') &&
-    !!cols[2].querySelector('.replay-card > .recent-btn#btnCounter') &&
-    !!cols[2].querySelector('.replay-card > .recent-btn#chipRecent'),
-    '记牌与「前几轮出牌」同款 .recent-btn（并列于 .replay-card 内）');
-  ok(!!cols[2].querySelector('.settings-card'), '设置块挂在右栏');
-  ok(!!$('replayCard') && !!cols[2].contains($('replayCard')), '回顾块挂在右栏');
-  ok(!!$('chipRecent') && !!cols[2].contains($('chipRecent')),
-    '右栏回顾区保留「前几轮出牌」');
+
+  /* ---------- 右栏清空：**只搬展示位置，功能逻辑一行未改** ----------
+     设置 → 顶栏「⚙ 设置」弹窗；记牌 / 前几轮出牌 → 状态条药丸；
+     回顾 · 已结束的局 → 「统计」弹窗。所有 id 原样保留，JS 接线不动。 */
+  ok(!cols[2].querySelector('.settings-card, .replay-card, #btnCounter, #chipRecent, #replayCard'),
+    '右栏已无设置块 / 回顾块 / 记牌 / 前几轮出牌 / 回顾列表');
+  ok(!$('btnCounter') && !$('chipRecent') && !$('counterSub') && !$('recentN'),
+    '右栏旧元素 #btnCounter / #chipRecent / #counterSub / #recentN 已删除');
+  ok(!!$('modalSettings') && !!$('modalSettings').querySelector('.settings-card'),
+    '设置块搬进顶栏「⚙ 设置」弹窗 #modalSettings');
+  ['difficulty', 'partnerBot', 'trickDelay', 'declareThink', 'dealStyle', 'sortDir',
+    'autoInterval', 'autoStrategy'].forEach((id) => {
+    ok(!!$('modalSettings') && !!$('modalSettings').querySelector('#' + id),
+      '设置弹窗里有 #' + id);
+  });
+  ok(!!$('btnSettings') && !!doc.querySelector('.topbar').contains($('btnSettings')),
+    '顶栏有「⚙ 设置」入口按钮');
+  ok(!!$('modalScore') && !!$('modalScore').querySelector('#replayCard'),
+    '「回顾 · 已结束的局」搬进「统计」弹窗 #modalScore');
   ok(!!$('statusbar') && $('statusbar').contains($('chipRecentTop')),
-    '状态条也放「前几轮出牌」快捷入口（与右栏两处并存）');
+    '状态条是「前几轮出牌」的入口（原右栏那颗已删）');
   /* 顺序：状态条里「前几轮出牌」必须**紧跟在「记牌」之后** ——
      chipCounter.compareDocumentPosition(chipRecentTop) 的 bit4 = 后者跟在前者后面。 */
   ok(!!$('chipCounter') && !!$('chipRecentTop') &&
@@ -572,20 +581,22 @@ function groupSnapshot(doc) {
   ok(!!$('chipRecentTop') && $('chipRecentTop').classList.contains('chip-btn') &&
     !!$('chipCounter') && $('chipCounter').classList.contains('chip-btn'),
     '状态条「前几轮出牌」与「记牌」同款 .chip-btn 药丸');
-  ok(!!$('statusbar') && !$('statusbar').contains($('chipRecent')),
-    '右栏那个 #chipRecent 仍在右栏（两处是两个不同元素，不是搬来搬去）');
+  ok(!$('chipRecent'),
+    '#chipRecent 已随右栏删除（状态条上的是另一个元素 #chipRecentTop）');
   ok(!!$('statusbar') && $('statusbar').contains($('chipCounter')),
     '状态条仍保留「记牌」快捷按钮');
   ok(!!$('sidePanel') && !$('sidePanel').textContent.includes('出完顺序'),
     '左栏同样不出现「出完顺序」');
   ok(!!$('sidePanelRight'), '右栏 #sidePanelRight 存在');
 
-  /* ---------- 本房人员：挂在左栏，真人 / 看客 / 机器人都列得出 ---------- */
-  ok(!!$('memberCard') && !!cols[0].contains($('memberCard')),
-    '「👥 本房人员」卡片挂在左栏（**在座真人**也看得到）');
-  ok(!!$('memberList') && !!$('memberCount') && !!cols[0].contains($('memberList')) &&
-    !!cols[0].contains($('memberCount')),
-    '本房人员的名单与计数在左栏 #memberList / #memberCount');
+  /* ---------- 本房人员：**已从左栏搬到右栏**，右栏从此只有它 ----------
+     真人 / 看客 / 机器人都列得出；左栏只剩状态类（定主 + 本局得分）。 */
+  ok(!cols[0].contains($('memberCard')), '本房人员已搬离左栏');
+  ok(!!$('memberCard') && !!cols[2].contains($('memberCard')),
+    '「👥 本房人员」卡片挂在右栏（**在座真人**也看得到）');
+  ok(!!$('memberList') && !!$('memberCount') && !!cols[2].contains($('memberList')) &&
+    !!cols[2].contains($('memberCount')),
+    '本房人员的名单与计数在右栏 #memberList / #memberCount');
   ok(/👥 本房人员/.test($('memberCard').textContent),
     '卡片标题改成「本房人员」，不再是只列看客的「同房看客」');
   ok(!!$('specPanel') && !$('specPanel').contains($('memberCard')),
@@ -747,9 +758,10 @@ function groupSnapshot(doc) {
   });
   ok(slotsEmpty, '首出 = 坐庄人：轮到你出牌时桌面还一张牌都没有（你是本局第一个出牌的）');
 
-  /* ---------- 记牌：只有你作为庄家真的拿到底牌时才标注 ---------- */
+  /* ---------- 记牌：只有你作为庄家真的拿到底牌时才标注 ----------
+     入口已从右栏 #btnCounter 改成状态条 #chipCounter（打开的仍是同一个 #modalCounter） */
   {
-    const cb = $('btnCounter');
+    const cb = $('chipCounter');
     if (cb) cb.click();
     await sleep(30);
     const sumEl = $('counterBody') && $('counterBody').querySelector('.cnt-summary');
@@ -882,13 +894,11 @@ function groupSnapshot(doc) {
 
   /* ---------- 前几轮出牌：随时回看前面若干轮（默认 2 轮） ---------- */
   section('前几轮出牌');
-  ok(!!$('chipRecent'), '右栏「回顾」区有「前几轮出牌」快捷入口');
-  ok(!!$('sidePanelRight') && !!$('sidePanelRight').contains($('chipRecent')),
-    '「前几轮出牌」在 #sidePanelRight 里（已从状态条搬进回顾区）');
-  ok(!!$('statusbar') && !$('statusbar').contains($('chipRecent')),
-    '状态条里不再有「前几轮出牌」');
-  ok($('recentN') && $('recentN').textContent.trim() === '2 轮',
-    '默认回看 2 轮，实际「' + (($('recentN') || {}).textContent || '无') + '」');
+  ok(!$('chipRecent'), '右栏原「回顾」区的 #chipRecent 已随右栏清空删除');
+  ok(!!$('statusbar') && !!$('statusbar').contains($('chipRecentTop')),
+    '「前几轮出牌」入口搬进状态条 #chipRecentTop（右栏那颗已删，这是唯一入口）');
+  ok(!$('recentN') && !!$('recentNTop') && $('recentNTop').textContent.trim() === '· 2 轮',
+    '默认回看 2 轮，实际「' + (($('recentNTop') || {}).textContent || '无') + '」');
   ok(!!$('modalRecent') && $('modalRecent').classList.contains('hidden'), '前几轮弹窗初始隐藏');
   ok(!!doc.querySelector('[data-close="modalRecent"]'), '前几轮弹窗带关闭按钮');
 
@@ -922,7 +932,7 @@ function groupSnapshot(doc) {
     }
 
     closeRecent();
-    $('chipRecent').click();                       // 打开即重新统计已完成轮数
+    $('chipRecentTop').click();                       // 打开即重新统计已完成轮数
     await sleep(10);
     const mm = /已打完 (\d+) 轮/.exec(($('recentTitle') || {}).textContent || '');
     roundsDone = mm ? +mm[1] : 0;
@@ -930,7 +940,7 @@ function groupSnapshot(doc) {
   }
   ok(roundsDone >= 2, '已打完至少 2 轮，实际 ' + roundsDone + ' 轮');
 
-  $('chipRecent').click();
+  $('chipRecentTop').click();
   await sleep(40);
   ok(visible('modalRecent'), '点「前几轮出牌」打开弹窗');
 
@@ -1002,8 +1012,8 @@ function groupSnapshot(doc) {
   recentBody = $('recentBody');
   ok(recentBody.querySelectorAll('.trick-block').length === 1,
     '切到「1 轮」后只剩 1 个轮次块，实际 ' + recentBody.querySelectorAll('.trick-block').length);
-  ok($('recentN').textContent.trim() === '1 轮',
-    '状态条按钮同步显示「1 轮」，实际「' + $('recentN').textContent + '」');
+  ok($('recentNTop').textContent.trim().replace(/^·\s*/, '') === '1 轮',
+    '状态条按钮同步显示「1 轮」，实际「' + $('recentNTop').textContent + '」');
   ok([...$('recentBody').querySelectorAll('[data-recent]')]
     .some((b) => b.textContent === '1 轮' && b.classList.contains('btn-accent')),
     '切到「1 轮」后该档高亮为 btn-accent');
@@ -1017,13 +1027,13 @@ function groupSnapshot(doc) {
   ok(allN >= 2, '切到「全部」展示所有已打完的轮次（' + allN + ' 个）');
   const firstHead = (recentBody.querySelector('.trick-head') || {}).textContent || '';
   ok(/^第 1 轮/.test(firstHead.trim()), '「全部」从第 1 轮开始展示：' + firstHead.trim().slice(0, 30));
-  ok($('recentN').textContent.trim() === '全部', '状态条按钮显示「全部」');
+  ok($('recentNTop').textContent.trim().replace(/^·\s*/, '') === '全部', '状态条按钮显示「全部」');
 
   // 恢复默认 2 轮（同时验证设置已本地记忆）
   const b2 = [...$('recentBody').querySelectorAll('[data-recent]')].find((b) => b.textContent === '2 轮');
   if (b2) b2.click();
   await sleep(40);
-  ok($('recentN').textContent.trim() === '2 轮', '可切回默认「2 轮」');
+  ok($('recentNTop').textContent.trim().replace(/^·\s*/, '') === '2 轮', '可切回默认「2 轮」');
   ok($('recentBody').querySelectorAll('.trick-block').length === 2, '恢复后仍只展示 2 轮');
   try {
     const saved = JSON.parse(win.localStorage.getItem('ss-settings') || '{}');
@@ -1386,7 +1396,7 @@ function groupSnapshot(doc) {
       console.log('    抠底摘要：' + b2.replace(/\s+/g, ' ').slice(0, 220));
 
       // 你不是本局庄家（坐庄人是下家）→ 记牌不标注底牌
-      const cb2 = $('btnCounter');
+      const cb2 = $('chipCounter');
       if (cb2) cb2.click();
       await sleep(30);
       const sumEl2 = $('counterBody') && $('counterBody').querySelector('.cnt-summary');

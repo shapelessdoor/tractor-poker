@@ -17,31 +17,19 @@
     </div>
 
     <div class="controls" id="controls">
-      <!-- 常驻操作：字号档位（老年玩家常用）与全屏 —— 手机上也**不**收进「更多」 -->
+      <!-- 常驻操作：字号档位（老年玩家常用）、全屏与**设置** —— 手机上也**不**收进「更多」 -->
       <span class="top-actions">
         <button id="btnFontSize" class="btn btn-ghost" title="切换字号：标准 / 大 / 特大。看不清就点一下，会记住你的选择">Aa 标准</button>
         <button id="btnFullscreen" class="btn btn-ghost" title="浏览器全屏显示，再点一次退出全屏">全屏</button>
+        <!-- 「设置」：原来散在顶栏（机器人难度 / 对家）与右栏（每轮展示 / 定主思考 /
+             发牌牌风 / 组内顺序）+ 手牌工具栏（托管间隔 / 策略）的**所有设置**都并进这一个弹窗。
+             放在常驻区 → 手机上不折叠，任何时候都点得到（顶栏也不被弹窗遮住）。 -->
+        <button id="btnSettings" class="btn btn-ghost"
+                title="所有设置：机器人难度 / 对家 / 每轮展示 / 定主思考 / 发牌牌风 / 组内顺序 / 托管间隔与策略">⚙ 设置</button>
       </span>
 
       <!-- 低频操作：手机上收进「⚙ 更多」；桌面端 display:contents 直接摊平，和从前一模一样 -->
       <span class="ctl-more" id="ctlMore">
-        <label class="ctl">
-          <span>机器人难度</span>
-          <select id="difficulty">
-            <option value="easy">简单</option>
-            <option value="medium" selected>中等</option>
-            <option value="hard">困难</option>
-          </select>
-        </label>
-
-        <label class="ctl" id="ctlPartner">
-          <span>对家</span>
-          <select id="partnerBot">
-            <option value="bot" selected>机器人搭档</option>
-            <option value="human">双人同屏</option>
-          </select>
-        </label>
-
         <button id="btnRestart" class="btn btn-ghost" title="重新开始一局">重新开始</button>
         <button id="btnRules" class="btn btn-ghost" title="游戏规则">规则</button>
         <button id="btnScore" class="btn btn-ghost" title="得分统计">统计</button>
@@ -64,17 +52,20 @@
     <span class="chip chip-turn" id="chipTurn"></span>
     <span class="chip chip-auto" id="chipAuto"></span>
     <button class="chip chip-btn" id="chipCounter" title="记牌：查看 108 张牌的出牌情况">记牌 · 已出 <b id="playedCount">0</b>/108</button>
-    <!-- 「前几轮出牌」快捷入口：状态条（记牌之后）与右栏回顾区**两处并存**，
-         与「记牌」的两处并存完全对称；点开的是同一个 #modalRecent。
-         id 用 chipRecentTop 以区别右栏那个 #chipRecent（右栏按钮保持原 id 不动）。
-         「· N 轮」整段包进 #recentNTop —— 手机上整段 display:none 才不会留个孤零零的「·」。 -->
+    <!-- 「前几轮出牌」快捷入口：现在**只在状态条这一处**（右栏回顾区那颗已随右栏清空删除），
+         点开的是 #modalRecent。
+         「· N 轮」整段包进 #recentNTop —— 手机上整段 display:none 才不会留个孤零零的「·」。
+         正文再包一层 .chip-txt / .chip-short：≤360px 时整段正文让位、只留 ⏱ 图标，
+         药丸仍在（否则右栏那颗删掉后，320~360px 的手机上就再没有入口了）。 -->
     <button class="chip chip-btn" id="chipRecentTop"
-            title="查看前面几轮各方的出牌情况（默认 2 轮，可在弹窗里改）">前几轮出牌<b id="recentNTop"> · 2 轮</b></button>
+            title="查看前面几轮各方的出牌情况（默认 2 轮，可在弹窗里改）"><span
+            class="chip-txt">前几轮出牌<b id="recentNTop"> · 2 轮</b></span><span
+            class="chip-short">⏱</span></button>
   </div>
 
-  <!-- 主体：左（状态）· 中（牌桌）· 右（设置 / 回顾 / 记牌） -->
+  <!-- 主体：左（状态）· 中（牌桌）· 右（本房人员） -->
   <main class="board">
-    <!-- ============ 左栏：状态类（当前定主 / 本局得分 / 本房人员）============ -->
+    <!-- ============ 左栏：状态类（当前定主 / 本局得分）============ -->
     <aside class="side-panel side-left" id="sidePanel">
       <!-- 当前定主（大图标展示块） -->
       <div class="trump-card" id="trumpCard"></div>
@@ -86,12 +77,6 @@
         <div class="score-row"><span class="team team-b">对方</span><b id="scoreB">0</b></div>
         <div class="score-cards" id="scoreCardsB"></div>
         <div class="score-sub" id="scoreSub"></div>
-      </div>
-
-      <!-- 本房人员（在线才有；**在座真人与看客都看得到**，单机隐藏） -->
-      <div class="counter-card member-card" id="memberCard" hidden>
-        <div class="score-title">👥 本房人员 <span class="sb-count" id="memberCount"></span></div>
-        <div class="member-list" id="memberList"></div>
       </div>
     </aside>
 
@@ -135,55 +120,17 @@
       </div>
     </section>
 
-    <!-- ============ 右栏：设置类 + 回顾类（记牌 / 前几轮出牌 / 已结束的局） ============ -->
+    <!-- ============ 右栏：本房人员（原「设置 + 回顾 + 记牌」已全部清空）
+         · 设置 → 顶栏「⚙ 设置」弹窗
+         · 记牌 / 前几轮出牌 → 状态条快捷药丸
+         · 回顾 · 已结束的局 → 「统计」弹窗
+         **只搬展示位置，功能逻辑一行未改**（所有 id 原样保留） ============ -->
     <aside class="side-panel side-right" id="sidePanelRight">
-      <div class="settings-card">
-        <div class="score-title">设置</div>
-        <label class="ctl-row" id="ctlTrick">
-          <span>每轮展示</span>
-          <input type="number" id="trickDelay" min="0" max="10000" step="250" value="2000" />
-          <span class="unit">毫秒</span>
-        </label>
-        <div class="settings-tip" id="tipTrick">全部出完牌后，先展示本轮出牌再进入下一轮。</div>
-
-        <label class="ctl-row" id="ctlThink">
-          <span>定主思考</span>
-          <input type="number" id="declareThink" min="0" max="60000" step="1000" value="15000" />
-          <span class="unit">毫秒</span>
-        </label>
-        <div class="settings-tip" id="tipThink">每局<b>定主前</b>的思考阶段时长（默认 15 秒），倒计时结束才进入定主；填 <b>0</b> 可跳过。</div>
-
-        <label class="ctl-row">
-          <span>发牌牌风</span>
-          <select id="dealStyle" title="只改变四家手牌的分布，不偏袒任何一家">
-            <option value="balanced" selected>均衡（纯随机）</option>
-            <option value="tractor">拖拉机多</option>
-            <option value="points">分数集中</option>
-            <option value="trump">常主集中</option>
-            <option value="single">单牌为主</option>
-          </select>
-        </label>
-        <div class="settings-tip" id="dealStyleTip">与不启用牌风时完全一致：四家机会均等。</div>
-
-        <label class="ctl-row">
-          <span>组内顺序</span>
-          <select id="sortDir" title="每个分组内部，牌按从大到小还是从小到大排列">
-            <option value="desc" selected>从大到小</option>
-            <option value="asc">从小到大</option>
-          </select>
-        </label>
-        <div class="settings-tip">手牌固定分为 <b>常主组 → 花色主组 → 各花色辅牌组</b>；<b>用鼠标拖动手牌</b>即可调换组的先后，这里只决定<b>组内</b>牌的大小方向。</div>
-      </div>
-
-      <!-- 回顾类：记牌 → 前几轮出牌（本局进行中随时回看） → 所有已结束的局 -->
-      <div class="replay-card">
-        <!-- 记牌：从左栏搬来，与下面的「前几轮出牌」**同款 .recent-btn**，
-             样式、字号档（fs-large / fs-xl）、手机 44px 触控高度全部自动继承 -->
-        <button class="recent-btn" id="btnCounter"
-                title="记牌：查看 108 张牌的出牌情况">🎴 记牌 · <b id="counterSub">已出 0 / 108 张</b></button>
-        <button class="recent-btn" id="chipRecent"
-                title="查看前面几轮各方的出牌情况（默认 2 轮，可在弹窗里改）">⏱ 前几轮出牌 · <b id="recentN">2 轮</b></button>
-        <div class="rp-rounds" id="replayCard"></div>
+      <!-- 本房人员（在线才有；**在座真人与看客都看得到**，单机隐藏）
+           —— 从左栏搬来，右栏从此只放它 -->
+      <div class="counter-card member-card" id="memberCard" hidden>
+        <div class="score-title">👥 本房人员 <span class="sb-count" id="memberCount"></span></div>
+        <div class="member-list" id="memberList"></div>
       </div>
     </aside>
   </main>
@@ -198,15 +145,7 @@
 
         <span class="auto-tools">
           <button class="btn btn-ghost" id="btnAuto" title="自动托管：由程序按所选策略自动出牌">🤖 托管</button>
-          <label class="ctl" title="托管时每隔多久出一张牌">
-            <span>间隔</span>
-            <input type="number" id="autoInterval" min="200" max="10000" step="100" value="1200" />
-            <span class="unit">毫秒</span>
-          </label>
-          <label class="ctl" title="托管时使用的出牌策略">
-            <span>策略</span>
-            <select id="autoStrategy"></select>
-          </label>
+          <!-- 托管的「间隔 / 策略」已并进顶栏「⚙ 设置」弹窗（id 不变，接线不动） -->
         </span>
       </div>
     </div>
@@ -248,7 +187,97 @@
   <div class="modal hidden" id="modalScore">
     <div class="modal-card">
       <div class="modal-head"><h2>得分统计</h2><button class="close" data-close="modalScore">×</button></div>
-      <div class="modal-body" id="scoreBody"></div>
+      <!-- #scoreBody 只是**一块内容区**（buildScoreModal 每次整块重写 innerHTML）；
+           回顾列表必须是它的**兄弟节点**，否则每次打开统计都会被清掉 -->
+      <div class="modal-body">
+        <div id="scoreBody"></div>
+        <!-- 回顾 · 已结束的局（原右栏那块，**只搬展示位置**：renderReplayList 照旧写 #replayCard） -->
+        <div class="replay-card"><div class="rp-rounds" id="replayCard"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 模态：设置（顶栏「⚙ 设置」）—— 所有设置项都收在这里
+       · 顶栏原有：机器人难度 / 对家
+       · 右栏原有：每轮展示 / 定主思考 / 发牌牌风 / 组内顺序
+       · 手牌工具栏原有：托管间隔 / 托管策略
+       id 一个没变 → JS 接线、持久化、校验逻辑**零改动** -->
+  <div class="modal hidden" id="modalSettings">
+    <div class="modal-card">
+      <div class="modal-head"><h2>设置</h2><button class="close" data-close="modalSettings">×</button></div>
+      <div class="modal-body">
+        <div class="settings-card">
+          <div class="score-title">对局</div>
+
+          <label class="ctl-row">
+            <span>机器人难度</span>
+            <select id="difficulty" title="影响机器人定主、出牌与抠底的判断力">
+              <option value="easy">简单</option>
+              <option value="medium" selected>中等</option>
+              <option value="hard">困难</option>
+            </select>
+          </label>
+
+          <label class="ctl-row" id="ctlPartner">
+            <span>对家</span>
+            <select id="partnerBot">
+              <option value="bot" selected>机器人搭档</option>
+              <option value="human">双人同屏</option>
+            </select>
+          </label>
+
+          <label class="ctl-row" id="ctlTrick">
+            <span>每轮展示</span>
+            <input type="number" id="trickDelay" min="0" max="10000" step="250" value="2000" />
+            <span class="unit">毫秒</span>
+          </label>
+          <div class="settings-tip" id="tipTrick">全部出完牌后，先展示本轮出牌再进入下一轮。</div>
+
+          <label class="ctl-row" id="ctlThink">
+            <span>定主思考</span>
+            <input type="number" id="declareThink" min="0" max="60000" step="1000" value="15000" />
+            <span class="unit">毫秒</span>
+          </label>
+          <div class="settings-tip" id="tipThink">每局<b>定主前</b>的思考阶段时长（默认 15 秒），倒计时结束才进入定主；填 <b>0</b> 可跳过。</div>
+
+          <label class="ctl-row">
+            <span>发牌牌风</span>
+            <select id="dealStyle" title="只改变四家手牌的分布，不偏袒任何一家">
+              <option value="balanced" selected>均衡（纯随机）</option>
+              <option value="tractor">拖拉机多</option>
+              <option value="points">分数集中</option>
+              <option value="trump">常主集中</option>
+              <option value="single">单牌为主</option>
+            </select>
+          </label>
+          <div class="settings-tip" id="dealStyleTip">与不启用牌风时完全一致：四家机会均等。</div>
+
+          <label class="ctl-row">
+            <span>组内顺序</span>
+            <select id="sortDir" title="每个分组内部，牌按从大到小还是从小到大排列">
+              <option value="desc" selected>从大到小</option>
+              <option value="asc">从小到大</option>
+            </select>
+          </label>
+          <div class="settings-tip">手牌固定分为 <b>常主组 → 花色主组 → 各花色辅牌组</b>；<b>用鼠标拖动手牌</b>即可调换组的先后，这里只决定<b>组内</b>牌的大小方向。</div>
+        </div>
+
+        <div class="settings-card">
+          <div class="score-title">自动托管</div>
+
+          <label class="ctl-row">
+            <span>出牌间隔</span>
+            <input type="number" id="autoInterval" min="200" max="10000" step="100" value="1200" title="托管时每隔多久出一张牌" />
+            <span class="unit">毫秒</span>
+          </label>
+
+          <label class="ctl-row">
+            <span>出牌策略</span>
+            <select id="autoStrategy" title="托管时使用的出牌策略"></select>
+          </label>
+          <div class="settings-tip">托管时按此间隔与策略自动出牌；随时可点「🤖 托管」接管回来。</div>
+        </div>
+      </div>
     </div>
   </div>
 

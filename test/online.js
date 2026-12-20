@@ -387,7 +387,7 @@ const DIRS = ['E', 'N', 'W', 'S'];
     /* ---- 本房人员：看客自己**和在座真人**都要看得到同一份名单 ---- */
     await waitUntil(() => !dA.getElementById('memberCard').hidden &&
       /老三/.test(dA.getElementById('memberList').textContent), 8000, 'A 看到本房人员');
-    ok(!dA.getElementById('memberCard').hidden, '**在座真人**左栏也有「👥 本房人员」卡片');
+    ok(!dA.getElementById('memberCard').hidden, '**在座真人**右栏也有「👥 本房人员」卡片');
     const memTxtA = dA.getElementById('memberList').textContent;
     ok(/老三/.test(memTxtA), 'A 看到的名单里有看客 C：' + memTxtA.trim());
     ok(/老三/.test(memTxtA) && /在线/.test(memTxtA),
@@ -404,7 +404,7 @@ const DIRS = ['E', 'N', 'W', 'S'];
       '两席机器人各自挂「🤖 机器人」徽章');
     ok(!specRowsA.some((r) => /小北/.test(r.textContent)),
       '坐在「西」的真人不会被误列成看客');
-    ok(!dC.getElementById('memberCard').hidden, '看客自己左栏也有本房人员卡片');
+    ok(!dC.getElementById('memberCard').hidden, '看客自己右栏也有本房人员卡片');
     const memTxtC = dC.getElementById('memberList').textContent;
     ok(/老三（你）/.test(memTxtC),
       'C 在名单里被标成自己：' + memTxtC.trim());
@@ -495,7 +495,7 @@ const DIRS = ['E', 'N', 'W', 'S'];
     ok(Array.isArray(GA.history[0].log) && GA.history[0].log.length > 0,
       '回顾记录含完整出牌日志，共 ' + (GA.history[0].log || []).length + ' 轮');
     const replayTxt = (dA.getElementById('replayCard') || {}).textContent || '';
-    ok(replayTxt.indexOf('第 1 局') !== -1, '侧栏「回顾」列出第 1 局');
+    ok(replayTxt.indexOf('第 1 局') !== -1, '统计弹窗「回顾」列出第 1 局');
 
     const recs = await api('GET', '/api/records?code=' + GA.netRoomCode);
     ok(recs.records && recs.records.length >= 1, 'HTTP /api/records 返回记录');
@@ -559,7 +559,7 @@ const DIRS = ['E', 'N', 'W', 'S'];
     ok(new Set(spFinal).size === spFinal.length, '反复进出后看客名单无重复：' + JSON.stringify(spFinal));
     ok(spFinal.length <= 2, '看客名单总人数 ' + spFinal.length + '（没有越攒越多）');
     ok(/老三/.test(dA.getElementById('memberList').textContent),
-      '左栏「本房人员」列出老三：' + dA.getElementById('memberList').textContent.trim());
+      '右栏「本房人员」列出老三：' + dA.getElementById('memberList').textContent.trim());
     const specRowsEnd = Array.from(dA.querySelectorAll('#memberList .mem-row'))
       .filter((r) => r.classList.contains('spec'));
     ok(specRowsEnd.length === 1 && /老三/.test(specRowsEnd[0].textContent),
