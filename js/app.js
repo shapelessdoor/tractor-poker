@@ -625,7 +625,9 @@
       if (!Net.online) return;
       var list = (json && json.records) || [];
       G.history = list;
-      sideSafe(renderReplayList);
+      // 「回顾 · 已结束的局」块已删 —— 历史只供「统计」弹窗的历史表使用，
+      // 弹窗开着就顺手刷新一次，否则下次打开 buildScoreModal 会重建
+      if ($('modalScore') && !$('modalScore').classList.contains('hidden')) buildScoreModal();
     }).catch(function () { /* 房间可能已关闭 */ });
   }
 
@@ -1050,12 +1052,20 @@
    *   ① layoutHands  —— 手牌自适应叠放（牌少露得多、牌多露得少）
    *   ② 字号三档     —— 顶栏「Aa」一键切换，localStorage 记住
    *   ③ 全屏切换     —— 顶栏「全屏」，浏览器不支持就整颗按钮藏起来
-   *   ④ 「⚙ 更多」   —— 手机上把低频设置按钮收起来，桌面端不受影响
+   *   ④ 「☰ 菜单」   —— 手机上把低频设置按钮收起来，桌面端不受影响
    *   ⑤ 触屏换组     —— 长按 400ms 拖动，替代桌面端的鼠标拖拽
    * ================================================================== */
 
-  var FONT_LABEL = { std: 'Aa 标准', large: 'Aa 大', xl: 'Aa 特大' };
+  /* 按钮文字只写进 .tb-tx —— 图标（.tb-ic 里的内联 SVG）在另一层，
+     直接写 button.textContent 会把图标一起冲掉。 */
+  var FONT_LABEL = { std: '标准', large: '大', xl: '特大' };
   var FONT_NAME = { std: '标准', large: '大', xl: '特大' };
+
+  function setBtnText(b, txt) {
+    if (!b) return;
+    var tx = b.querySelector ? b.querySelector('.tb-tx') : null;
+    if (tx) tx.textContent = txt; else b.textContent = txt;
+  }
 
   function applyFontTier(t) {
     if (t !== 'large' && t !== 'xl') t = 'std';
@@ -1064,8 +1074,7 @@
       document.body.classList.toggle('fs-large', t === 'large');
       document.body.classList.toggle('fs-xl', t === 'xl');
     }
-    var b = $('btnFontSize');
-    if (b) b.textContent = FONT_LABEL[t];
+    setBtnText($('btnFontSize'), FONT_LABEL[t]);
     layoutHands();          // 字号变了，手牌的行宽与列数要重算
   }
 
@@ -1195,8 +1204,9 @@
     if (!b) return;
     if (!fsSupported()) { b.hidden = true; return; }
     b.hidden = false;
-    // 不用 ⛶ 这类符号字：部分字体里没有对应字形，会渲染成一个空方块（豆腐块）
-    b.textContent = fsOn() ? '退出全屏' : '全屏';
+    // 不用 ⛶ 这类符号字：部分字体里没有对应字形，会渲染成一个空方块（豆腐块）。
+    // 文字只写 .tb-tx，图标（四角箭头 SVG）在 .tb-ic 里，别用整颗 textContent 冲掉它。
+    setBtnText(b, fsOn() ? '退出全屏' : '全屏');
     b.title = fsOn() ? '退出浏览器全屏' : '浏览器全屏显示，再点一次退出全屏';
     b.setAttribute('aria-pressed', fsOn() ? 'true' : 'false');
   }
@@ -1285,14 +1295,16 @@
       if (G.online) { $('partnerBot').value = G.partnerHuman ? 'human' : 'bot'; toast('在线模式：搭档由房间里的真人决定'); return; }
       G.partnerHuman = $('partnerBot').value === 'human'; persistSettings(); startGame();
     });
-    $('btnRestart').addEventListener('click', startGame);
+    // 「重新开始」按钮已从顶栏删掉（重开一局仍可从「本局结算 / 游戏结束」弹窗进入）
     $('btnRules').addEventListener('click', function () { buildRules(); openModal('modalRules'); });
     $('btnScore').addEventListener('click', function () { buildScoreModal(); openModal('modalScore'); });
     // 记牌 / 前几轮出牌：右栏那两颗（#btnCounter / #chipRecent）已随右栏清空删除，
     // 状态条上的同名药丸是**唯一**入口，打开的仍是原来那两个弹窗。
     $('chipCounter').addEventListener('click', function () { buildCounter(); openModal('modalCounter'); });
     $('chipRecentTop').addEventListener('click', function () { buildRecent(); openModal('modalRecent'); });
-    // 顶栏「⚙ 设置」：机器人难度 / 对家 / 每轮展示 / 定主思考 / 发牌牌风 / 组内顺序 /
+    // 状态条「得分」药丸：点开与左栏「本局得分」同款的明细弹窗
+    $('chipScore').addEventListener('click', function () { buildLiveScore(); openModal('modalLiveScore'); });
+    // 顶栏「设置」：机器人难度 / 对家 / 每轮展示 / 定主思考 / 发牌牌风 / 组内顺序 /
     // 托管间隔 / 托管策略 —— 所有设置项都收在这一个弹窗里（id 未变，下面的接线照旧生效）
     $('btnSettings').addEventListener('click', function () { openModal('modalSettings'); });
     $('btnReview').addEventListener('click', function () { if (G.currentRecord) openReplay(G.currentRecord); });
@@ -1437,8 +1449,9 @@
       var open = !!(tb && tb.classList.contains('open'));
       if (tb) tb.classList.toggle('open', !open);
       ctBtn.setAttribute('aria-expanded', open ? 'false' : 'true');
-      ctBtn.textContent = open ? '⚙ 更多' : '✕ 收起';
-      ctBtn.title = open ? '展开 / 收起其余设置按钮' : '收起设置按钮';
+      // 只改 .tb-tx：图标（☰ ↔ ✕）由 CSS 按 aria-expanded 切换，别冲掉
+      setBtnText(ctBtn, open ? '菜单' : '收起');
+      ctBtn.title = open ? '展开 / 收起顶栏按钮' : '收起顶栏按钮';
       layoutHands();      // 展开会改变顶栏高度 → 手牌可用宽度可能变
     });
 
@@ -2589,9 +2602,15 @@
     $('chipTrump').textContent = '主牌 ' + trumpTextShort();
     $('chipLevel').textContent = '级牌 ' + E.rankLabel(r.trumpRank);
     var zs = r.zhuangSeat();
+    /* 「待定」那条说明改挂 title：正文从 163px 压到 ~63px。
+       状态条在手机上本就顶着「两行」的硬上限（README 的 320×568 预算），
+       多一个字就多折一行 → 牌桌直接少 34px；新增的「得分」药丸要靠这 70~100px 才塞得进同一行。 */
     $('chipDefending').textContent = zs == null
-      ? '坐庄 · 待定（定主后产生）'
+      ? '坐庄 · 待定'
       : '坐庄 ' + (r.defendingTeam === myTeam() ? '我方' : '对方') + ' · ' + seatName(zs);
+    $('chipDefending').title = zs == null
+      ? '坐庄待定 —— 定主后才产生坐庄方'
+      : '本局坐庄：' + (r.defendingTeam === myTeam() ? '我方' : '对方') + ' · ' + seatName(zs);
     $('chipPhase').textContent = G.phaseName;
     var pc = $('playedCount'); if (pc) pc.textContent = G.memory.played.length;
     var rn = $('recentN'); if (rn) rn.textContent = G.recentTricks === 0 ? '全部' : G.recentTricks + ' 轮';
@@ -2608,6 +2627,13 @@
     // 状态条入口的 tooltip 跟着右栏一起刷新（同样只在元素存在时才动）
     var crT = $('chipRecentTop');
     if (crT && cr) crT.title = cr.title;
+    /* 「得分」药丸：显示双方当前比分 —— 只在元素存在时追加更新，
+       不动上面任何既有语句，renderStatus 的执行流不变。 */
+    var scA = $('scoreTopA'), scB = $('scoreTopB'), scP = $('chipScore');
+    var my = myTeam(), ptA = r.points[my], ptB = r.points[1 - my];
+    if (scA) scA.textContent = ptA;
+    if (scB) scB.textContent = ptB;
+    if (scP) scP.title = '我方 ' + ptA + ' : ' + ptB + ' 对方 —— 点开看本局得分明细';
     var turnEl = $('chipTurn');
     if (G.showingTrick) turnEl.textContent = '本轮出牌展示中…';
     else if (r.phase === 'playing') turnEl.textContent = '轮到：' + seatName(r.turn);
@@ -3107,7 +3133,7 @@
     if (!r) { el.innerHTML = ''; return; }
 
     var pending = r.phase === 'dealing' || r.phase === 'declaring';
-    var icon, tone, name, sub;
+    var icon, tone, name, sub, s = null;
 
     if (pending) {
       icon = iconSVG('star', { g: 'gold', stops: TONE_GOLD });
@@ -3120,7 +3146,7 @@
       name = '无主';
       sub = '主牌只有王 · 级牌' + E.rankLabel(r.trumpRank) + ' · 常主 2';
     } else {
-      var s = r.trumpSuit;
+      s = r.trumpSuit;
       var red = E.SUIT_COLOR[s] === 'red';
       icon = iconSVG(SUIT_ICON[s], { g: red ? 'red' : 'ink', stops: red ? TONE_RED : TONE_INK });
       tone = red ? 't-red' : 't-dark';
@@ -3150,10 +3176,37 @@
       '</span></div>' +
       '<div class="trump-sub">' + sub + '</div>' +
       '<div class="trump-who">' + who + '</div>' +
-      '<div class="trump-chips">' +
-      '<span class="tchip">王 恒为主</span>' +
-      '<span class="tchip">常主 2</span>' +
-      '</div>';
+      // 「定主用的牌」：把王大小 / 级数花色 / 2 花色 / 花色主 逐条写清楚，
+      // 顺序即主牌从大到小（对齐 engine.js 的 strength()）
+      '<div class="trump-chain">' + trumpChainHTML(r, pending, s) + '</div>';
+  }
+
+  // 定主用的牌（主牌梯队）：王大小 · 级数花色 · 2 花色 · 花色主
+  function trumpChainHTML(r, pending, s) {
+    var rank = E.rankLabel(r.trumpRank);
+    var SUITS = ['S', 'H', 'D', 'C'];
+    var others = function (suf) {
+      return SUITS.filter(function (x) { return x !== s; })
+        .map(function (x) { return E.SUIT_SYMBOL[x] + suf; }).join(' ');
+    };
+    var rows = [
+      ['王大小', '大王 > 小王 · 王 恒为主，任何一局都是最大的两张'],
+      ['级数花色', s
+        ? E.SUIT_SYMBOL[s] + rank + '（主花色级牌）&gt; ' + others(rank) + ' —— 四门花色的 ' + rank + ' 都是主'
+        : '四门花色的 ' + rank + ' 都是主' + (pending ? '，主花色待定主后分大小' : '且同大（无主局不分花色）')],
+      ['2 花色', '常主 2 —— ' + (s
+        ? E.SUIT_SYMBOL[s] + '2（主 2）&gt; ' + others('2') + '，四门花色的 2 全是主'
+        : '四门花色的 2 都是主' + (pending ? '，主 2 / 副 2 待定主后分大小' : '且同大（无主局不分大小）'))],
+      ['花色主', pending
+        ? '等待各家定主…'
+        : (s ? E.SUIT_SYMBOL[s] + ' 的所有牌都是主，压过其余三门的同级牌'
+             : '无主局没有花色主，主牌只有王 / 级牌 / 2')]
+    ];
+    var html = '<div class="tc-title">定主用的牌（主牌从大到小）</div>';
+    for (var i = 0; i < rows.length; i++) {
+      html += '<div class="tc-row"><b>' + rows[i][0] + '</b><span>' + rows[i][1] + '</span></div>';
+    }
+    return html;
   }
 
   // 分牌小牌（不带 data-card-id，避免与手牌选择器冲突）
@@ -3185,38 +3238,9 @@
     return scoreDetailHTML(r.points[team], (r.captured && r.captured[team]) || [], r.kittyMultiplier);
   }
 
-  // 侧栏「回顾」：所有已经结束的局，点开即可回看
-  function renderReplayList() {
-    var el = $('replayCard');
-    if (!el) return;
-    var hist = G.history || [];
-    var html = '<div class="score-title">回顾 · 已结束的局</div>';
-
-    if (!hist.length) {
-      html += '<div class="rp-empty">还没有已结束的局。<br/>结束后可回看<b>出牌 / 得分 / 扣牌</b>（含扣牌前后底牌）。</div>';
-    } else {
-      for (var i = hist.length - 1; i >= 0; i--) {
-        var rec = hist[i];
-        var win = rec.winnerTeam === 0 ? '我方' : '对方';
-        html += '<button type="button" class="rp-round" data-replay="' + i + '">' +
-          '<span class="rr-no">第 ' + rec.round + ' 局</span>' +
-          '<span class="rr-score">我方 ' + rec.points[0] + ' : ' + rec.points[1] + ' 对方</span>' +
-          '<span class="rr-tag">' + win + ' +' + rec.advance + '</span>' +
-          '<span class="rr-go">回顾</span>' +
-          '</button>';
-      }
-      html += '<div class="score-sub">共 ' + hist.length + ' 局 · 累计胜局 我方 ' +
-        G.stats.teamWins[0] + ' : ' + G.stats.teamWins[1] + ' 对方</div>';
-    }
-    el.innerHTML = html;
-
-    el.querySelectorAll('[data-replay]').forEach(function (b) {
-      b.addEventListener('click', function () {
-        var i = Number(b.getAttribute('data-replay'));
-        if (G.history[i]) openReplay(G.history[i]);
-      });
-    });
-  }
+  // 「回顾 · 已结束的局」块已删（统计弹窗里的 #replayCard 元素一并移除）。
+  // 逐局回顾仍可从**统计弹窗每行的「回顾」按钮**（[data-review] → openReplay）进入，
+  // 以及结算 / 游戏结束弹窗的「回顾本局」按钮 —— 功能一个不少。
 
   /*
    * 侧栏是**纯展示**。任何一块出错都只能让那一块空白，
@@ -3225,6 +3249,27 @@
    */
   function sideSafe(fn) {
     try { fn(); } catch (e) { if (window.console && console.warn) console.warn('[侧栏渲染]', e); }
+  }
+
+  // 状态条「得分」药丸点开的弹窗：结构复刻左栏 .score-card，但**不带 id**
+  // （#scoreA / #scoreCardsA 等 id 只属于左栏，重复 id 会让 $() 取错元素）
+  function buildLiveScore() {
+    var body = $('liveScoreBody');
+    if (!body) return;
+    var r = G.round;
+    if (!r) { body.innerHTML = '<div class="score-card"><div class="sc-empty">牌局尚未开始</div></div>'; return; }
+    var sub = '目标：对方 < 80 分' +
+      (r.kittyFaceDown ? ' · 底牌暗置（' + r.kittyPoints + ' 分不入局）'
+        : (r.kittyPoints ? ' · 底牌 +' + r.kittyPoints : ''));
+    body.innerHTML =
+      '<div class="score-card">' +
+      '<div class="score-title">本局得分</div>' +
+      '<div class="score-row"><span class="team team-a">我方</span><b>' + r.points[myTeam()] + '</b></div>' +
+      '<div class="score-cards">' + scoreCardsHTML(myTeam()) + '</div>' +
+      '<div class="score-row"><span class="team team-b">对方</span><b>' + r.points[1 - myTeam()] + '</b></div>' +
+      '<div class="score-cards">' + scoreCardsHTML(1 - myTeam()) + '</div>' +
+      '<div class="score-sub">' + sub + '</div>' +
+      '</div>';
   }
 
   function renderSidePanel() {
@@ -3241,7 +3286,6 @@
     sideSafe(function () { $('scoreCardsA').innerHTML = scoreCardsHTML(myTeam()); });
     sideSafe(function () { $('scoreCardsB').innerHTML = scoreCardsHTML(1 - myTeam()); });
     sideSafe(renderTrumpCard);
-    sideSafe(renderReplayList);
     sideSafe(function () {
       var cs = $('counterSub');
       if (cs) cs.textContent = '已出 ' + G.memory.played.length + ' / 108 张';

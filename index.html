@@ -13,31 +13,53 @@
     <div class="brand">
       <span class="logo">🃏</span>
       <span class="title">双升扑克</span>
-      <span class="subtitle">4 人两队 · 双扣</span>
     </div>
 
+    <!-- 顶栏按钮：**字号 → 全屏 → 规则 → 统计 → 设置 → 联网**（「重新开始」已去掉）
+         · 宽屏（≥1024px）：表意图标 + 文字，且**不**显示「菜单」按钮
+         · 中等像素（761~1023px）：只留图标（.tb-tx 视觉隐藏，读屏仍读得到）
+         · 低像素（≤760px）：整组收进「☰ 菜单」（#btnControls），一颗不漏
+         图标一律内联 SVG —— 不用 ⛶/☰ 这类符号字，避免在缺字形的字体里渲染成豆腐块 -->
     <div class="controls" id="controls">
-      <!-- 常驻操作：字号档位（老年玩家常用）、全屏与**设置** —— 手机上也**不**收进「更多」 -->
-      <span class="top-actions">
-        <button id="btnFontSize" class="btn btn-ghost" title="切换字号：标准 / 大 / 特大。看不清就点一下，会记住你的选择">Aa 标准</button>
-        <button id="btnFullscreen" class="btn btn-ghost" title="浏览器全屏显示，再点一次退出全屏">全屏</button>
-        <!-- 「设置」：原来散在顶栏（机器人难度 / 对家）与右栏（每轮展示 / 定主思考 /
-             发牌牌风 / 组内顺序）+ 手牌工具栏（托管间隔 / 策略）的**所有设置**都并进这一个弹窗。
-             放在常驻区 → 手机上不折叠，任何时候都点得到（顶栏也不被弹窗遮住）。 -->
-        <button id="btnSettings" class="btn btn-ghost"
-                title="所有设置：机器人难度 / 对家 / 每轮展示 / 定主思考 / 发牌牌风 / 组内顺序 / 托管间隔与策略">⚙ 设置</button>
-      </span>
-
-      <!-- 低频操作：手机上收进「⚙ 更多」；桌面端 display:contents 直接摊平，和从前一模一样 -->
       <span class="ctl-more" id="ctlMore">
-        <button id="btnRestart" class="btn btn-ghost" title="重新开始一局">重新开始</button>
-        <button id="btnRules" class="btn btn-ghost" title="游戏规则">规则</button>
-        <button id="btnScore" class="btn btn-ghost" title="得分统计">统计</button>
-        <button id="btnOnline" class="btn btn-ghost" title="开一个房间，和朋友联网打双升（吉庆房间名开桌，真人 / 机器人都行）">🌐 在线多人</button>
+        <button id="btnFontSize" class="btn btn-ghost tb-btn" title="切换字号：标准 / 大 / 特大。看不清就点一下，会记住你的选择">
+          <span class="tb-ic" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M1 13.5 4 3.5 7 13.5"/><path d="M2 10.8h4"/><path d="M9.8 13.5 11.5 8 13.2 13.5"/><path d="M10.3 11.8h2.4"/></svg></span>
+          <span class="tb-tx">标准</span>
+        </button>
+        <button id="btnFullscreen" class="btn btn-ghost tb-btn" title="浏览器全屏显示，再点一次退出全屏">
+          <span class="tb-ic" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6 2H2v4"/><path d="M10 2h4v4"/><path d="M14 10v4h-4"/><path d="M6 14H2v-4"/></svg></span>
+          <span class="tb-tx">全屏</span>
+        </button>
+        <button id="btnRules" class="btn btn-ghost tb-btn" title="游戏规则">
+          <span class="tb-ic" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 4.4C7 3.6 5.6 3.2 3.4 3.2v8.4c2.2 0 3.6.4 4.6 1.2"/><path d="M8 4.4c1-.8 2.4-1.2 4.6-1.2v8.4c-2.2 0-3.6.4-4.6 1.2"/><path d="M8 4.4v8.4"/></svg></span>
+          <span class="tb-tx">规则</span>
+        </button>
+        <button id="btnScore" class="btn btn-ghost tb-btn" title="得分统计">
+          <span class="tb-ic" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M2 13.5h12"/><path d="M4.5 13.5V9.5"/><path d="M7.5 13.5V4.5"/><path d="M10.5 13.5V7.5"/></svg></span>
+          <span class="tb-tx">统计</span>
+        </button>
+        <!-- 「设置」：原来散在顶栏（机器人难度 / 对家）与右栏（每轮展示 / 定主思考 /
+             发牌牌风 / 组内顺序）+ 手牌工具栏（托管间隔 / 策略）的**所有设置**都并进这一个弹窗。 -->
+        <button id="btnSettings" class="btn btn-ghost tb-btn"
+                title="所有设置：机器人难度 / 对家 / 每轮展示 / 定主思考 / 发牌牌风 / 组内顺序 / 托管间隔与策略">
+          <span class="tb-ic" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M2.5 5.5h1.4"/><path d="M8.1 5.5h5.4"/><circle cx="6" cy="5.5" r="1.9"/><path d="M2.5 10.5h5.9"/><path d="M12.6 10.5h1.4"/><circle cx="10.5" cy="10.5" r="1.9"/></svg></span>
+          <span class="tb-tx">设置</span>
+        </button>
+        <button id="btnOnline" class="btn btn-ghost tb-btn" title="开一个房间，和朋友联网打双升（吉庆房间名开桌，真人 / 机器人都行）">
+          <span class="tb-ic" aria-hidden="true"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M2 8h12"/><ellipse cx="8" cy="8" rx="3" ry="6"/></svg></span>
+          <span class="tb-tx">联网</span>
+        </button>
       </span>
 
+      <!-- 低像素（≤760px）才出现：把上面 6 颗按钮整组收进来。开合换图标 ☰ ↔ ✕ -->
       <button id="btnControls" class="btn btn-ghost controls-toggle" aria-expanded="false"
-              aria-controls="ctlMore" title="展开 / 收起其余设置按钮">⚙ 更多</button>
+              aria-controls="ctlMore" title="展开 / 收起其余设置按钮">
+        <span class="tb-ic" aria-hidden="true">
+          <svg class="ic-menu" viewBox="0 0 16 16"><path d="M2.5 4.5h11"/><path d="M2.5 8h11"/><path d="M2.5 11.5h11"/></svg>
+          <svg class="ic-close" viewBox="0 0 16 16"><path d="M4 4l8 8"/><path d="M12 4l-8 8"/></svg>
+        </span>
+        <span class="tb-tx">菜单</span>
+      </button>
     </div>
   </header>
 
@@ -61,6 +83,11 @@
             title="查看前面几轮各方的出牌情况（默认 2 轮，可在弹窗里改）"><span
             class="chip-txt">前几轮出牌<b id="recentNTop"> · 2 轮</b></span><span
             class="chip-short">⏱</span></button>
+    <!-- 「得分」药丸：紧跟在「前几轮出牌」后面，一眼看到当前比分。
+         点开 #modalLiveScore —— 与左栏「本局得分」同款的明细弹窗。
+         正文自己写死「得分 A : B」，**不用** .chip-txt/.chip-short：≤360px 也整段保留。 -->
+    <button class="chip chip-btn" id="chipScore"
+            title="双方当前得分，点开看本局得分明细">得分 <b id="scoreTopA">0</b> : <b id="scoreTopB">0</b></button>
   </div>
 
   <!-- 主体：左（状态）· 中（牌桌）· 右（本房人员） -->
@@ -121,7 +148,7 @@
     </section>
 
     <!-- ============ 右栏：本房人员（原「设置 + 回顾 + 记牌」已全部清空）
-         · 设置 → 顶栏「⚙ 设置」弹窗
+         · 设置 → 顶栏「设置」弹窗
          · 记牌 / 前几轮出牌 → 状态条快捷药丸
          · 回顾 · 已结束的局 → 「统计」弹窗
          **只搬展示位置，功能逻辑一行未改**（所有 id 原样保留） ============ -->
@@ -145,7 +172,7 @@
 
         <span class="auto-tools">
           <button class="btn btn-ghost" id="btnAuto" title="自动托管：由程序按所选策略自动出牌">🤖 托管</button>
-          <!-- 托管的「间隔 / 策略」已并进顶栏「⚙ 设置」弹窗（id 不变，接线不动） -->
+          <!-- 托管的「间隔 / 策略」已并进顶栏「设置」弹窗（id 不变，接线不动） -->
         </span>
       </div>
     </div>
@@ -187,17 +214,26 @@
   <div class="modal hidden" id="modalScore">
     <div class="modal-card">
       <div class="modal-head"><h2>得分统计</h2><button class="close" data-close="modalScore">×</button></div>
-      <!-- #scoreBody 只是**一块内容区**（buildScoreModal 每次整块重写 innerHTML）；
-           回顾列表必须是它的**兄弟节点**，否则每次打开统计都会被清掉 -->
+      <!-- #scoreBody 是**一块内容区**（buildScoreModal 每次整块重写 innerHTML）。
+           原「回顾 · 已结束的局」块已删掉 —— 逐局回顾改由**统计表里每行的「回顾」按钮**
+           （[data-review] → openReplay）进入，功能一个不少。 -->
       <div class="modal-body">
         <div id="scoreBody"></div>
-        <!-- 回顾 · 已结束的局（原右栏那块，**只搬展示位置**：renderReplayList 照旧写 #replayCard） -->
-        <div class="replay-card"><div class="rp-rounds" id="replayCard"></div></div>
       </div>
     </div>
   </div>
 
-  <!-- 模态：设置（顶栏「⚙ 设置」）—— 所有设置项都收在这里
+  <!-- 模态：本局得分（状态条「得分」药丸点开）
+       内容由 buildLiveScore() 复刻左栏 .score-card 的结构，**不带 id**，
+       避免和左栏 #scoreA / #scoreCardsA … 撞成重复 id。 -->
+  <div class="modal hidden" id="modalLiveScore">
+    <div class="modal-card small">
+      <div class="modal-head"><h2>本局得分</h2><button class="close" data-close="modalLiveScore">×</button></div>
+      <div class="modal-body" id="liveScoreBody"></div>
+    </div>
+  </div>
+
+  <!-- 模态：设置（顶栏「设置」）—— 所有设置项都收在这里
        · 顶栏原有：机器人难度 / 对家
        · 右栏原有：每轮展示 / 定主思考 / 发牌牌风 / 组内顺序
        · 手牌工具栏原有：托管间隔 / 托管策略

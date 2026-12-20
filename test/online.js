@@ -4,7 +4,7 @@
  *   node test/online.js
  *
  * 覆盖：
- *   1. 顶栏「🌐 在线多人」→ 开桌 → 落座大厅的「东南西北」四方炫酷标注
+ *   1. 顶栏「联网」→ 开桌 → 落座大厅的「东南西北」四方炫酷标注
  *   2. 真人自选方位（转看客 → 自己换坐「西」）
  *   3. 坐「东」的玩家指定空位为机器人（二缺二：2 真人 + 2 机器人）
  *   4. 开局后的**转桌渲染**：自己的座位永远在下方，下一家永远在右
@@ -189,7 +189,7 @@ const DIRS = ['E', 'N', 'W', 'S'];
     await waitUntil(() => wA.ShuangShengApp && wA.ShuangShengApp.G.round, 10000, '页面 A 初始化');
     const GA = wA.ShuangShengApp.G;
 
-    ok(!!dA.getElementById('btnOnline'), '顶栏有「🌐 在线多人」按钮');
+    ok(!!dA.getElementById('btnOnline'), '顶栏有「联网」按钮');
     dA.getElementById('btnOnline').click();
     await waitUntil(() => !dA.getElementById('modalOnline').classList.contains('hidden'), 3000, '在线窗');
     ok(true, '点按钮弹出「开桌 / 加入」窗口');
@@ -494,8 +494,17 @@ const DIRS = ['E', 'N', 'W', 'S'];
     ok(GA.history.length >= 1, '客户端的回顾列表来自服务端，实际 ' + GA.history.length + ' 局');
     ok(Array.isArray(GA.history[0].log) && GA.history[0].log.length > 0,
       '回顾记录含完整出牌日志，共 ' + (GA.history[0].log || []).length + ' 轮');
-    const replayTxt = (dA.getElementById('replayCard') || {}).textContent || '';
-    ok(replayTxt.indexOf('第 1 局') !== -1, '统计弹窗「回顾」列出第 1 局');
+    // 「回顾 · 已结束的局」块已删 → 第 1 局改从「统计」弹窗的历史表里看
+    dA.getElementById('btnScore').click();
+    await sleep(60);
+    const scBody = dA.getElementById('scoreBody');
+    const scRows = scBody ? scBody.querySelectorAll('.score-table tbody tr') : [];
+    const scNo = scBody ? [...scBody.querySelectorAll('.score-table tbody tr td:first-child')]
+      .map((e) => e.textContent.trim()) : [];
+    ok(scRows.length >= 1 && scNo.indexOf('1') !== -1,
+      '统计弹窗历史表列出第 1 局，实际局号 ' + JSON.stringify(scNo));
+    const scClose = dA.querySelector('[data-close="modalScore"]');
+    if (scClose) scClose.click();
 
     const recs = await api('GET', '/api/records?code=' + GA.netRoomCode);
     ok(recs.records && recs.records.length >= 1, 'HTTP /api/records 返回记录');

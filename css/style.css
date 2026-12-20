@@ -71,14 +71,27 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .brand { display: flex; align-items: baseline; gap: 10px; }
 .brand .logo { font-size: 24px; }
 .brand .title { font-size: 19px; font-weight: 800; letter-spacing: 0.5px; }
-.brand .subtitle { font-size: 12px; color: var(--ink-soft); }
 
 .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 /* .ctl-more：桌面端 display:contents 把自己「摊平」，子项直接成为 .controls 的弹性项，
-   于是 HTML 里多包一层对布局零影响；手机端（见文末）才收成一整块。 */
+   于是 HTML 里多包一层对布局零影响；手机端（见文末）才收成一整块。
+   顶栏 6 颗按钮（字号 / 全屏 / 规则 / 统计 / 设置 / 联网）全在这一层里 —— 低像素时整组收进「菜单」。 */
 .ctl-more { display: contents; }
-.top-actions { display: inline-flex; align-items: center; gap: 6px; }
-/* 「⚙ 更多」只在手机上出现（见文末媒体查询） */
+/* 顶栏按钮：图标（.tb-ic 里的内联 SVG）+ 文字（.tb-tx）。
+   图标一律内联 SVG：不用 ⛶ / ☰ 这类符号字，避免缺字形的字体渲染成豆腐块。 */
+.tb-btn { position: relative; display: inline-flex; align-items: center; gap: 6px; }
+.tb-ic { display: inline-flex; align-items: center; flex: 0 0 auto; }
+.tb-ic svg {
+  width: 15px; height: 15px; display: block;
+  fill: none; stroke: currentColor; stroke-width: 1.5;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.tb-tx { white-space: nowrap; }
+/* 「菜单」按钮开合时换图标：☰ ↔ ✕（由 aria-expanded 驱动，JS 不用碰 SVG） */
+.controls-toggle .ic-close { display: none; }
+.controls-toggle[aria-expanded="true"] .ic-menu { display: none; }
+.controls-toggle[aria-expanded="true"] .ic-close { display: block; }
+/* 「☰ 菜单」只在低像素出现（见文末媒体查询） */
 .controls-toggle { display: none; }
 .ctl { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-soft); }
 .ctl select, .ctl input {
@@ -259,7 +272,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .hand-tools .btn { padding: 5px 10px; font-size: 12px; }
 
 /* 自动托管 —— 手牌工具栏里只剩「🤖 托管」这一颗按钮；
-   它的「间隔 / 策略」两个控件已搬进顶栏「⚙ 设置」弹窗（.auto-tools .ctl 随之清空，规则一并移除） */
+   它的「间隔 / 策略」两个控件已搬进顶栏「设置」弹窗（.auto-tools .ctl 随之清空，规则一并移除） */
 .auto-tools {
   display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 4px 9px; background: var(--bg-2); border: 1px solid var(--line);
@@ -432,7 +445,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
  * 关掉收缩 → 各卡保持自然高度，超出的部分交给面板自己的 overflow-y 滚动。
  * （窄屏/矮屏里 .side-panel 是 grid，flex-shrink 不参与，那档本来就 overflow:visible。） */
 .side-panel > * { flex-shrink: 0; }
-.score-card, .trump-card, .replay-card, .settings-card, .counter-card {
+.score-card, .trump-card, .settings-card, .counter-card {
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
   box-shadow: var(--shadow); padding: 10px 12px; font-size: 12px;
 }
@@ -486,41 +499,25 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   font-size: 11.5px; font-weight: 600; color: var(--ink); margin-top: 5px;
 }
 .trump-who .big-ic.mini-ic { width: 14px; height: 14px; flex: 0 0 auto; }
-.trump-chips { position: relative; display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
-.tchip {
-  font-size: 10.5px; padding: 2px 7px; border-radius: 999px;
-  background: rgba(245,158,11,.14); border: 1px solid rgba(245,158,11,.4);
-  color: #92400e; font-weight: 600;
+/* 「定主用的牌」：王大小 / 级数花色 / 2 花色 / 花色主 逐行写清楚，
+   顺序即主牌从大到小（对齐 engine.js 的 strength()） */
+.trump-chain {
+  position: relative; margin-top: 8px;
+  border-top: 1px dashed var(--line); padding-top: 6px;
 }
+.tc-title { font-size: 0.92em; font-weight: 700; color: var(--ink-soft); margin-bottom: 4px; }
+/* 用 em 而不是写死 px → 跟着 .trump-card 走，字号三档（fs-large / fs-xl）一起放大 */
+.tc-row { display: flex; gap: 6px; align-items: baseline; font-size: 0.96em; line-height: 1.55; }
+.tc-row b { flex: 0 0 auto; min-width: 46px; font-weight: 700; color: var(--ink); }
+.tc-row span { min-width: 0; color: var(--ink-soft); }
 
-/* --- 回顾：已结束的局 --- */
-.replay-card .rp-empty { color: var(--ink-soft); font-size: 11px; line-height: 1.7; }
-.rp-round {
-  display: grid; width: 100%; text-align: left; cursor: pointer;
-  grid-template-columns: 1fr auto;
-  grid-template-areas: "no go" "score go" "tag go";
-  gap: 1px 6px;
-  background: var(--bg-2); border: 1px solid var(--line); border-radius: 9px;
-  padding: 6px 8px; margin-bottom: 5px; font-family: inherit; font-size: 11.5px;
-  color: var(--ink); transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
-}
-.rp-round:hover { border-color: var(--brand); box-shadow: var(--shadow-sm); transform: translateX(2px); }
-.rp-round .rr-no { grid-area: no; font-weight: 700; }
-.rp-round .rr-score { grid-area: score; color: var(--ink-soft); }
-.rp-round .rr-tag {
-  grid-area: tag; justify-self: start; font-size: 10.5px; font-weight: 700;
-  background: rgba(37,99,235,.12); color: var(--team-a); border-radius: 5px; padding: 1px 5px;
-}
-.rp-round .rr-go {
-  grid-area: go; align-self: center; font-size: 10.5px; font-weight: 700;
-  color: var(--brand); border: 1px solid currentColor; border-radius: 5px; padding: 2px 7px;
-}
 /* 「记牌 / 前几轮出牌」原来的右栏入口（.recent-btn 蓝框样式）已随右栏清空删除 ——
    两处功能都改由**状态条**的同款药丸 #chipCounter / #chipRecentTop 承接。
-   （原样式块就地移除，避免留下指向不存在 DOM 的死规则。） */
-.rp-rounds { position: relative; }
+   「回顾 · 已结束的局」块也已删（#replayCard 元素，连同 .replay-card /
+   .rp-rounds / .rp-round / .rr-* / .rp-empty 样式一并移除），
+   逐局回顾改走**统计弹窗每行的「回顾」按钮**（[data-review] → openReplay）。 */
 
-/* .settings-card 现在**只**出现在顶栏「⚙ 设置」弹窗里（右栏已清空）。
+/* .settings-card 现在**只**出现在顶栏「设置」弹窗里（右栏已清空）。
    侧栏时代受栏宽限制把字号写死成 12px；进弹窗后改从容器继承 →
    容器字号一抬（下面的 .modal .settings-card）或切字号三档，控件一起跟着变大。 */
 .settings-card .ctl-row { display: flex; align-items: center; gap: 6px; font-size: inherit; color: var(--ink-soft); margin: 4px 0; }
@@ -537,9 +534,12 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .modal .settings-card { font-size: 14px; }
 /* 说明文字按 em 跟随容器 → 三档字号下一起缩放，不会卡在 11px */
 .modal .settings-tip { font-size: 0.85em; }
-/* 统计弹窗里的「回顾 · 已结束的局」（原右栏那块）同样对齐弹窗正文 */
-.modal .replay-card { font-size: 14px; }
-.modal .rp-round { font-size: 12.5px; }
+/* 状态条「得分」药丸点开的 #modalLiveScore：正文里的 .score-card 从弹窗正文的 14px 起步，
+   与左栏 12px 的侧栏版区分开（结构由 buildLiveScore() 复刻，不带 id）。
+   用 .modal 作用域（0,2,0）而非 #id —— 特异性要**低于** body.fs-large/xl 的 (0,2,1)，
+   这样字号三档照样能把这份明细一起放大。 */
+.modal .score-card { font-size: 14px; padding: 0; border: 0; box-shadow: none; background: transparent; }
+.modal .score-row b { font-size: 20px; }
 
 /* ---------------- Modal ---------------- */
 .modal {
@@ -555,7 +555,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
      88vh 会撑破容器 → 取两者较小值，卡片永远不出弹窗框。 */
   width: min(560px, 100%); max-height: min(88vh, 100%); display: flex; flex-direction: column; overflow: hidden;
 }
-/* 设置弹窗叠在其它弹窗之上（顶栏点「⚙ 设置」时，底下可能还开着规则/统计），
+/* 设置弹窗叠在其它弹窗之上（顶栏点「设置」时，底下可能还开着规则/统计），
    但仍低于 .topbar(60) —— 顶栏始终在最上层。 */
 #modalSettings { z-index: 55; }
 .modal-card.small { width: min(420px, 100%); }
@@ -999,7 +999,6 @@ body.spec-mode .hand-dock { max-height: 62vh; overflow-y: auto; }
 /* ---------------- 在线模式的开关与局部隐藏 ---------------- */
 .spec-panel[hidden] { display: none; }                 /* .spec-panel 是 flex，会盖掉 [hidden] */
 #specHands { display: flex; flex-direction: column; gap: 8px; }
-body.online-mode #btnRestart,
 body.online-mode #ctlPartner,
 body.online-mode #ctlTrick, body.online-mode #tipTrick,
 body.online-mode #ctlThink, body.online-mode #tipThink { display: none; }
@@ -1021,14 +1020,13 @@ body.online-mode .dir-badge { cursor: default; }
 @media (min-width: 1800px) {
   :root { --card-w: 62px; --card-h: 88px; }
   body { font-size: 14px; }
-  .score-card, .trump-card, .replay-card, .settings-card, .counter-card {
+  .score-card, .trump-card, .settings-card, .counter-card {
     font-size: 13px; padding: 12px 14px;
   }
   /* 名牌放大到 236px → 预留位也从 480 抬到 560（2×236 + 2×10 + 2×34），
      中央出牌区跟着放大到 560px，两边仍然留 34px 空隙 */
   .trick-area { width: clamp(340px, calc(var(--table-w) - 560px), 560px); height: clamp(230px, 46%, 360px); }
   .seat-info { max-width: 236px; }
-  .rp-round { font-size: 12.5px; }
 }
 
 /* ② 中等宽度 */
@@ -1064,7 +1062,6 @@ body.online-mode .dir-badge { cursor: default; }
   body { overflow: auto; height: auto; min-height: 100dvh; }
   :root { --card-w: 44px; --card-h: 63px; }
   .table { height: 52vh; min-height: 260px; }
-  .brand .subtitle { display: none; }
   .hand-dock { max-height: none; }
   #handRow0 .card, #handRow2 .card { width: 46px; height: 66px; }
   .card .rank { font-size: 13px; }
@@ -1091,7 +1088,7 @@ body.online-mode .dir-badge { cursor: default; }
   .pstrat { flex: 0 0 auto; }
 
   /* ⑤ 手牌工具栏里的托管控件：只剩一颗「🤖 托管」按钮，
-     间隔 / 策略已搬进顶栏「⚙ 设置」弹窗 → 只压内边距，不再需要拆行规则。 */
+     间隔 / 策略已搬进顶栏「设置」弹窗 → 只压内边距，不再需要拆行规则。 */
   .auto-tools { gap: 5px; padding: 3px 7px; flex-wrap: nowrap; }
 
   /* ⑦ 离线时 #chipRoom 没内容 → 不要留出一颗空药丸白占一行状态条 */
@@ -1118,12 +1115,26 @@ body.online-mode .dir-badge { cursor: default; }
  *   · 字号三档（body.fs-large / body.fs-xl，顶栏「Aa」一键切换并记住）。
  * ============================================================ */
 
-/* ---- 顶栏：低频按钮收进「⚙ 更多」，字号 / 全屏常驻 ---- */
+/* ---- 顶栏按钮三档响应式 ----
+ *  ≥1024px ：图标 + 文字，且**不**显示「菜单」按钮（宽屏不需要）
+ *  761~1023：只留图标 —— .tb-tx 用 clip 做视觉隐藏（读屏仍然读得到文字），
+ *             按钮压到只剩图标，保证 768×1024 这类平板不把顶栏折成两行
+ *  ≤760px  ：6 颗按钮整组收进「☰ 菜单」（见下面的 @media (max-width: 760px)） */
+@media (min-width: 761px) and (max-width: 1023px) {
+  .ctl-more .tb-tx {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }
+  .tb-btn { padding: 8px 9px; }
+}
+
+/* ---- 顶栏：6 颗按钮整组收进「☰ 菜单」（字号 / 全屏 / 规则 / 统计 / 设置 / 联网）---- */
 @media (max-width: 760px) {
   .controls { flex-wrap: nowrap; gap: 6px; }
   .controls-toggle { display: inline-flex; }
   .ctl-more { display: none; }
   .topbar.open .controls { flex-wrap: wrap; }
+  /* 展开后是一整块独立行，空间够 → 把文字放回来（比只剩图标好认） */
   .topbar.open .ctl-more {
     display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: 8px;
     padding-top: 6px; border-top: 1px dashed var(--line);
@@ -1137,7 +1148,7 @@ body.online-mode .dir-badge { cursor: default; }
 
 /* ---- 极窄屏（≤360px，如 320×568 的老机器）：顶栏压成一行，别让标题把按钮挤到第二行 ----
  * 第二行会让顶栏从 55px 变成 88px，直接吃掉 33px 的牌桌高度。 */
-/* 顶栏在 361~420px 这一档会因为多出的「⚙ 设置」折成两行（55→87px，牌桌白白少 32px）。
+/* 顶栏在 361~420px 这一档会因为多出的「设置」折成两行（55→87px，牌桌白白少 32px）。
    把「压紧顶栏」这组规则的适用宽度提到 420px —— 只压顶栏，不碰状态条。 */
 @media (max-width: 420px) {
   .topbar { padding: 6px; gap: 6px; }
@@ -1150,7 +1161,7 @@ body.online-mode .dir-badge { cursor: default; }
 
 @media (max-width: 360px) {
   /* 320~350px：「双升扑克」四个字会把顶栏挤成两行（55→83px，牌桌白少 28px）。
-     标题是纯装饰，让位给「⚙ 设置」这颗功能按钮 —— 只藏文字，保留 🃏 logo。 */
+     标题是纯装饰，让位给「设置」这颗功能按钮 —— 只藏文字，保留 🃏 logo。 */
   .brand .title { display: none; }
   /* 同一条原则用在状态条上：320×568 连「前几轮出牌」这 80px 都塞不进原来那行，
      整段正文让位（状态条 74→108px 会让牌桌少 34px，牌桌 178→144px，掉 19%）。
@@ -1304,8 +1315,6 @@ body.online-mode .dir-badge { cursor: default; }
   .modal .settings-card { font-size: 15px; }
   .modal .settings-card input,
   .modal .settings-card select { min-height: 44px; padding: 9px 10px; }
-  .modal .replay-card { font-size: 13px; }
-  .modal .rp-round { font-size: 13px; }
   .modal-head .close { min-width: 44px; min-height: 44px; }
   .modal-foot .btn { min-height: 46px; font-size: 16px; }
   .hand-tools .btn { min-height: 40px; }
@@ -1329,10 +1338,9 @@ body.fs-large .badge { font-size: 11.5px; }
 body.fs-large .card .rank { font-size: 19px; }
 body.fs-large .card .suit { font-size: 23px; }
 body.fs-large .score-card, body.fs-large .trump-card, body.fs-large .settings-card,
-body.fs-large .counter-card, body.fs-large .replay-card, body.fs-large .lobby-wait { font-size: 15px; }
+body.fs-large .counter-card, body.fs-large .lobby-wait { font-size: 15px; }
 body.fs-large .grp-hint, body.fs-large .my-info { font-size: 14px; }
 body.fs-large .modal-body { font-size: 16px; }
-body.fs-large .rp-round { font-size: 15px; }
 body.fs-large .center-msg, body.fs-large .trick-center-info { font-size: 15px; }
 
 body.fs-xl { font-size: 18px; }
@@ -1344,10 +1352,9 @@ body.fs-xl .badge { font-size: 13px; }
 body.fs-xl .card .rank { font-size: 22px; }
 body.fs-xl .card .suit { font-size: 26px; }
 body.fs-xl .score-card, body.fs-xl .trump-card, body.fs-xl .settings-card,
-body.fs-xl .counter-card, body.fs-xl .replay-card, body.fs-xl .lobby-wait { font-size: 17px; }
+body.fs-xl .counter-card, body.fs-xl .lobby-wait { font-size: 17px; }
 body.fs-xl .grp-hint, body.fs-xl .my-info { font-size: 15.5px; }
 body.fs-xl .modal-body { font-size: 18px; }
-body.fs-xl .rp-round { font-size: 16.5px; }
 body.fs-xl .center-msg, body.fs-xl .trick-center-info { font-size: 16.5px; }
 
 /* 王牌的「大王 / 小王」两个汉字比普通点数宽得多，字号档位一上去就会撑破牌面，

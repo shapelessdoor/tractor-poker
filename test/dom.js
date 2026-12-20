@@ -34,8 +34,9 @@ const css = fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8');
  '.recent-tools', '.recent-label', '.recent-tip',
  '.trump-card', '.trump-main', '.trump-icon', '.big-ic',
  '.score-cards', '.sc-list', '.sc-cap',
- '.replay-card', '.rp-round', '.replay-score',
- '.rp-order', '.trick-order',
+ '.trump-chain', '.tc-title', '.tc-row',
+ '.replay-score', '.rp-order', '.trick-order',
+ '.tb-btn', '.tb-ic', '.tb-tx',
  '.side-left', '.side-right', '.bot-tag',
  '.decl-score', '.decl-score-num', '.decl-score-bar', '.decl-score-tag',
  '.think-num',
@@ -46,6 +47,11 @@ const css = fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8');
  '.play-eval', '.pev-head', '.pev-mem', '.pev-list',
  '.pstrat', '.pstrat.best', '.pstrat.on', '.pstrat .prec'].forEach((sel) => {
   ok(css.indexOf(sel) !== -1, 'style.css 含 ' + sel);
+});
+
+/* 已删的死样式必须**真的**从 style.css 里消失（不然是「留着指向不存在 DOM 的死规则」） */
+['.trump-chips', '.tchip'].forEach((sel) => {
+  ok(css.indexOf(sel) === -1, 'style.css 已移除死规则 ' + sel);
 });
 
 /* ---------- 三栏布局 / 响应式 / 看客展开 / 回顾两行 —— 静态 CSS 契约 ---------- */
@@ -251,7 +257,7 @@ function groupSnapshot(doc) {
 
   // —— 发牌牌风设置 ——
   const dsSel = $('dealStyle');
-  ok(!!dsSel, '顶栏「⚙ 设置」弹窗里有 #dealStyle 下拉');
+  ok(!!dsSel, '顶栏「设置」弹窗里有 #dealStyle 下拉');
   ok(!!dsSel && !!$('modalSettings') && !!$('modalSettings').contains(dsSel),
     '#dealStyle 确实挂在 #modalSettings 里（不再是右栏）');
   const dsOpts = dsSel ? [...dsSel.options].map((o) => o.value) : [];
@@ -308,7 +314,7 @@ function groupSnapshot(doc) {
   const DEFAULT_GROUPS = ['const', 'main', 'C', 'D', 'S', 'H'];
   const sdSel = $('sortDir');
   ok(!$('sortMode'), '旧的 #sortMode（4 种理牌方式）已移除');
-  ok(!!sdSel, '顶栏「⚙ 设置」弹窗里有 #sortDir（组内顺序）下拉');
+  ok(!!sdSel, '顶栏「设置」弹窗里有 #sortDir（组内顺序）下拉');
   ok(!!sdSel && !!$('modalSettings') && !!$('modalSettings').contains(sdSel),
     '#sortDir 确实挂在 #modalSettings 里（不再是右栏）');
   const sdOpts = sdSel ? [...sdSel.options].map((o) => o.value) : [];
@@ -511,11 +517,11 @@ function groupSnapshot(doc) {
   section('侧栏改造：删出完顺序 / 回顾空态 / 定主大图标');
   ok(!$('orderCard'), '侧栏「出完顺序」展示块已删除（#orderCard 不存在）');
   ok(!$('sidePanel').textContent.includes('出完顺序'), '侧栏不再出现「出完顺序」字样');
-  ok(!!$('replayCard'), '统计弹窗里有「回顾」展示块 #replayCard');
-  ok(!!$('replayCard') && !!$('modalScore') && !!$('modalScore').contains($('replayCard')),
-    '#replayCard 挂在 #modalScore 里（不再是右栏）');
-  ok(/还没有已结束的局/.test(($('replayCard') || {}).textContent || ''),
-    '尚无已结束的局时回顾块显示空态提示');
+  ok(!$('replayCard'), '「回顾 · 已结束的局」块已删（#replayCard 元素不存在）');
+  ok(!$('modalScore').querySelector('.replay-card, .rp-rounds, .rp-round'),
+    '统计弹窗里也不再有回顾块（逐局回顾改走每行的「回顾」按钮 [data-review]）');
+  ok(!$('sidePanel').textContent.includes('回顾'),
+    '右栏（已清空）不出现「回顾」字样');
 
   const tcEl = $('trumpCard');
   ok(!!tcEl, '左栏有「当前定主」展示块 #trumpCard');
@@ -529,6 +535,17 @@ function groupSnapshot(doc) {
     ok(!/<img|src=|https?:/i.test(tcEl.innerHTML), '定主块不引用外部图片/网络资源（离线可用）');
     ok(/级牌/.test(tTxt), '定主块显示级牌');
     ok(/王 恒为主/.test(tTxt) && /常主 2/.test(tTxt), '定主块标注主牌梯队：王恒为主 / 常主2');
+    /* 「当前定主」要**写清楚定主用的牌**：王大小 / 级数花色 / 2 花色 / 花色主 */
+    const chain = tcEl.querySelector('.trump-chain');
+    ok(!!chain, '定主块有「定主用的牌」梯队 .trump-chain');
+    ok(/定主用的牌/.test(tTxt), '梯队标题写明「定主用的牌」');
+    const chainKeys = chain ? [...chain.querySelectorAll('.tc-row b')].map((e) => e.textContent.trim()) : [];
+    ['王大小', '级数花色', '2 花色', '花色主'].forEach((k) => {
+      ok(chainKeys.indexOf(k) !== -1, '梯队逐条写清「' + k + '」，实际 ' + JSON.stringify(chainKeys));
+    });
+    const chainTxt = chain ? chain.textContent : '';
+    ok(/大王\s*>\s*小王/.test(chainTxt), '写明王大小：大王 > 小王');
+    ok(/四门花色|其余三门/.test(chainTxt), '写明 2 花色 / 级数花色的其余花色关系');
     const nm = ((tcEl.querySelector('.trump-name') || {}).textContent || '').trim();
     ok(/^(定主中|无主|(黑桃|红桃|方块|梅花)主)$/.test(nm), '主名合法：「' + nm + '」');
     ok(!!tcEl.querySelector('.trump-rank b'), '定主块有级牌徽章');
@@ -554,23 +571,62 @@ function groupSnapshot(doc) {
     '本局得分挂在左栏');
 
   /* ---------- 右栏清空：**只搬展示位置，功能逻辑一行未改** ----------
-     设置 → 顶栏「⚙ 设置」弹窗；记牌 / 前几轮出牌 → 状态条药丸；
-     回顾 · 已结束的局 → 「统计」弹窗。所有 id 原样保留，JS 接线不动。 */
+     设置 → 顶栏「设置」弹窗；记牌 / 前几轮出牌 → 状态条药丸；
+     「回顾 · 已结束的局」块已**整个删除**（逐局回顾改走统计表每行的「回顾」按钮）。 */
   ok(!cols[2].querySelector('.settings-card, .replay-card, #btnCounter, #chipRecent, #replayCard'),
     '右栏已无设置块 / 回顾块 / 记牌 / 前几轮出牌 / 回顾列表');
   ok(!$('btnCounter') && !$('chipRecent') && !$('counterSub') && !$('recentN'),
     '右栏旧元素 #btnCounter / #chipRecent / #counterSub / #recentN 已删除');
   ok(!!$('modalSettings') && !!$('modalSettings').querySelector('.settings-card'),
-    '设置块搬进顶栏「⚙ 设置」弹窗 #modalSettings');
+    '设置块搬进顶栏「设置」弹窗 #modalSettings');
   ['difficulty', 'partnerBot', 'trickDelay', 'declareThink', 'dealStyle', 'sortDir',
     'autoInterval', 'autoStrategy'].forEach((id) => {
     ok(!!$('modalSettings') && !!$('modalSettings').querySelector('#' + id),
       '设置弹窗里有 #' + id);
   });
   ok(!!$('btnSettings') && !!doc.querySelector('.topbar').contains($('btnSettings')),
-    '顶栏有「⚙ 设置」入口按钮');
-  ok(!!$('modalScore') && !!$('modalScore').querySelector('#replayCard'),
-    '「回顾 · 已结束的局」搬进「统计」弹窗 #modalScore');
+    '顶栏有「设置」入口按钮');
+  ok(!!$('modalScore') && !$('modalScore').querySelector('#replayCard, .replay-card'),
+    '「回顾 · 已结束的局」块已从「统计」弹窗删除');
+
+  /* ---- 顶栏重排：字号 → 全屏 → 规则 → 统计 → 设置 → 联网，各带表意图标 ---- */
+  const TB_ORDER = ['btnFontSize', 'btnFullscreen', 'btnRules', 'btnScore', 'btnSettings', 'btnOnline'];
+  const tbEl = doc.querySelector('.topbar');
+  ok(TB_ORDER.every((id) => !!$(id) && tbEl.contains($(id))), '顶栏 6 颗按钮都在 .topbar 里');
+  ok(!$('btnRestart'), '顶栏「重新开始」按钮已删除');
+  ok(!doc.querySelector('.brand .subtitle'), '顶栏左侧「4 人两队 · 双扣」已删除');
+  let tbOrdered = true;
+  for (let i = 1; i < TB_ORDER.length; i++) {
+    const pa = $(TB_ORDER[i - 1]), pb = $(TB_ORDER[i]);
+    if (!pa || !pb || (pa.compareDocumentPosition(pb) & 4) !== 4) { tbOrdered = false; break; }
+  }
+  ok(tbOrdered, '顶栏按钮顺序 = 字号 / 全屏 / 规则 / 统计 / 设置 / 联网');
+  TB_ORDER.forEach((id) => {
+    const b = $(id);
+    ok(!!b && !!b.querySelector('.tb-ic > svg'), id + ' 带表意图标 .tb-ic > svg');
+    const tx = b ? b.querySelector('.tb-tx') : null;
+    ok(!!tx && !!tx.textContent.trim(), id + ' 有文字层 .tb-tx：' + (tx ? tx.textContent.trim() : '无'));
+  });
+  ok(!!$('btnControls') && !!$('btnControls').querySelector('.tb-ic > svg.ic-menu') &&
+    !!$('btnControls').querySelector('.tb-ic > svg.ic-close'),
+    '低像素入口「菜单」按钮带 ☰ / ✕ 双图标');
+  const ctbTx = $('btnControls') ? (($('btnControls').querySelector('.tb-tx') || {}).textContent || '').trim() : '';
+  ok(['菜单', '收起'].indexOf(ctbTx) !== -1, '菜单按钮文字为「菜单 / 收起」，实际「' + ctbTx + '」');
+
+  /* ---- 状态条「得分」药丸 + 其弹窗 ---- */
+  ok(!!$('chipScore') && $('statusbar').contains($('chipScore')),
+    '状态条有「得分」药丸 #chipScore');
+  ok(!!$('chipScore') && !!$('chipRecentTop') &&
+    (($('chipRecentTop').compareDocumentPosition($('chipScore')) & 4) === 4),
+    '「得分」药丸紧跟在「前几轮出牌」后面');
+  ok(!!$('chipScore') && !!$('scoreTopA') && !!$('scoreTopB') &&
+    $('chipScore').contains($('scoreTopA')) && $('chipScore').contains($('scoreTopB')),
+    '「得分」药丸内含双方比分 #scoreTopA / #scoreTopB');
+  ok(!!$('modalLiveScore') && !!$('modalLiveScore').querySelector('#liveScoreBody'),
+    '「得分」药丸点开的 #modalLiveScore 存在');
+  ok(!!$('modalLiveScore') && !$('modalLiveScore').querySelector('#scoreA, #scoreCardsA, #scoreSub'),
+    '本局得分弹窗不带 id（避免与左栏重复 id）');
+
   ok(!!$('statusbar') && $('statusbar').contains($('chipRecentTop')),
     '状态条是「前几轮出牌」的入口（原右栏那颗已删）');
   /* 顺序：状态条里「前几轮出牌」必须**紧跟在「记牌」之后** ——
@@ -1175,23 +1231,23 @@ function groupSnapshot(doc) {
           ((c.querySelector('.suit') || {}).textContent || '')).join(' ') + ']');
     });
 
-    // 侧栏回顾：列出所有已经结束的局，点开可看出牌 / 得分 / 扣牌
-    const rc = $('replayCard');
-    ok(!!rc, '侧栏回顾块存在');
-    const rounds = rc ? [...rc.querySelectorAll('[data-replay]')] : [];
-    ok(rounds.length === 1, '第 1 局结束后回顾块列出 1 局，实际 ' + rounds.length);
-    const rct = rc ? rc.textContent : '';
-    ok(/回顾/.test(rct), '回顾块标题含「回顾」');
-    ok(/第 1 局/.test(rct), '回顧行写明「第 1 局」');
-    ok(/我方 \d+ : \d+ 对方/.test(rct), '回顧行含比分');
-    ok(/\+?\d/.test(rct) && /(我方|对方) \+/.test(rct), '回顧行含升级结果');
-    ok(/累计胜局/.test(rct), '回顾块保留累计胜局统计');
-    console.log('    回顧行：' + rct.replace(/\s+/g, ' ').trim().slice(0, 160));
+    // 「回顾 · 已结束的局」块已删 → 逐局回顾改由**统计弹窗每行的「回顾」按钮**进入
+    ok(!$('replayCard'), '回顾块已删：#replayCard 元素不存在');
+    $('btnScore').click();
+    await sleep(40);
+    ok(visible('modalScore'), '点顶栏「统计」打开得分统计弹窗');
+    const scRows = $('scoreBody') ? [...$('scoreBody').querySelectorAll('[data-review]')] : [];
+    ok(scRows.length === 1, '统计表列出 1 局，实际 ' + scRows.length);
+    const scTxt = ($('scoreBody') || {}).textContent || '';
+    const scNo = $('scoreBody') ? [...$('scoreBody').querySelectorAll('.score-table tbody tr td:first-child')]
+      .map((e) => e.textContent.trim()) : [];
+    ok(scNo.indexOf('1') !== -1, '统计表列出第 1 局，局号列 = ' + JSON.stringify(scNo));
+    console.log('    统计表：' + scTxt.replace(/\s+/g, ' ').trim().slice(0, 160));
 
-    if (rounds.length) {
-      rounds[0].click();
+    if (scRows.length) {
+      scRows[0].click();
       await sleep(40);
-      ok(visible('modalReplay'), '点侧栏回顧行打开回顾视图');
+      ok(visible('modalReplay'), '点统计表「回顾」打开回顾视图');
       const rb2 = ($('replayBody') || {}).textContent || '';
       ok(/分牌明细/.test(rb2), '回顾含「分牌明细」（得分情况）');
       ok(/第 1 轮/.test(rb2), '回顾含逐轮出牌（出牌情况）');
@@ -1199,9 +1255,12 @@ function groupSnapshot(doc) {
       ok(/升级/.test(rb2) && /最终比分/.test(rb2), '回顾含升级与最终比分');
       const rc2 = doc.querySelector('[data-close="modalReplay"]');
       if (rc2) { rc2.click(); await sleep(20); }
-      ok(!visible('modalReplay'), '侧栏打开的回顾视图可关闭');
+      ok(!visible('modalReplay'), '打开的回顾视图可关闭');
       ok(visible('modalResult'), '关闭回顾后仍回到结算弹窗');
     }
+    const scClose = doc.querySelector('[data-close="modalScore"]');
+    if (scClose) { scClose.click(); await sleep(20); }
+    ok(!visible('modalScore'), '统计弹窗可关闭');
   }
 
   /* ---------- 第 2 局：定主弹窗（你不是坐庄人）+ 抠底渲染分支 ---------- */
@@ -1407,16 +1466,22 @@ function groupSnapshot(doc) {
         const c2 = doc.querySelector('[data-close="modalCounter"]'); if (c2) c2.click();
       }
 
-      // 回顾块应累积列出所有已结束的局（最新在最上）
-      const rc3 = $('replayCard');
-      const rounds3 = rc3 ? [...rc3.querySelectorAll('[data-replay]')] : [];
-      const rt3 = rc3 ? rc3.textContent : '';
-      ok(rounds3.length === 2, '第 2 局结束后回顾块列出 2 局，实际 ' + rounds3.length);
-      ok(/第 1 局/.test(rt3) && /第 2 局/.test(rt3), '回顾块同时列出第 1 局与第 2 局');
-      if (rounds3.length === 2) {
-        rounds3[0].click();                       // 倒序：第一行 = 最新的一局
+      // 统计表应累积列出所有已结束的局（最新在最上）
+      ok(!$('replayCard'), '回顾块已删（第 2 局结束后依然不存在）');
+      $('btnScore').click();
+      await sleep(40);
+      const scRows3 = $('scoreBody') ? [...$('scoreBody').querySelectorAll('[data-review]')] : [];
+      const rt3 = ($('scoreBody') || {}).textContent || '';
+      const scNo3 = $('scoreBody') ? [...$('scoreBody').querySelectorAll('.score-table tbody tr td:first-child')]
+        .map((e) => e.textContent.trim()) : [];
+      ok(scRows3.length === 2, '第 2 局结束后统计表列出 2 局，实际 ' + scRows3.length);
+      ok(scNo3.indexOf('1') !== -1 && scNo3.indexOf('2') !== -1,
+        '统计表同时列出第 1 局与第 2 局，局号列 = ' + JSON.stringify(scNo3));
+      console.log('    统计表：' + rt3.replace(/\s+/g, ' ').trim().slice(0, 160));
+      if (scRows3.length === 2) {
+        scRows3[0].click();                        // 倒序：第一行 = 最新的一局
         await sleep(40);
-        ok(visible('modalReplay'), '点回顾行可打开任意一局的回顾');
+        ok(visible('modalReplay'), '点统计表「回顾」可打开任意一局的回顾');
         const ttl = (($('replayTitle') || {}).textContent || '');
         ok(/第 2 局/.test(ttl), '回顾标题为最新一局：' + ttl);
         const t3 = ($('replayBody') || {}).textContent || '';
@@ -1425,6 +1490,9 @@ function groupSnapshot(doc) {
         const rc4 = doc.querySelector('[data-close="modalReplay"]');
         if (rc4) { rc4.click(); await sleep(20); }
       }
+      const scClose3 = doc.querySelector('[data-close="modalScore"]');
+      if (scClose3) { scClose3.click(); await sleep(20); }
+      ok(!visible('modalScore'), '统计弹窗可关闭');
     }
   }
 
