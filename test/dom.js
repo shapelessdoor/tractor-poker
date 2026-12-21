@@ -90,6 +90,10 @@ ok(/\.modal-foot \{[^}]*align-items: center/.test(css),
   '.modal-foot 里 align-items:center —— 「牌局进行中」这类 .hint 不再贴在拉伸盒顶上');
 ok(/\.controls-toggle \{[^}]*align-items: center[^}]*gap: 6px/.test(css),
   '「菜单 / 收起」按 .tb-btn 的方式对齐（inline-flex + align-items:center + gap:6px）');
+ok(/\.seat-info \.pname \{[^}]*flex-wrap: wrap/.test(css),
+  '座位名字行允许换行 —— 定主徽章变长后不会顶出 .seat-info（206px 面板）');
+ok(/\.badge-liang \{[^}]*white-space: normal/.test(css) && /\.badge \{[^}]*white-space: nowrap/.test(css),
+  '只有定主徽章放开折行，「庄 / 出 / 我方」这些短徽章仍 nowrap');
 ok(/\.member-card \{/.test(css), '右栏「本房人员」卡片 .member-card 有样式');
 ok(/\.member-list \{[^}]*flex-direction: column/.test(css),
   '本房人员名单 .member-list 竖排成行（不是一排会挤爆侧栏的 chip）');

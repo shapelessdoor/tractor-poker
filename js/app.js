@@ -1709,7 +1709,7 @@
   }
 
   function flashDeclare(seat, decl) {
-    G.centerMsg = seatName(seat) + ' 定主 ' + declCardsLabel(decl);
+    G.centerMsg = seatName(seat) + ' 定主 ' + declUseLabel(decl);
   }
 
   // 「推荐定主」：从所有能压过当前定主的组合里，挑**定主评分**最高的一个
@@ -2296,7 +2296,7 @@
       reason: scoring.reason,
       levels: { 0: scoring.levels[0], 1: scoring.levels[1] },
       declarerSeat: r.declarerSeat,
-      declarerCards: declCardsLabel(r.bestDeclaration),
+      declarerCards: declUseLabel(r.bestDeclaration),
       zhuangSeat: r.zhuangSeat(),
       kittyFaceDown: !!r.kittyFaceDown,
       kittyOriginal: (r.kittyOriginal || []).slice(),
@@ -2741,7 +2741,11 @@
     return E.SUIT_SYMBOL[r.trumpSuit] + ' ' + E.SUIT_NAME[r.trumpSuit];
   }
 
-  // 定主所用的牌（显示在玩家名字旁）—— 只有级牌：「♦6♦6」
+  // 定主的**级牌部分**（只有级牌：「♦6♦6」）。
+  // 现在只剩两处用它 —— 定主选项按钮的 <small> 和「定主优势分析」标题，
+  // 那里本来就在逐个列候选组合，短标签更好排。
+  // 需要「王 + 级牌 + 2」完整点名的地方（中央提示 / 座位徽章 / declarerCards）
+  // 一律用下面的 declUseLabel。
   function declCardsLabel(decl) {
     if (!decl) return '';
     var cards = decl.cards || [];
@@ -2791,7 +2795,7 @@
       ' <span class="badge badge-team-' + (teamOf(seat) === myTeam() ? 'a' : 'b') + '">' + (teamOf(seat) === myTeam() ? '我方' : '对方') + '</span>' +
       (takeover ? ' <span class="badge absent-tag" title="该玩家已退出房间，机器人正在替他打牌">🤖接管中</span>' : '') +
       (isZhuang ? ' <span class="badge badge-zhuang">庄</span>' : '') +
-      (decl ? ' <span class="badge badge-liang">定主 ' + declCardsLabel(decl) + '</span>' : '') +
+      (decl ? ' <span class="badge badge-liang">定主 ' + declUseLabel(decl) + '</span>' : '') +
       (r.turn === seat && r.phase === 'playing' && !G.showingTrick ? ' <span class="badge badge-turn">出</span>' : '') +
       '</span>' +
       '<span class="pcount">' + handCount(seat) + ' 张</span>';

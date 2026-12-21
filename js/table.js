@@ -66,11 +66,18 @@
     return E.SUIT_SYMBOL[c.suit] + E.rankLabel(c.rank);
   }
 
-  // 与 app.js 的 declCardsLabel 完全一致（记录里的 declarerCards 字段）
-  function declCardsLabel(decl) {
+  // 与 app.js 的 declUseLabel 完全一致：定主**实际用到的完整牌组**（王 → 级牌 → 2），
+  // 三段之间留一个空格，级牌那两张之间不留（它们是一个组合）。
+  // 老快照 / 老存档的 bestDeclaration 没有 useJoker / useTwo → 退回只显示级牌，
+  // 绝不能因为缺字段就报错或显示成空。
+  function declUseLabel(decl) {
     if (!decl) return '';
-    var cards = decl.cards || [];
-    var s = cards.length ? cards.map(cardShort).join('') : (decl.label || '');
+    var g = [];
+    if (decl.useJoker) g.push(cardShort(decl.useJoker));
+    var lv = decl.cards || [];
+    if (lv.length) g.push(lv.map(cardShort).join(''));
+    if (decl.useTwo) g.push(cardShort(decl.useTwo));
+    var s = g.length ? g.join(' ') : (decl.label || '');
     return decl.noTrump ? s + ' · 无主' : s;
   }
 
@@ -526,7 +533,7 @@
       if (!bestIsHuman) {
         var decl = Bots.botDeclare(r.hands[seat], r.trumpRank, r.bestDeclaration, this.difficulty, seat, r.defendingTeam);
         if (decl && r.declare(seat, decl)) {
-          this.centerMsg = this._name(seat) + ' 定主 ' + declCardsLabel(decl);
+          this.centerMsg = this._name(seat) + ' 定主 ' + declUseLabel(decl);
         }
       }
       this.declareIdx++;
@@ -722,7 +729,7 @@
       reason: scoring.reason,
       levels: { 0: scoring.levels[0], 1: scoring.levels[1] },
       declarerSeat: r.declarerSeat,
-      declarerCards: declCardsLabel(r.bestDeclaration),
+      declarerCards: declUseLabel(r.bestDeclaration),
       zhuangSeat: r.zhuangSeat(),
       kittyFaceDown: !!r.kittyFaceDown,
       kittyOriginal: (r.kittyOriginal || []).slice(),
@@ -850,7 +857,7 @@
         return { ok: false, error: '压不过当前定主' };
       }
       if (!r.declare(seat, o)) return { ok: false, error: '定主失败' };
-      this.centerMsg = this._name(seat) + ' 定主 ' + declCardsLabel(o);
+      this.centerMsg = this._name(seat) + ' 定主 ' + declUseLabel(o);
     }
     this.declareIdx++;
     this.pendingType = null;
