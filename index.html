@@ -154,10 +154,20 @@
          **只搬展示位置，功能逻辑一行未改**（所有 id 原样保留） ============ -->
     <aside class="side-panel side-right" id="sidePanelRight">
       <!-- 本房人员（在线才有；**在座真人与看客都看得到**，单机隐藏）
-           —— 从左栏搬来，右栏从此只放它 -->
+           —— 从左栏搬来 -->
       <div class="counter-card member-card" id="memberCard" hidden>
         <div class="score-title">👥 本房人员 <span class="sb-count" id="memberCount"></span></div>
         <div class="member-list" id="memberList"></div>
+      </div>
+
+      <!-- 欢迎来玩：右栏的欢迎位，只放一张扑克牌图（img/welcome.png）。
+           原图 770×1027 且四周没剪切干净 → 由 .welcome-art 的 5:7 牌形盒子裁切，
+           圆角也交给盒子：直接给 img 加 border-radius 会把原图的毛边一起圆进去。 -->
+      <div class="counter-card welcome-card">
+        <div class="score-title">🃏 欢迎来玩</div>
+        <div class="welcome-art">
+          <img src="img/welcome.png" alt="扑克牌">
+        </div>
       </div>
     </aside>
   </main>

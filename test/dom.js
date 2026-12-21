@@ -648,7 +648,7 @@ function groupSnapshot(doc) {
     '左栏同样不出现「出完顺序」');
   ok(!!$('sidePanelRight'), '右栏 #sidePanelRight 存在');
 
-  /* ---------- 本房人员：**已从左栏搬到右栏**，右栏从此只有它 ----------
+  /* ---------- 本房人员：**已从左栏搬到右栏**，右栏 = 本房人员 + 欢迎来玩 ----------
      真人 / 看客 / 机器人都列得出；左栏只剩状态类（定主 + 本局得分）。 */
   ok(!cols[0].contains($('memberCard')), '本房人员已搬离左栏');
   ok(!!$('memberCard') && !!cols[2].contains($('memberCard')),
@@ -663,6 +663,27 @@ function groupSnapshot(doc) {
   ok($('memberCard').hidden === true, '单机牌局里「本房人员」卡片是隐藏的');
   console.log('    三栏子块：左[' + (cols[0] ? [...cols[0].children].map((e) => e.className.split(' ')[0]).join(' / ') : '-') +
     '] 中[.table-wrap] 右[' + (cols[2] ? [...cols[2].children].map((e) => e.className.split(' ')[0]).join(' / ') : '-') + ']');
+
+  /* ---------- 欢迎来玩：右栏欢迎位，只放一张扑克牌图 ----------
+     原图 770×1027 四周没剪切干净 → 牌形盒子裁切，圆角交给盒子。 */
+  const wc = cols[2] && cols[2].querySelector('.welcome-card');
+  ok(!!wc, '右栏有「欢迎来玩」模块 .welcome-card');
+  ok(!!wc && wc.querySelector('.score-title') && /欢迎来玩/.test(wc.textContent),
+    '模块标题为「欢迎来玩」');
+  const wImg = wc && wc.querySelector('.welcome-art img');
+  ok(!!wImg && /(^|\/)img\/welcome\.png$/.test(wImg.getAttribute('src') || ''),
+    '模块里只有一张扑克牌图 img[src=img/welcome.png]');
+  ok(!!wImg && (wImg.getAttribute('alt') || '').length > 0, '图片有非空 alt（读屏可用）');
+  ok(!!wImg && wc.querySelectorAll('img').length === 1,
+    '模块里有且只有一张图（「只显示一张扑克牌图片」）');
+  ok(/\.welcome-card \.welcome-art \{[^}]*aspect-ratio: 5 \/ 7/.test(css) &&
+    /\.welcome-card \.welcome-art \{[^}]*border-radius/.test(css) &&
+    /\.welcome-card \.welcome-art \{[^}]*overflow: hidden/.test(css),
+    '牌形盒子：aspect-ratio:5/7 + 圆角 + overflow:hidden（把没剪干净的毛边裁掉）');
+  ok(/\.welcome-card \.welcome-art img \{[^}]*object-fit: cover/.test(css),
+    '图片 object-fit:cover —— 铺满牌形盒子并裁掉多余边');
+  ok(/\.welcome-card \.welcome-art \{[^}]*width: min\(160px, 100%\)/.test(css),
+    '图片宽度封顶 160px（右栏最宽 392px，铺满会有 500px 高，会顶出可视区）');
 
   /* ---------- 玩家取名策略：7 组 × 每组 4 字 = 28 个文雅字，任取两字成词（跨组也行） ---------- */
   section('玩家取名策略（二字文雅词）');
