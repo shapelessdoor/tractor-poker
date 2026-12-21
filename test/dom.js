@@ -34,7 +34,7 @@ const css = fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8');
  '.recent-tools', '.recent-label', '.recent-tip',
  '.trump-card', '.trump-main', '.trump-icon', '.big-ic',
  '.score-cards', '.sc-list', '.sc-cap',
- '.trump-chain', '.tc-title', '.tc-row',
+ '.trump-chips', '.tchip',
  '.replay-score', '.rp-order', '.trick-order',
  '.tb-btn', '.tb-ic', '.tb-tx',
  '.side-left', '.side-right', '.bot-tag',
@@ -49,8 +49,10 @@ const css = fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8');
   ok(css.indexOf(sel) !== -1, 'style.css 含 ' + sel);
 });
 
-/* 已删的死样式必须**真的**从 style.css 里消失（不然是「留着指向不存在 DOM 的死规则」） */
-['.trump-chips', '.tchip'].forEach((sel) => {
+/* 已删的死样式必须**真的**从 style.css 里消失（不然是「留着指向不存在 DOM 的死规则」）。
+   .trump-chain = 上一轮误加的「主牌梯队」说明块，已按需求回退 —— 说清楚定主用牌
+   靠的是 trump-who 里点名「王 → 级牌 → 2」，不是另起一段规则科普。 */
+['.trump-chain', '.tc-title', '.tc-row'].forEach((sel) => {
   ok(css.indexOf(sel) === -1, 'style.css 已移除死规则 ' + sel);
 });
 
@@ -535,17 +537,10 @@ function groupSnapshot(doc) {
     ok(!/<img|src=|https?:/i.test(tcEl.innerHTML), '定主块不引用外部图片/网络资源（离线可用）');
     ok(/级牌/.test(tTxt), '定主块显示级牌');
     ok(/王 恒为主/.test(tTxt) && /常主 2/.test(tTxt), '定主块标注主牌梯队：王恒为主 / 常主2');
-    /* 「当前定主」要**写清楚定主用的牌**：王大小 / 级数花色 / 2 花色 / 花色主 */
-    const chain = tcEl.querySelector('.trump-chain');
-    ok(!!chain, '定主块有「定主用的牌」梯队 .trump-chain');
-    ok(/定主用的牌/.test(tTxt), '梯队标题写明「定主用的牌」');
-    const chainKeys = chain ? [...chain.querySelectorAll('.tc-row b')].map((e) => e.textContent.trim()) : [];
-    ['王大小', '级数花色', '2 花色', '花色主'].forEach((k) => {
-      ok(chainKeys.indexOf(k) !== -1, '梯队逐条写清「' + k + '」，实际 ' + JSON.stringify(chainKeys));
-    });
-    const chainTxt = chain ? chain.textContent : '';
-    ok(/大王\s*>\s*小王/.test(chainTxt), '写明王大小：大王 > 小王');
-    ok(/四门花色|其余三门/.test(chainTxt), '写明 2 花色 / 级数花色的其余花色关系');
+    /* 「当前定主」要说清楚**定主用的牌** —— 不是另起一段梯队科普，
+       而是让 trump-who 直接点名「某某 定主 大王 ♦6♦6 ♥2」（定主生效后再验） */
+    ok(!tcEl.querySelector('.trump-chain'),
+      '上一轮误加的「主牌梯队」块已回退（.trump-chain 不存在）');
     const nm = ((tcEl.querySelector('.trump-name') || {}).textContent || '').trim();
     ok(/^(定主中|无主|(黑桃|红桃|方块|梅花)主)$/.test(nm), '主名合法：「' + nm + '」');
     ok(!!tcEl.querySelector('.trump-rank b'), '定主块有级牌徽章');
@@ -1425,6 +1420,21 @@ function groupSnapshot(doc) {
           '定主结束后仍无未捕获错误：' + JSON.stringify(win.__errs));
         console.log('    真实点击定主：' + picked + ' → 徽章 ' +
           (liang2.length ? liang2.map((e) => e.textContent).join(' / ') : '无'));
+
+        /* 「当前定主」必须点名**实际用到的那几张牌**：
+           「某某 定主 大王 ♦6♦6 ♥2」= 王大小 + 级数花色 + 2 花色 三段都在，且顺序固定。 */
+        const wEl = $('trumpCard') && $('trumpCard').querySelector('.trump-who');
+        const wTxt = wEl ? wEl.textContent.replace(/\s+/g, ' ').trim() : '';
+        const wJ = wTxt.search(/(大王|小王)/);
+        const wL = wTxt.search(/[♠♥♦♣]/);
+        const w2 = wTxt.search(/[♠♥♦♣]2/);
+        ok(/定主/.test(wTxt) && wJ >= 0 && wL >= 0 && w2 >= 0,
+          'trump-who 点名「王 / 级牌 / 2」三段，实际：' + wTxt);
+        ok(wJ >= 0 && wL > wJ && w2 > wL,
+          'trump-who 顺序 = 王 → 级牌 → 2，实际：' + wTxt);
+        ok(!/trump-chain|tc-row|tc-title/.test($('trumpCard').innerHTML),
+          '定主块没有「主牌梯队」残留');
+        console.log('    trump-who：' + wTxt);
       }
 
       // 用托管接管 → 继续把第 2 局打完

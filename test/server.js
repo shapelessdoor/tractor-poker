@@ -708,6 +708,10 @@ async function httpTests() {
   // 按 seq 配对：看客那一份里「还在手上、尚未打出」的牌，
   // 绝不能出现在真人收到的同一份快照里。
   // 打出后的牌、亮出来的定主牌、历史回顾都是公开信息，先从「隐藏集合」里剔掉。
+  // 「亮出来的定主牌」= 定主**实际用到的整副组合**：王 + 级牌 + 2。
+  // 定主就是把这三样一起亮出来（界面 trump-who 也直接写成
+  // 「某某 定主 大王 ♦6♦6 ♥2」），所以 useJoker / useTwo 同属公开信息；
+  // 只标 cards 会把那张王和那张 2 误判成「藏在别人手里的暗牌」。
   var specBySeq = {};
   sStates.forEach(function (s) { specBySeq[s.seq] = s; });
   var paired = 0;
@@ -720,7 +724,10 @@ async function httpTests() {
 
     var publicIds = {};
     function mark(list) { (list || []).forEach(function (c) { if (c && c.id) publicIds[c.id] = true; }); }
-    if (s.round.bestDeclaration) mark(s.round.bestDeclaration.cards);
+    if (s.round.bestDeclaration) {
+      mark(s.round.bestDeclaration.cards);
+      mark([s.round.bestDeclaration.useJoker, s.round.bestDeclaration.useTwo]);
+    }
     if (s.round.record) {
       mark(s.round.record.kittyOriginal);
       mark(s.round.record.kittyDiscard);

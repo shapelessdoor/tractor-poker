@@ -2646,11 +2646,32 @@
     return E.SUIT_SYMBOL[r.trumpSuit] + ' ' + E.SUIT_NAME[r.trumpSuit];
   }
 
-  // 定主所用的牌（显示在玩家名字旁）
+  // 定主所用的牌（显示在玩家名字旁）—— 只有级牌：「♦6♦6」
   function declCardsLabel(decl) {
     if (!decl) return '';
     var cards = decl.cards || [];
     var s = cards.length ? cards.map(cardShort).join('') : (decl.label || '');
+    return decl.noTrump ? s + ' · 无主' : s;
+  }
+
+  /*
+   * 定主**实际用到的完整牌组**：王 → 级牌 → 2
+   *   「下家 定主 大王 ♦6♦6 ♥2」
+   * 这才是「说清楚王大小 / 级数花色 / 2 花色」的意思 —— 三段分别点名
+   * 用了哪张王、哪门花色的级牌、哪张 2。三者之间留一个空格，
+   * 级牌那两张之间不留（它们是一对 /一个组合）。
+   *
+   * 老快照、老存档的 bestDeclaration 里没有 useJoker / useTwo，
+   * 此时退回只显示级牌 —— 绝不能因为缺字段就报错或显示成空。
+   */
+  function declUseLabel(decl) {
+    if (!decl) return '';
+    var g = [];
+    if (decl.useJoker) g.push(cardShort(decl.useJoker));
+    var lv = decl.cards || [];
+    if (lv.length) g.push(lv.map(cardShort).join(''));
+    if (decl.useTwo) g.push(cardShort(decl.useTwo));
+    var s = g.length ? g.join(' ') : (decl.label || '');
     return decl.noTrump ? s + ' · 无主' : s;
   }
 
@@ -3125,7 +3146,7 @@
   var TONE_VIOLET = ['#ddd6fe', '#6d28d9'];
   var TONE_GOLD = ['#fde68a', '#f59e0b'];
 
-  // 侧栏「当前定主」展示块：大图标 + 级牌 + 定主者 + 主牌梯队
+  // 侧栏「当前定主」展示块：大图标 + 级牌 + 定主者（写清用了哪张王 / 哪门级牌 / 哪张 2）
   function renderTrumpCard() {
     var el = $('trumpCard');
     if (!el) return;
@@ -3133,7 +3154,7 @@
     if (!r) { el.innerHTML = ''; return; }
 
     var pending = r.phase === 'dealing' || r.phase === 'declaring';
-    var icon, tone, name, sub, s = null;
+    var icon, tone, name, sub;
 
     if (pending) {
       icon = iconSVG('star', { g: 'gold', stops: TONE_GOLD });
@@ -3146,7 +3167,7 @@
       name = '无主';
       sub = '主牌只有王 · 级牌' + E.rankLabel(r.trumpRank) + ' · 常主 2';
     } else {
-      s = r.trumpSuit;
+      var s = r.trumpSuit;
       var red = E.SUIT_COLOR[s] === 'red';
       icon = iconSVG(SUIT_ICON[s], { g: red ? 'red' : 'ink', stops: red ? TONE_RED : TONE_INK });
       tone = red ? 't-red' : 't-dark';
@@ -3160,7 +3181,7 @@
     } else if (r.declarerSeat != null) {
       who = iconSVG('trophy', { g: 'gold', stops: TONE_GOLD, cls: 'mini-ic' }) +
         '<span>' + seatName(r.declarerSeat) + ' 定主 ' +
-        (declCardsLabel(r.bestDeclaration) || '—') + '</span>';
+        (declUseLabel(r.bestDeclaration) || '—') + '</span>';
     } else {
       who = iconSVG('none', { g: 'nt2', stops: TONE_VIOLET, cls: 'mini-ic' }) +
         '<span>无人定主 · 底牌暗置</span>';
@@ -3176,37 +3197,10 @@
       '</span></div>' +
       '<div class="trump-sub">' + sub + '</div>' +
       '<div class="trump-who">' + who + '</div>' +
-      // 「定主用的牌」：把王大小 / 级数花色 / 2 花色 / 花色主 逐条写清楚，
-      // 顺序即主牌从大到小（对齐 engine.js 的 strength()）
-      '<div class="trump-chain">' + trumpChainHTML(r, pending, s) + '</div>';
-  }
-
-  // 定主用的牌（主牌梯队）：王大小 · 级数花色 · 2 花色 · 花色主
-  function trumpChainHTML(r, pending, s) {
-    var rank = E.rankLabel(r.trumpRank);
-    var SUITS = ['S', 'H', 'D', 'C'];
-    var others = function (suf) {
-      return SUITS.filter(function (x) { return x !== s; })
-        .map(function (x) { return E.SUIT_SYMBOL[x] + suf; }).join(' ');
-    };
-    var rows = [
-      ['王大小', '大王 > 小王 · 王 恒为主，任何一局都是最大的两张'],
-      ['级数花色', s
-        ? E.SUIT_SYMBOL[s] + rank + '（主花色级牌）&gt; ' + others(rank) + ' —— 四门花色的 ' + rank + ' 都是主'
-        : '四门花色的 ' + rank + ' 都是主' + (pending ? '，主花色待定主后分大小' : '且同大（无主局不分花色）')],
-      ['2 花色', '常主 2 —— ' + (s
-        ? E.SUIT_SYMBOL[s] + '2（主 2）&gt; ' + others('2') + '，四门花色的 2 全是主'
-        : '四门花色的 2 都是主' + (pending ? '，主 2 / 副 2 待定主后分大小' : '且同大（无主局不分大小）'))],
-      ['花色主', pending
-        ? '等待各家定主…'
-        : (s ? E.SUIT_SYMBOL[s] + ' 的所有牌都是主，压过其余三门的同级牌'
-             : '无主局没有花色主，主牌只有王 / 级牌 / 2')]
-    ];
-    var html = '<div class="tc-title">定主用的牌（主牌从大到小）</div>';
-    for (var i = 0; i < rows.length; i++) {
-      html += '<div class="tc-row"><b>' + rows[i][0] + '</b><span>' + rows[i][1] + '</span></div>';
-    }
-    return html;
+      '<div class="trump-chips">' +
+      '<span class="tchip">王 恒为主</span>' +
+      '<span class="tchip">常主 2</span>' +
+      '</div>';
   }
 
   // 分牌小牌（不带 data-card-id，避免与手牌选择器冲突）

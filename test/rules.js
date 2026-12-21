@@ -141,6 +141,17 @@ assert(opts.filter(function (o) { return o.strength === 1; })
 assert(opts.filter(function (o) { return o.strength === 2; })
   .every(function (o) { return o.cards.length === 2 && o.cards.every(function (c) { return c.rank === 5 && c.suit === o.trumpSuit; }); }),
   '形式二 = 同花色 2 张级牌');
+// 界面要显示「某某 定主 大王 ♠5♠5 ♦2」→ 选项还得带上资格里那张王、那张 2
+assert(opts.every(function (o) { return o.useJoker && o.useJoker.joker; }),
+  '每个选项都带 useJoker（王），got ' + JSON.stringify(opts.map(function (o) { return o.useJoker && o.useJoker.joker; })));
+assert(opts.every(function (o) { return o.useTwo && o.useTwo.rank === 2 && !o.useTwo.joker; }),
+  '每个选项都带 useTwo（2），got ' + JSON.stringify(opts.map(function (o) { return o.useTwo && o.useTwo.rank; })));
+assert(opts.every(function (o) { return o.useJoker.joker === 'BJ'; }),
+  '手里有大小王 → useJoker 取大王（王大小：大王 > 小王）');
+assert(opts.every(function (o) { return o.useTwo.suit === 'D'; }),
+  '本手只有 ♦2 → useTwo = ♦2');
+assert(opts.every(function (o) { return o.useJoker !== o.useTwo && o.cards.indexOf(o.useJoker) === -1 && o.cards.indexOf(o.useTwo) === -1; }),
+  'useJoker / useTwo 与 cards（级牌）互不重叠');
 console.log('定主两种形式 OK');
 
 // ---- 缺一不可：王 / 2 / 级数牌 ----

@@ -582,10 +582,26 @@
    *   形式二：王 + 2 + **同花色两张**级数牌（对）  → strength 2
    * 形式二可以压过形式一；一旦出现形式二，他人**无法再改定主**。
    * 不再提供「用王亮无主」的选项 —— 无主只在**无人定主**时产生。
-   * 返回 [{trumpSuit, noTrump, strength, label, cards}]，cards = 实际用到的级牌。
+   * 返回 [{trumpSuit, noTrump, strength, label, cards, useJoker, useTwo}]：
+   *   · cards     = 实际用到的级牌（1 或 2 张，同花色）
+   *   · useJoker  = 资格里那张**王**（大王优先，与 strength() 的王大小一致）
+   *   · useTwo    = 资格里那张 **2**（♠♥♦♣ 花色序取第一张）
+   * 后两个字段是**补记**：原先只记 cards，界面就只能显示成「♦6♦6」，
+   * 看不出用了哪张王、哪张 2。declare() 会把整份对象 clone 进 bestDeclaration，
+   * 于是任何时候都还能还原出「大王 ♦6♦6 ♥2」。级牌不可能是 2（级数从 3 起，
+   * 见 MIN_LEVEL），所以 useTwo 与 cards 不会撞成同一张牌。
    */
   function possibleDeclarations(hand, trumpRank) {
     if (!declarationRequirement(hand, trumpRank).ok) return [];
+
+    var useJoker = null, useTwo = null;
+    hand.forEach(function (c) {
+      if (c.joker) {
+        if (!useJoker || (c.joker === 'BJ' && useJoker.joker !== 'BJ')) useJoker = c;
+      } else if (c.rank === 2) {
+        if (!useTwo || SUITS.indexOf(c.suit) < SUITS.indexOf(useTwo.suit)) useTwo = c;
+      }
+    });
 
     var opts = [];
     var levelBySuit = { S: [], H: [], D: [], C: [] };
@@ -599,14 +615,16 @@
         opts.push({
           trumpSuit: s, noTrump: false, strength: 1,
           label: '单张 ' + SUIT_SYMBOL[s] + rankLabel(trumpRank),
-          cards: [lv[0]]
+          cards: [lv[0]],
+          useJoker: useJoker, useTwo: useTwo
         });
       }
       if (lv.length >= 2) {
         opts.push({
           trumpSuit: s, noTrump: false, strength: 2,
           label: '对 ' + SUIT_SYMBOL[s] + rankLabel(trumpRank),
-          cards: [lv[0], lv[1]]
+          cards: [lv[0], lv[1]],
+          useJoker: useJoker, useTwo: useTwo
         });
       }
     });
