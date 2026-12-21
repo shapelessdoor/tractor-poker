@@ -127,7 +127,7 @@ node test/online.js  # 在线端到端（可选，需先 npm i jsdom；真实 se
 | --- | --- |
 | **顶栏收纳** | 顶栏 6 颗按钮 **字号 → 全屏 → 规则 → 统计 → 设置 → 联网**，**各带一枚内联 SVG 表意图标**（不用 ⛶ / ☰ 这类符号字，避免豆腐块）。**≥1024px 图标+文字、不显示菜单按钮**；**761~1023px 只留图标**（`.tb-tx` 视觉隐藏、读屏仍可读）；**≤760px 整组收进「☰ 菜单」**（点开 6 颗按钮全带文字，☰↔✕ 随 `aria-expanded` 切换）。≤420px 把顶栏压紧一档，≤360px 再收一档（连标题一起让位，保证顶栏始终单行 55px） |
 | **字号三档** | 顶栏字号键 **图标（双 A）+「标准 → 大 → 特大」** 循环切换，落到 `body.fs-large` / `body.fs-xl`，**只做加法覆盖**，王牌的字号单独封顶不跟着涨（否则叠放会爆）。选择写进 `localStorage['ss-settings']` 记住 |
-| **全屏按钮** | **「全屏」↔「退出全屏」**，调浏览器 Fullscreen API（`requestFullscreen` / `exitFullscreen`），文案跟着 `document.fullscreenElement` 走 |
+| **全屏按钮** | **「全屏」↔「退出全屏」**，调浏览器 Fullscreen API（`requestFullscreen` / `exitFullscreen`），文案跟着 `document.fullscreenElement` 走。**退出全屏只能点这颗按钮**：capture 阶段拦 ESC（并用 Keyboard Lock 把 ESC 交给页面）、全屏期间拦掉屏幕顶缘起手的 `touchmove`（堵「手机下滑退出」）、`fullscreenchange` 里发现「不是按钮让它退的」就 `requestFullscreen()` 拉回（10 秒窗口内最多 5 次）。浏览器自带的退出提示 / ✕ 在页面之外挡不住，只能靠自动拉回中和 |
 | **手牌叠放** | 手牌改 **grid 水平叠放**：JS `layoutHands()` 按视口算出 `grid-template-columns`，**重叠量自适应** —— 最小露出宽度用 `Range.getBoundingClientRect()` 量**真实字形**（`.rank` / `.suit` / `.grp-tag`）而不是拍脑袋的常数，所以字号调大也不会糊成一团。**360px 宽 = 13 列 × 2 行**；≥761px 仍走原来的逐张平铺 |
 | **工具栏恒 2 行** | 分组提示胶囊 `flex: 1 1 0` + 省略号：排版时按 0 宽参与分排（不再把「托管」挤到第三行），再吃掉行内剩余空间、超长截断。**手牌因此不会被顶进出牌栏** |
 | **出牌栏不被压扁** | `.hand-dock > * { flex-shrink: 0 }` —— `.hand-dock` 是 `flex-direction: column` + `max-height`，子元素默认会被**挤压**，出牌按钮的 `scrollHeight` 溢出到视口外被裁掉，正是「出牌按钮点不到」的根因。出牌栏改 `position: sticky; bottom: 0` |

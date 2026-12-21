@@ -91,8 +91,11 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .controls-toggle .ic-close { display: none; }
 .controls-toggle[aria-expanded="true"] .ic-menu { display: none; }
 .controls-toggle[aria-expanded="true"] .ic-close { display: block; }
-/* 「☰ 菜单」只在低像素出现（见文末媒体查询） */
-.controls-toggle { display: none; }
+/* 「☰ 菜单」只在低像素出现（见文末媒体查询）。
+   align-items / gap 与 .tb-btn 一模一样 —— 它没有 .tb-btn 那套 inline-flex 居中，
+   而媒体查询里只把它 display 改成 inline-flex（默认 align-items:stretch），
+   于是里面的 .tb-tx 文字贴在盒子顶上、和图标对不齐，就是「菜单 / 收起」上下不居中。 */
+.controls-toggle { display: none; align-items: center; gap: 6px; }
 .ctl { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-soft); }
 .ctl select, .ctl input {
   font-size: 13px; padding: 6px 9px; border-radius: 10px;
@@ -110,6 +113,10 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .btn-primary:hover:not(:disabled) { background: var(--brand-2); }
 .btn-ghost { background: var(--surface); }
 .btn-accent { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* 全屏期间：整页不许被上下拖着回弹（配合 JS 拦掉屏幕顶缘的 touchmove，
+   堵住「手机下滑退出全屏」这条口子）。页面内部滚动不受影响。 */
+:fullscreen, :-webkit-full-screen { overscroll-behavior: none; }
 
 /* ---------------- Status bar ---------------- */
 .statusbar {
@@ -566,7 +573,11 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
    内容区 flex:1 + min-height:0 接管剩下的高度 → 内容再高也只在弹窗内滚，
    标题与关闭按钮永远不会被顶出屏幕。 */
 .modal-card > .modal-body { flex: 1 1 auto; min-height: 0; }
-.modal-foot { display: flex; gap: 10px; justify-content: flex-end; padding: 12px 18px; border-top: 1px solid var(--line); }
+/* align-items:center —— 这一排里的 <span class="hint">（「牌局进行中」「还没坐满」…）
+   默认会被 stretch 拉成和按钮一样高，文字却贴在盒子**顶**上，于是跟旁边带
+   padding 的 .btn 不在同一水平线上（行内上下不居中）。按钮自身有 padding/min-height，
+   居中不会把它压矮。 */
+.modal-foot { display: flex; align-items: center; gap: 10px; justify-content: flex-end; padding: 12px 18px; border-top: 1px solid var(--line); }
 
 /* ---------------- 滚动条要看得见 ----------------
  * 部分系统 / 主题默认**隐藏滚动条**，用户就不知道这块还能滚。

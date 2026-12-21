@@ -1191,7 +1191,27 @@
     layoutHand($('hand2'));
   }
 
-  /* ---------------- ③ 全屏 ---------------- */
+  /* ---------------- ③ 全屏 ----------------
+   * **退出全屏只能点顶栏那颗按钮**，其余出口一并堵上（fsByButton 是唯一放行闸门，
+   * 只有按钮调用 exitFullscreen 之前才会置 true）：
+   *   · ESC —— capture 阶段 preventDefault + stopPropagation。应用本身没有任何
+   *             ESC 逻辑（不拿它关弹窗），所以不会误伤。再配合 Keyboard Lock
+   *             （navigator.keyboard.lock(['Escape'])）把 ESC 真正交给页面；
+   *             规范强制浏览器保留「长按 ESC 约 2 秒」这个逃生口，挡不住，
+   *             由下面的 fsReenter() 立刻拉回来。
+   *   · 浏览器自带的退出提示 / ✕、手机顶部下滑、切走标签页等 —— 这些 UI 在页面之外，
+   *             页面挡不住，只能在 fullscreenchange 里认出「不是按钮让它退的」，
+   *             立刻 requestFullscreen() 拉回去。
+   *   · 顶边下滑手势 —— 全屏期间只拦「从屏幕上缘（clientY≤64）起手」的 touchmove，
+   *             页面内部滚动（弹窗 / 侧栏 / 手牌）起手点在别处，照常放行。
+   * 拉回有 10 秒窗口限速（最多 5 次），避免和浏览器死磕成死循环。 */
+  var fsByButton = false;   // 本次退出是按钮发起的 → fullscreenchange 放行
+  var fsReenterWin = 0;     // 拉回限速窗口的起点
+  var fsReenterN = 0;       // 窗口内已拉回次数（≥5 就不再试）
+  var fsGaveUp = false;     // 已经放弃拉回并提示过（同一窗口内只提示一次）
+  var fsKeyLocked = false;  // Keyboard Lock 是否已成功锁上
+  var fsTouchBound = false; // 顶缘 touchmove 拦截是否挂在 document 上
+
   function fsSupported() {
     var de = document.documentElement;
     return !!(de && (de.requestFullscreen || de.webkitRequestFullscreen));
@@ -1207,14 +1227,84 @@
     // 不用 ⛶ 这类符号字：部分字体里没有对应字形，会渲染成一个空方块（豆腐块）。
     // 文字只写 .tb-tx，图标（四角箭头 SVG）在 .tb-ic 里，别用整颗 textContent 冲掉它。
     setBtnText(b, fsOn() ? '退出全屏' : '全屏');
-    b.title = fsOn() ? '退出浏览器全屏' : '浏览器全屏显示，再点一次退出全屏';
+    b.title = fsOn() ? '退出浏览器全屏（只能点这里退出）' : '浏览器全屏显示，再点一次退出全屏';
     b.setAttribute('aria-pressed', fsOn() ? 'true' : 'false');
   }
+
+  /* Keyboard Lock：把 ESC 从浏览器手里接过来（配合上面的 keydown 拦截）。
+     Chrome ≥130 可能要权限；不支持 / 被拒就当没这层，静默降级，别弹错。 */
+  function fsLockKeys() {
+    if (fsKeyLocked) return;
+    try {
+      if (!navigator.keyboard || !navigator.keyboard.lock) return;
+      var p = navigator.keyboard.lock(['Escape']);
+      if (p && p.then) p.then(function () { fsKeyLocked = true; }, function () { /* 拒了就算了 */ });
+    } catch (e) { /* 浏览器不支持 */ }
+  }
+  function fsUnlockKeys() {
+    if (!fsKeyLocked) return;
+    fsKeyLocked = false;
+    try {
+      if (navigator.keyboard && navigator.keyboard.unlock) navigator.keyboard.unlock();
+    } catch (e) { /* 同上 */ }
+  }
+
+  /* 「非按钮退出」→ 拉回全屏。10 秒窗口内最多 5 次，试不动就放弃并告诉用户出路。 */
+  function fsReenter() {
+    var now = Date.now();
+    if (now - fsReenterWin > 10000) { fsReenterWin = now; fsReenterN = 0; fsGaveUp = false; }
+    if (fsReenterN >= 5) {
+      if (!fsGaveUp) { fsGaveUp = true; toast('全屏只能用顶栏「退出全屏」按钮进出'); }
+      return;
+    }
+    fsReenterN++;
+    var de = document.documentElement;
+    var fn = de.requestFullscreen || de.webkitRequestFullscreen;
+    if (!fn) return;
+    try {
+      var p = fn.call(de);
+      if (p && p.catch) p.catch(function () { toast('全屏只能用顶栏「退出全屏」按钮进出'); });
+    } catch (e) { toast('全屏只能用顶栏「退出全屏」按钮进出'); }
+  }
+
+  /* 顶缘 touchmove 拦截**只在全屏期间**挂上：平时不给 document 挂非 passive 监听，
+     免得弹窗 / 侧栏的触摸滚动白白多过一道主线程。 */
+  function fsBindTouch(bind) {
+    if (bind === fsTouchBound) return;
+    fsTouchBound = bind;
+    try {
+      if (bind) document.addEventListener('touchmove', onFsTouchMove, { passive: false });
+      else document.removeEventListener('touchmove', onFsTouchMove);
+    } catch (e) { /* 浏览器不认 options 对象就忽略 */ }
+  }
+
+  function onFullscreenChange() {
+    renderFullscreenBtn();
+    if (fsOn()) { fsLockKeys(); fsBindTouch(true); return; }
+    fsUnlockKeys();
+    fsBindTouch(false);
+    if (fsByButton) { fsByButton = false; return; }   // 按钮发起的退出 → 放行
+    fsReenter();                                      // 其余一律拉回
+  }
+
+  function onFsKeydown(e) {
+    if (!fsOn()) return;                              // 非全屏时 ESC 行为不变
+    if (e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }
+
+  function onFsTouchMove(e) {
+    if (!fsOn() || !e.touches || !e.touches.length) return;
+    if (e.touches[0].clientY <= 64) e.preventDefault();   // 只拦屏幕顶缘起手的下滑
+  }
+
   function toggleFullscreen() {
     try {
       if (fsOn()) {
         var ex = document.exitFullscreen || document.webkitExitFullscreen;
-        if (ex) ex.call(document);
+        if (ex) { fsByButton = true; ex.call(document); }
       } else {
         var de = document.documentElement;
         var p = (de.requestFullscreen || de.webkitRequestFullscreen).call(de);
@@ -1417,9 +1507,14 @@
     if (fcBtn) {
       if (fsSupported()) {
         fcBtn.addEventListener('click', toggleFullscreen);
-        document.addEventListener('fullscreenchange', renderFullscreenBtn);
-        document.addEventListener('webkitfullscreenchange', renderFullscreenBtn);
+        document.addEventListener('fullscreenchange', onFullscreenChange);
+        document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+        // 只挂 resize 不挂 onFullscreenChange：resize 时若本来就不在全屏，
+        // onFullscreenChange 会当成「非按钮退出」把全屏又拉起来。
         window.addEventListener('resize', renderFullscreenBtn);
+        // ESC 拦截用 capture（抢在任何其它监听器之前吃到事件）；
+        // 顶缘 touchmove 拦截由 onFullscreenChange 按全屏状态自己挂/摘（见 fsBindTouch）。
+        document.addEventListener('keydown', onFsKeydown, true);
       }
       renderFullscreenBtn();
     }

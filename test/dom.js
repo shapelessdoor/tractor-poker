@@ -86,6 +86,10 @@ ok(/\.lobby-wait \{/.test(css),
   '落座大厅兜底面板 .lobby-wait 有样式（不再是一句干等的「正在等待房间状态」）');
 ok(/\.lobby-wait \.modal-foot \{[^}]*justify-content: center/.test(css),
   '兜底面板把「离开房间 / 重新获取」居中摆出来');
+ok(/\.modal-foot \{[^}]*align-items: center/.test(css),
+  '.modal-foot 里 align-items:center —— 「牌局进行中」这类 .hint 不再贴在拉伸盒顶上');
+ok(/\.controls-toggle \{[^}]*align-items: center[^}]*gap: 6px/.test(css),
+  '「菜单 / 收起」按 .tb-btn 的方式对齐（inline-flex + align-items:center + gap:6px）');
 ok(/\.member-card \{/.test(css), '右栏「本房人员」卡片 .member-card 有样式');
 ok(/\.member-list \{[^}]*flex-direction: column/.test(css),
   '本房人员名单 .member-list 竖排成行（不是一排会挤爆侧栏的 chip）');
