@@ -898,12 +898,13 @@ function groupSnapshot(doc) {
     ok(S.G.sbCompact === false && g('chipRound') === '第 ' + S.G.roundNo + ' 局',
       '默认完整版：chipRound = 「' + g('chipRound') + '」');
     S.setStatusCompact(true);
-    ok(g('chipRound') === S.G.roundNo + '局', '缩减：chipRound → ' + g('chipRound'));
+    ok(g('chipRound') === '局' + S.G.roundNo, '缩减：chipRound → ' + g('chipRound'));
     ok(/^(主[♠♥♦♣]|无主)$/.test(g('chipTrump')), '缩减：chipTrump → ' + g('chipTrump'));
     ok(/^级/.test(g('chipLevel')), '缩减：chipLevel → ' + g('chipLevel'));
     ok(/^庄/.test(g('chipDefending')), '缩减：chipDefending → ' + g('chipDefending'));
     ok(g('chipPhase') === '出', '缩减：chipPhase 出牌 → ' + g('chipPhase'));
-    ok(g('chipTurn') === '该你', '缩减：chipTurn 轮到：你 → ' + g('chipTurn'));
+    ok(g('chipTurn') === '到你', '缩减：chipTurn 轮到：你 → ' + g('chipTurn'));
+    ok($('chipRoom').hidden === true, '单机模式（G.online=false）chipRoom 药丸不显示');
     ok(/^记\d+\/108$/.test(g('chipCounter')), '缩减：chipCounter → ' + g('chipCounter'));
     ok(/^(\d+轮|全部)$/.test(g('chipRecentTop')), '缩减：chipRecentTop → ' + g('chipRecentTop'));
     ok(/^分\d+:\d+$/.test(g('chipScore')), '缩减：chipScore → ' + g('chipScore'));
@@ -939,6 +940,7 @@ function groupSnapshot(doc) {
       Net.state = { code: '吉祥', token: 't', name: 'x' };
       Net._reconnectFailed = true;
       S.onNetStatus('自动重连失败，点击重连', true); S.setStatusCompact(false);
+      const onlineShown = $('chipRoom').hidden === false;
       const hasCls = $('chipRoom').classList.contains('reconnect');
       $('chipRoom').click();
       const c1 = called;
@@ -948,6 +950,7 @@ function groupSnapshot(doc) {
       S.onNetStatus('', false); S.setStatusCompact(false);
       Net.reconnect = orig;
       ok(c0 === 0, '离线 / 正常状态点 chipRoom 不触发重连');
+      ok(onlineShown, '在线模式（G.online=true）chipRoom 药丸显示出来');
       ok(hasCls && c1 === 1, '自动重连失败时 chipRoom 可点，点它 → 按原房间重新连接');
     }
 

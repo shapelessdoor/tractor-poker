@@ -2778,10 +2778,10 @@
    * 状态条药丸：完整版 / 缩减版
    *   屏幕宽度不足以完整显示（一行折不下）时自动改用缩减版：
    *   去掉标签词，只保留最关键的数字 / 花色 / 名字 ——
-   *     第 3 局 → 3局   主牌 ♠ 黑桃 → 主♠   级牌 4 → 级4
+   *     第 3 局 → 局3   主牌 ♠ 黑桃 → 主♠   级牌 4 → 级4
    *     坐庄 我方 · 书冬 → 庄书冬   出牌 → 出
    *     连接中断，15 秒后重连… → 断·15秒重连
-   *     轮到：书花 → 该书花   🤖 托管 · 玩家1 · 跟牌省牌 → 托玩家1跟牌省牌
+   *     轮到：书花 → 到书花   🤖 托管 · 玩家1 · 跟牌省牌 → 托玩家1跟牌省牌
    *     记牌 · 已出 18/108 → 记18/108   前几轮出牌 · 2 轮 → 2轮
    *     得分 0 : 5 → 分0:5
    *   实在还放不下就保持缩减版、按 DOM 顺序折行：
@@ -2830,7 +2830,7 @@
     if (r) {
       var el;
       el = $('chipRound');
-      if (el) el.textContent = C ? (G.roundNo + '局') : ('第 ' + G.roundNo + ' 局');
+      if (el) el.textContent = C ? ('局' + G.roundNo) : ('第 ' + G.roundNo + ' 局');
       el = $('chipTrump');
       if (el) el.textContent = C ? trumpShort() : ('主牌 ' + trumpTextShort());
       el = $('chipLevel');
@@ -2843,7 +2843,7 @@
       el = $('chipTurn');
       if (el) {
         if (G.showingTrick) el.textContent = C ? '展示中' : '本轮出牌展示中…';
-        else if (r.phase === 'playing') el.textContent = C ? ('该' + seatName(r.turn)) : ('轮到：' + seatName(r.turn));
+        else if (r.phase === 'playing') el.textContent = C ? ('到' + seatName(r.turn)) : ('轮到：' + seatName(r.turn));
         else el.textContent = '';
       }
       el = $('chipCounter');
@@ -2881,6 +2881,8 @@
     }
     var chipRoom = $('chipRoom');
     if (chipRoom) {
+      // 单机模式没有在线房间 → chipRoom 药丸整颗不显示；在线才显示
+      chipRoom.hidden = !G.online;
       var st = G.netStatus || { text: '', err: false };
       chipRoom.textContent = C ? roomChipShort(st.text) : st.text;
       chipRoom.classList.toggle('off', !!st.err);

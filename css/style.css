@@ -889,6 +889,8 @@ table.score-table th { color: var(--ink-soft); font-weight: 600; }
 /* ---------------- 在线状态 / 房间名 ---------------- */
 .net-chip { color: #0ea5e9; border-color: #0ea5e9; font-weight: 700; }
 .net-chip.off { color: var(--ink-soft); border-color: var(--line); }
+/* 单机模式没有在线房间 → chipRoom 药丸整颗不显示（hidden 由 applyStatusChips() 维护） */
+.net-chip[hidden] { display: none; }
 /* 自动重连失败 / 断线重连中 → 药丸可点，点了按原房间重新连接 */
 .net-chip.reconnect { cursor: pointer; border-style: dashed; }
 .net-chip.reconnect:hover { background: #eff6ff; }
