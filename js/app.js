@@ -2782,7 +2782,7 @@
    *     坐庄 我方 · 书冬 → 庄书冬   出牌 → 出
    *     连接中断，15 秒后重连… → 断·15秒重连
    *     轮到：书花 → 到书花   🤖 托管 · 玩家1 · 跟牌省牌 → 托玩家1跟牌省牌
-   *     记牌 · 已出 18/108 → 记18/108   前几轮出牌 · 2 轮 → 2轮
+   *     记牌 · 已出 18/108 → 记18/108   前几轮出牌 · 2 轮 → 前2轮
    *     得分 0 : 5 → 分0:5
    *   实在还放不下就保持缩减版、按 DOM 顺序折行：
    *     chipRound → chipTrump → chipLevel → chipDefending → chipPhase → chipRoom →
@@ -2857,7 +2857,7 @@
       if (el) {
         var rn = G.recentTricks === 0 ? '全部' : G.recentTricks + ' 轮';
         el.innerHTML = C
-          ? '<b id="recentNTop">' + (G.recentTricks === 0 ? '全部' : G.recentTricks + '轮') + '</b>'
+          ? '<b id="recentNTop">' + (G.recentTricks === 0 ? '全部' : '前' + G.recentTricks + '轮') + '</b>'
           : '<span class="chip-txt">前几轮出牌<b id="recentNTop"> · ' + rn + '</b></span><span class="chip-short">⏱</span>';
       }
       el = $('chipScore');

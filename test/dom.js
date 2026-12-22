@@ -906,7 +906,7 @@ function groupSnapshot(doc) {
     ok(g('chipTurn') === '到你', '缩减：chipTurn 轮到：你 → ' + g('chipTurn'));
     ok($('chipRoom').hidden === true, '单机模式（G.online=false）chipRoom 药丸不显示');
     ok(/^记\d+\/108$/.test(g('chipCounter')), '缩减：chipCounter → ' + g('chipCounter'));
-    ok(/^(\d+轮|全部)$/.test(g('chipRecentTop')), '缩减：chipRecentTop → ' + g('chipRecentTop'));
+    ok(/^(前\d+轮|全部)$/.test(g('chipRecentTop')), '缩减：chipRecentTop → ' + g('chipRecentTop'));
     ok(/^分\d+:\d+$/.test(g('chipScore')), '缩减：chipScore → ' + g('chipScore'));
 
     // 房间药丸：断线缩减 / 自动重连失败 / 已连接
