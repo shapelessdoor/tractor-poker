@@ -196,13 +196,16 @@
       <div class="hand" id="hand2"></div>
     </div>
 
-    <!-- 看客：四家手牌已在牌桌上全明，这里看底牌与看客名单 -->
+    <!-- 看客：四家手牌已在牌桌上全明，这里看底牌与看客名单。
+         原来是**五行**（底牌块 + 四家各一块）→ 现在压成**一颗「看底牌」按钮 + 两行四家**：
+         底牌不再常驻面板，挪进 #modalSpecKitty 弹窗，点按钮才开。 -->
     <div class="spec-panel" id="specPanel" hidden>
       <div class="spec-head">👁 <b>看客视角</b> · 房间 <b id="specRoom">----</b>
         · 你没有手牌，但<b>四家手牌与底牌都是明的</b></div>
-      <div class="spec-block">
-        <div class="spec-block-head"><b>🃏 底牌</b><span class="sb-count" id="specKittyCount"></span></div>
-        <div class="spec-kitty seat-hand-face" id="specKitty"></div>
+      <div class="spec-actions">
+        <button class="btn btn-ghost" id="btnSpecKitty"
+          title="打开「底牌」弹窗，看本局的 8 张底牌（暗置时会提示不取不扣）">🃏 看底牌</button>
+        <span class="sb-count" id="specKittyCount"></span>
       </div>
       <div id="specHands"></div>
     </div>
@@ -346,6 +349,17 @@
       <div class="modal-foot">
         <button class="btn btn-accent" id="btnKittyAuto">推荐扣牌</button>
         <button class="btn btn-primary" id="btnKittyConfirm" disabled>确认扣牌</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 模态：看客的底牌（原「五行」里那块常驻 .spec-block 已改成弹窗，
+       由看客面板的 #btnSpecKitty 打开；#specKitty 的 id 与渲染逻辑一行未改） -->
+  <div class="modal hidden" id="modalSpecKitty">
+    <div class="modal-card">
+      <div class="modal-head"><h2>🃏 底牌</h2><button class="close" data-close="modalSpecKitty">×</button></div>
+      <div class="modal-body">
+        <div class="spec-kitty seat-hand-face" id="specKitty"></div>
       </div>
     </div>
   </div>

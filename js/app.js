@@ -1459,6 +1459,10 @@
       b.addEventListener('click', function () { closeModal(b.getAttribute('data-close')); });
     });
 
+    // 看客「看底牌」→ 底牌弹窗（内容由 renderSpectatorDock 填进 #specKitty，
+    // 五行里的底牌块改成了弹窗，这里只负责开合）
+    $('btnSpecKitty').addEventListener('click', function () { openModal('modalSpecKitty'); });
+
     // 自动托管
     $('btnAuto').addEventListener('click', toggleAuto);
     $('autoStrategy').addEventListener('change', function () {
@@ -3162,6 +3166,8 @@
     var r = G.round;
     var me = G.mySeat;
     var sp = $('specPanel'); if (sp) sp.hidden = true;
+    // 已经不是看客了 → 底牌弹窗一并收起（否则会留一个点不开的孤儿弹窗）
+    if (!$('modalSpecKitty').classList.contains('hidden')) closeModal('modalSpecKitty');
     var hr0 = $('handRow0'); if (hr0) hr0.hidden = false;
     $('myInfo').innerHTML = seatInfoHTML(me);
     $('hand0').innerHTML = handCardsHTML(me);

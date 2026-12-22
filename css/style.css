@@ -1002,6 +1002,10 @@ body.spec-mode .actionbar { display: none; }
  * 旧版 46vh 会把最后几家的手牌直接裁掉。 */
 body.spec-mode .hand-dock { max-height: 62vh; overflow-y: auto; }
 .spec-panel { display: flex; flex-direction: column; gap: 8px; }
+/* 「看底牌」按钮行 —— 原来常驻在面板里的底牌 .spec-block 已改成 #modalSpecKitty 弹窗，
+   这里只剩一颗按钮 + 张数提示（五行 → 两行一按钮的那颗「按钮」） */
+.spec-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.spec-actions .sb-count { font-size: 12px; color: var(--ink-soft); font-weight: 700; }
 .spec-head {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   background: linear-gradient(90deg, #eef2ff, #f5f3ff); border: 1px solid #c7d2fe;
@@ -1036,7 +1040,9 @@ body.spec-mode .hand-dock { max-height: 62vh; overflow-y: auto; }
 
 /* ---------------- 在线模式的开关与局部隐藏 ---------------- */
 .spec-panel[hidden] { display: none; }                 /* .spec-panel 是 flex，会盖掉 [hidden] */
-#specHands { display: flex; flex-direction: column; gap: 8px; }
+/* 四家明牌从**四行**（一列四块）压成**两行**（2×2 网格）——
+   面板高度直接砍半，看客不用再上下滚四屏去看四家。 */
+#specHands { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 body.online-mode #ctlPartner,
 body.online-mode #ctlTrick, body.online-mode #tipTrick,
 body.online-mode #ctlThink, body.online-mode #tipThink { display: none; }

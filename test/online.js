@@ -384,6 +384,28 @@ const DIRS = ['E', 'N', 'W', 'S'];
     ok(dC.getElementById('specRoom').textContent === GA.netRoomCode, '看客面板显示房间名');
     ok(dC.querySelectorAll('#seat1 .card-back').length > 0, '看客在牌桌上仍看到牌背（明牌在下面面板）');
 
+    /* ---- 五行 → 两行一按钮：底牌块改成弹窗，四家改 2×2 ---- */
+    ok(!dC.querySelector('#specPanel > .spec-block'),
+      '看客面板不再常驻底牌 .spec-block（底牌已挪进弹窗）');
+    ok(!!dC.getElementById('btnSpecKitty') &&
+       !!dC.getElementById('specPanel').contains(dC.getElementById('btnSpecKitty')),
+      '看客面板上有「看底牌」按钮 #btnSpecKitty');
+    const mk = dC.getElementById('modalSpecKitty');
+    ok(!!mk, '「底牌」弹窗 #modalSpecKitty 存在');
+    ok(!!mk && !!mk.contains(dC.getElementById('specKitty')),
+      '#specKitty 挂在弹窗里（id 与渲染逻辑一行未改）');
+    ok(!!mk && mk.classList.contains('hidden'), '弹窗默认收起，不挡牌桌');
+    ok(!!mk && !!mk.querySelector('[data-close="modalSpecKitty"]'), '弹窗带「×」关闭按钮');
+    dC.getElementById('btnSpecKitty').click();
+    ok(!dC.getElementById('modalSpecKitty').classList.contains('hidden'),
+      '点「看底牌」→ 弹窗打开');
+    ok(dC.querySelectorAll('#modalSpecKitty #specKitty .card').length === 8,
+      '弹窗里就是那 8 张底牌，实际 ' + dC.querySelectorAll('#modalSpecKitty #specKitty .card').length);
+    ok(!dC.getElementById('specPanel').hidden, '开弹窗时看客面板本身仍在（只是底牌搬了家）');
+    mk.querySelector('[data-close]').click();
+    ok(dC.getElementById('modalSpecKitty').classList.contains('hidden'),
+      '点「×」关掉弹窗（走通用 data-close 接线）');
+
     /* ---- 本房人员：看客自己**和在座真人**都要看得到同一份名单 ---- */
     await waitUntil(() => !dA.getElementById('memberCard').hidden &&
       /老三/.test(dA.getElementById('memberList').textContent), 8000, 'A 看到本房人员');
@@ -425,6 +447,10 @@ const DIRS = ['E', 'N', 'W', 'S'];
       '看客手牌区放高到 62vh（旧版 46vh）并允许内部滚动');
     ok(!!dC.getElementById('specKitty').classList.contains('seat-hand-face'),
       '看客底牌挂 .seat-hand-face → 走放大后的铺开样式');
+    ok(/#specHands \{[^}]*display: grid[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/.test(specCss),
+      '四家明牌排成两行（#specHands 是 2 列网格，原为一列四块）');
+    ok(/\.spec-actions \{[^}]*display: flex/.test(specCss),
+      '「看底牌」按钮行 .spec-actions 有样式（五行里的按钮那一行）');
 
     /* ================= 6. 真人自己出牌 + 退出房间 → 机器人接管 ================= */
     section('第一轮出牌：真人自己出牌（操作栏必须是「出牌」）');
