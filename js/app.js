@@ -1613,11 +1613,14 @@
     // 视口一变（转屏 / 拖窗口 / 调字号）就重排手牌；rAF 去抖，连拖不会排几十遍
     if (window.addEventListener) {
       var layoutRaf = 0;
-      window.addEventListener('resize', function () {
+      var relayoutAll = function () {
         if (layoutRaf) return;
         var raf = window.requestAnimationFrame || function (f) { return setTimeout(f, 16); };
         layoutRaf = raf(function () { layoutRaf = 0; layoutHands(); layoutStatusbar(); });
-      });
+      };
+      window.addEventListener('resize', relayoutAll);
+      // 横竖屏切换：除了 resize，有些浏览器还会单独发 orientationchange（可能早于尺寸更新）
+      window.addEventListener('orientationchange', relayoutAll);
     }
   }
 
@@ -2910,6 +2913,55 @@
     return false;
   }
 
+  /* ---------------- ④ 手机竖屏：牌桌 + 手牌区 精确铺满一屏 ----------------
+   * 竖屏（≤760 宽且高 ≥ 宽）时：左右两栏整块隐藏（CSS），这里按
+   * 「可视高 − 顶栏 − 状态条」把剩余高度分给牌桌和手牌区：
+   *   · 牌桌保底 PORTRAIT_MIN_TABLE = 280（四个名牌 + 1× 出牌不遮挡）；
+   *   · 手牌区最多给到它的自然内容高度 —— 放得下就整块露出、不用内部纵向滚；
+   *   · 放不下时手牌区先让位 / 内部滚动，牌桌仍守住保底高；
+   *   · 每次重排后按手牌区最新宽度再叠放一次手牌 → 永不横向滚动。
+   * 横屏 / 非手机 → 清掉行内高度，回到原 CSS 布局（③ / ≤760 档）。
+   * 每次 render / resize / 转屏 / 字号切换 / 状态条换行后都会重算。 */
+  var PORTRAIT_MIN_TABLE = 280;
+
+  function layoutMobilePortrait() {
+    var w = window.innerWidth || 0, h = window.innerHeight || 0;
+    var on = w > 0 && w <= 760 && h >= w;
+    var board = document.querySelector ? document.querySelector('.board') : null;
+    var dock = $('handDock');
+    if (!on) {
+      if (board) { board.style.height = ''; board.style.minHeight = ''; }
+      if (dock) { dock.style.height = ''; dock.style.maxHeight = ''; }
+      layoutHands();          // 清掉行内高度后手牌区宽度可能变（滚动条消失）
+      return;
+    }
+    if (!board || !dock || !(h > 0)) return;
+    var tb = document.querySelector('.topbar');
+    var sb = $('statusbar');
+    var avail = h - (tb ? tb.offsetHeight : 0) - (sb ? sb.offsetHeight : 0);
+    if (!(avail > 0)) return;
+    var cs = window.getComputedStyle ? window.getComputedStyle(board) : null;
+    var padV = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 0;
+
+    // 先清掉上一次的行内高度再量：dock.scrollHeight 才是「全部内容的自然高度」
+    dock.style.height = '';
+    dock.style.maxHeight = '';
+    board.style.height = '';
+    board.style.minHeight = '';
+    // scrollHeight = 内容 + padding；再加边框（offsetHeight − clientHeight）才是「整块露出不滚」要的高度
+    var dockContent = dock.scrollHeight + Math.max(0, dock.offsetHeight - dock.clientHeight);
+
+    var maxDock = avail - padV - PORTRAIT_MIN_TABLE;
+    var dockH = maxDock > 0 ? Math.min(dockContent, maxDock) : 0;
+    if (dockH < 0) dockH = 0;
+    dock.style.height = dockH + 'px';
+    dock.style.maxHeight = dockH + 'px';
+    board.style.height = (avail - dockH) + 'px';
+    board.style.minHeight = '0';
+    // 手牌区高度定了（可能出现纵向滚动条 → 可用宽变窄）→ 手牌按最新宽度再叠放一次
+    layoutHands();
+  }
+
   /* 实测：完整版放不下就切缩减版；窗口够宽后再切回完整版。
      jsdom / 不可见时 clientWidth 为 0 → 直接返回（保持默认的完整版）。 */
   function layoutStatusbar() {
@@ -2917,13 +2969,11 @@
     if (!sb || !(sb.clientWidth > 0)) return;
     if (G.sbCompact) {
       G.sbCompact = false; applyStatusChips();
-      if (!statusbarWraps(sb)) return;             // 完整版放得下 → 用回完整版
-      G.sbCompact = true; applyStatusChips();
-      return;
-    }
-    if (statusbarWraps(sb)) {
+      if (statusbarWraps(sb)) { G.sbCompact = true; applyStatusChips(); }
+    } else if (statusbarWraps(sb)) {
       G.sbCompact = true; applyStatusChips();
     }
+    layoutMobilePortrait();   // 状态条高度可能变了 → 竖屏重新精确铺满一屏（横屏则清行内高度）
   }
 
   function renderStatus() {
@@ -3846,7 +3896,8 @@
     renderLobby: renderLobby,
     // 状态条药丸：强制切完整 / 缩减版（测试 / 调试用；正常由 layoutStatusbar 自动切）
     setStatusCompact: function (v) { G.sbCompact = !!v; applyStatusChips(); },
-    layoutStatusbar: layoutStatusbar
+    layoutStatusbar: layoutStatusbar,
+    layoutMobilePortrait: layoutMobilePortrait
   };
 
   // ------------------------------------------------------------------

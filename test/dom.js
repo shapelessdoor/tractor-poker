@@ -108,6 +108,19 @@ ok(/var step = n > 1 \? Math\.floor\(\(avail - cw\) \/ \(n - 1\)\) : cw;/.test(a
 ok(/\.seat-hand-face \{[\s\S]*?display: grid;[\s\S]*?column-gap: 0;/.test(css) &&
    !/\.seat-hand-face \{[^}]*flex-wrap: wrap/.test(css),
   '看客明牌改成叠放网格（不再 flex-wrap 折行）');
+/* 手机竖屏（orientation: portrait）：隐藏左右两栏 + 单屏不滚；横屏清行内高度回原布局 */
+ok(/@media \(max-width: 760px\) and \(orientation: portrait\)[\s\S]*?\.side-panel, \.side-left, \.side-right \{ display: none; \}/.test(css) &&
+   /@media \(max-width: 760px\) and \(orientation: portrait\)[\s\S]*?body \{ height: 100dvh; overflow: hidden; \}/.test(css) &&
+   /@media \(max-width: 760px\) and \(orientation: portrait\)[\s\S]*?\.hand-dock \{ max-height: none; overflow-y: auto/.test(css),
+  '手机竖屏（≤760 宽 + orientation:portrait）隐藏左右两栏、整页单屏不滚');
+ok(/function layoutMobilePortrait\(\)/.test(appSrc0) &&
+   /var on = w > 0 && w <= 760 && h >= w;/.test(appSrc0) &&
+   /board\.style\.height = ''; board\.style\.minHeight = '';/.test(appSrc0) &&
+   /PORTRAIT_MIN_TABLE = 280/.test(appSrc0),
+  'layoutMobilePortrait：竖屏按可视高分牌桌（保底 280）/ 手牌区，横屏清行内高度回原布局');
+ok(/dock\.style\.height = dockH \+ 'px'/.test(appSrc0) && /手牌区高度定了[\s\S]{0,140}?layoutHands\(\);/.test(appSrc0),
+  '竖屏重排后按手牌区最新宽度再叠放一次手牌 → 永不横向滚动');
+
 /* 状态条药丸：不靠 CSS order 重排（保持 DOM 顺序），宽度不够时换缩减版文案 */
 ok(!/\.chip-turn \{[^}]*order:/.test(css) && !/\.chip-btn \{[^}]*order:/.test(css) &&
    !/#recentNTop \{[^}]*display:\s*none/.test(css),
@@ -894,6 +907,8 @@ function groupSnapshot(doc) {
     const g = (id) => (($(id) || {}).textContent || '').replace(/\s+/g, ' ').trim();
     ok(!!S && typeof S.setStatusCompact === 'function',
       '暴露了 setStatusCompact（状态条完整 / 缩减切换）');
+    ok(typeof S.layoutMobilePortrait === 'function' && typeof S.layoutStatusbar === 'function',
+      '暴露 layoutStatusbar / layoutMobilePortrait（状态条换行 + 手机竖屏铺满）');
     // jsdom 量不到宽度 → 默认完整版
     ok(S.G.sbCompact === false && g('chipRound') === '第 ' + S.G.roundNo + ' 局',
       '默认完整版：chipRound = 「' + g('chipRound') + '」');
