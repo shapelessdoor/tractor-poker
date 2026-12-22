@@ -268,9 +268,10 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .card.joker.big { color: var(--red); }
 .card.joker.small { color: #111827; }
 .card.joker .suit { font-size: 24px; }
+/* 主牌（trump）边框 —— 用 --red 红色，与普通牌的灰边、花色红字区分开 */
 .card.is-trump::after {
   content: ""; position: absolute; inset: 0; border-radius: 9px;
-  box-shadow: inset 0 0 0 2px var(--accent); pointer-events: none;
+  box-shadow: inset 0 0 0 2px var(--red); pointer-events: none;
 }
 
 /* ---------------- Hand dock ---------------- */
@@ -1005,10 +1006,8 @@ body.spec-mode .actionbar { display: none; }
  * 旧版 46vh 会把最后几家的手牌直接裁掉。 */
 body.spec-mode .hand-dock { max-height: 62vh; overflow-y: auto; }
 .spec-panel { display: flex; flex-direction: column; gap: 8px; }
-/* 「看底牌」按钮行 —— 原来常驻在面板里的底牌 .spec-block 已改成 #modalSpecKitty 弹窗，
-   这里只剩一颗按钮 + 张数提示（五行 → 两行一按钮的那颗「按钮」） */
-.spec-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
-.spec-actions .sb-count { font-size: 12px; color: var(--ink-soft); font-weight: 700; }
+/* 「看底牌」按钮行（.spec-actions）与 #modalSpecKitty 底牌弹窗已按需求隐藏下线，
+   对应规则一并移除 —— 看客面板现在只剩 header + 四家明牌 */
 .spec-head {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   background: linear-gradient(90deg, #eef2ff, #f5f3ff); border: 1px solid #c7d2fe;
@@ -1032,9 +1031,8 @@ body.spec-mode .hand-dock { max-height: 62vh; overflow-y: auto; }
 .seat-hand-face .card .rank { font-size: 14px; }
 .seat-hand-face .card .suit { font-size: 17px; margin-top: 0; }
 .seat-hand-face .card .corner { display: none; }
-.seat-hand-face .card.is-trump::after { box-shadow: inset 0 0 0 1px var(--accent); border-radius: 5px; }
+.seat-hand-face .card.is-trump::after { box-shadow: inset 0 0 0 1px var(--red); border-radius: 5px; }
 /* 看客的底牌入口 */
-.spec-kitty { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 
 /* ---------------- 在线弹窗通用 ---------------- */
 .online-note { background: var(--bg-2); border-radius: 10px; padding: 9px 12px; font-size: 12.5px; color: var(--ink-soft); margin-top: 10px; line-height: 1.6; }

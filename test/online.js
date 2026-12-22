@@ -379,32 +379,23 @@ const DIRS = ['E', 'N', 'W', 'S'];
     ok(!!dC.querySelector('#specHands .dir-badge.sm.dir-e') &&
        !!dC.querySelector('#specHands .dir-badge.sm.dir-n'),
       '看客面板里也带东南西北徽章');
-    await waitUntil(() => dC.querySelectorAll('#specKitty .card').length === 8, 8000, '看客看底牌');
-    ok(dC.querySelectorAll('#specKitty .card').length === 8, '看客看得到 8 张底牌');
     ok(dC.getElementById('specRoom').textContent === GA.netRoomCode, '看客面板显示房间名');
     ok(dC.querySelectorAll('#seat1 .card-back').length > 0, '看客在牌桌上仍看到牌背（明牌在下面面板）');
 
-    /* ---- 五行 → 两行一按钮：底牌块改成弹窗，四家改 2×2 ---- */
+    /* ---- 「看底牌」按钮 + #modalSpecKitty 底牌弹窗已按需求**隐藏下线** ----
+       按钮、弹窗、底牌渲染、对应样式规则都不再存在（不是留 display:none），
+       看客面板只剩 header + 四家明牌两行 */
     ok(!dC.querySelector('#specPanel > .spec-block'),
-      '看客面板不再常驻底牌 .spec-block（底牌已挪进弹窗）');
-    ok(!!dC.getElementById('btnSpecKitty') &&
-       !!dC.getElementById('specPanel').contains(dC.getElementById('btnSpecKitty')),
-      '看客面板上有「看底牌」按钮 #btnSpecKitty');
-    const mk = dC.getElementById('modalSpecKitty');
-    ok(!!mk, '「底牌」弹窗 #modalSpecKitty 存在');
-    ok(!!mk && !!mk.contains(dC.getElementById('specKitty')),
-      '#specKitty 挂在弹窗里（id 与渲染逻辑一行未改）');
-    ok(!!mk && mk.classList.contains('hidden'), '弹窗默认收起，不挡牌桌');
-    ok(!!mk && !!mk.querySelector('[data-close="modalSpecKitty"]'), '弹窗带「×」关闭按钮');
-    dC.getElementById('btnSpecKitty').click();
-    ok(!dC.getElementById('modalSpecKitty').classList.contains('hidden'),
-      '点「看底牌」→ 弹窗打开');
-    ok(dC.querySelectorAll('#modalSpecKitty #specKitty .card').length === 8,
-      '弹窗里就是那 8 张底牌，实际 ' + dC.querySelectorAll('#modalSpecKitty #specKitty .card').length);
-    ok(!dC.getElementById('specPanel').hidden, '开弹窗时看客面板本身仍在（只是底牌搬了家）');
-    mk.querySelector('[data-close]').click();
-    ok(dC.getElementById('modalSpecKitty').classList.contains('hidden'),
-      '点「×」关掉弹窗（走通用 data-close 接线）');
+      '看客面板不常驻底牌 .spec-block');
+    ok(dC.querySelectorAll('#btnSpecKitty').length === 0,
+      '看客面板上没有「看底牌」按钮 #btnSpecKitty（已隐藏下线）');
+    ok(dC.querySelectorAll('#modalSpecKitty').length === 0,
+      '「底牌」弹窗 #modalSpecKitty 已从页面移除');
+    ok(dC.querySelectorAll('#specKitty').length === 0 &&
+       dC.querySelectorAll('#specKittyCount').length === 0,
+      '#specKitty / #specKittyCount 都不存在（底牌不再单独渲染）');
+    ok(!dC.getElementById('specPanel').hidden,
+      '看客面板本身仍在，四家明牌照常展示');
 
     /* ---- 记牌器：**标注与说明文字必须同源** ----
        原来两处各写一份判定，说明那份漏了「看客」→ 看客会「格子标着底牌、
@@ -465,12 +456,12 @@ const DIRS = ['E', 'N', 'W', 'S'];
       '看客手牌牌面放大到 46×66（旧版 22×32 的小牌）');
     ok(/body\.spec-mode \.hand-dock \{[^}]*max-height: 62vh/.test(specCss),
       '看客手牌区放高到 62vh（旧版 46vh）并允许内部滚动');
-    ok(!!dC.getElementById('specKitty').classList.contains('seat-hand-face'),
-      '看客底牌挂 .seat-hand-face → 走放大后的铺开样式');
+    ok(dC.querySelectorAll('#specKitty').length === 0,
+      '看客底牌容器 #specKitty 已随「看底牌」功能一起下线');
     ok(/#specHands \{[^}]*display: grid[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/.test(specCss),
       '四家明牌排成两行（#specHands 是 2 列网格，原为一列四块）');
-    ok(/\.spec-actions \{[^}]*display: flex/.test(specCss),
-      '「看底牌」按钮行 .spec-actions 有样式（五行里的按钮那一行）');
+    ok(!/\.spec-actions\s*\{/.test(specCss) && !/\.spec-kitty\s*\{/.test(specCss),
+      '「看底牌」按钮行 .spec-actions 与底牌块 .spec-kitty 的样式规则已移除');
 
     /* ================= 6. 真人自己出牌 + 退出房间 → 机器人接管 ================= */
     section('第一轮出牌：真人自己出牌（操作栏必须是「出牌」）');

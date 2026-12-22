@@ -862,8 +862,17 @@ function groupSnapshot(doc) {
       '记牌器的底牌标注与说明文字共用 seesKitty()，不再各写一份判定');
     ok(/function seesKitty\(r\) \{[\s\S]{0,220}?humanSeats\(\)\.indexOf\(r\.kittySeat\(\)\)/.test(appSrc),
       'seesKitty 以庄家座位为准 —— 只有庄家才标注（看客按你的口径保留）');
-    ok(/\.spec-actions \{[^}]*justify-content: flex-end/.test(css),
-      '看客「看底牌」按钮行靠右（justify-content: flex-end）');
+    /* 「看底牌」按钮 + #modalSpecKitty 底牌弹窗已按需求隐藏下线：
+       页面里不再有这两个节点，样式规则也一并删掉（不是留着 display:none） */
+    const idxSrc = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    ok(!/id="btnSpecKitty"/.test(idxSrc) && !/id="modalSpecKitty"/.test(idxSrc),
+      '「看底牌」按钮 #btnSpecKitty 与底牌弹窗 #modalSpecKitty 已从页面移除');
+    ok(!/id="specKitty"/.test(idxSrc) && !/id="specKittyCount"/.test(idxSrc),
+      '弹窗里的 #specKitty 与张数提示 #specKittyCount 一并移除');
+    ok(!/\.spec-actions\s*\{/.test(css) && !/\.spec-kitty\s*\{/.test(css),
+      '「看底牌」按钮行 .spec-actions 与底牌块 .spec-kitty 的样式规则已移除');
+    ok(!/is-trump[^}]*var\(--accent\)/.test(css) && /\.card\.is-trump::after[^}]*var\(--red\)/.test(css),
+      '主牌（is-trump）边框用红色 var(--red)，不再是琥珀色 var(--accent)');
   }
   if (!gotHint) { console.log('\nFAILED ' + fail + '/' + (pass + fail)); process.exit(1); }
 

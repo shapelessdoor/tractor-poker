@@ -1522,9 +1522,8 @@
       b.addEventListener('click', function () { closeModal(b.getAttribute('data-close')); });
     });
 
-    // 看客「看底牌」→ 底牌弹窗（内容由 renderSpectatorDock 填进 #specKitty，
-    // 五行里的底牌块改成了弹窗，这里只负责开合）
-    $('btnSpecKitty').addEventListener('click', function () { openModal('modalSpecKitty'); });
+    // 看客「看底牌」按钮 + #modalSpecKitty 底牌弹窗已按需求隐藏下线，
+    // 这里不再有开合接线（原先：$('btnSpecKitty') → openModal('modalSpecKitty')）
 
     // 自动托管（玩家1 / 玩家2 各一颗，开关互不影响）
     $('btnAuto').addEventListener('click', function () { toggleAuto(0); });
@@ -3039,33 +3038,9 @@
         }).join('');
       }
 
-      // 底牌：暗置 → 提示；扣下了 → 扣的那 8 张；还在庄家手上 → 那 8 张；已并入手牌 → 提示
-      var kc = $('specKittyCount');
-      var kh = $('specKitty');
-      if (kh) {
-        var cards = null, note = '';
-        if (r.kittyFaceDown) {
-          note = '底牌暗置 · 本局不取不扣';
-        } else if (r.discarded && r.discarded.length === 8) {
-          cards = r.discarded;
-        } else if (r.kitty && r.kitty.length === 8) {
-          cards = r.kitty;
-        } else if (r.kittyOriginal && r.kittyOriginal.length === 8) {
-          cards = r.kittyOriginal;
-          note = '底牌（本局原始底牌）';
-        } else {
-          note = '底牌已并入手牌';
-        }
-        if (cards) {
-          kh.innerHTML = cards.map(function (c) {
-            return cardHTML(c, { ctx: r.ctx(), seat: null, grp: 'spec' });
-          }).join('');
-          if (kc) kc.textContent = '8 张';
-        } else {
-          kh.innerHTML = '<span class="hint">' + note + '</span>';
-          if (kc) kc.textContent = note;
-        }
-      }
+      // 「看底牌」按钮 + #modalSpecKitty 底牌弹窗已按需求隐藏下线 ——
+      // 原先往 #specKittyCount / #specKitty 填底牌的那段渲染一并移除，
+      // 看客面板现在只画四家明牌；记牌器的底牌标注仍走 seesKitty()，不受影响。
     }
   }
 
@@ -3281,8 +3256,7 @@
     var r = G.round;
     var me = G.mySeat;
     var sp = $('specPanel'); if (sp) sp.hidden = true;
-    // 已经不是看客了 → 底牌弹窗一并收起（否则会留一个点不开的孤儿弹窗）
-    if (!$('modalSpecKitty').classList.contains('hidden')) closeModal('modalSpecKitty');
+    // 「看底牌」按钮与 #modalSpecKitty 已隐藏下线 → 没有孤儿弹窗要收
     var hr0 = $('handRow0'); if (hr0) hr0.hidden = false;
     $('myInfo').innerHTML = seatInfoHTML(me);
     $('hand0').innerHTML = handCardsHTML(me);
