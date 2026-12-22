@@ -271,8 +271,6 @@
     return '<div class="' + cls + '"' + attrs + '>' + inner + '</div>';
   }
 
-  function backHTML(mini) { return '<div class="card-back' + (mini ? ' mini' : '') + '"></div>'; }
-
   // ------------------------------------------------------------------
   // 选中卡管理
   // ------------------------------------------------------------------
@@ -2897,25 +2895,13 @@
       '<span class="pcount">' + handCount(seat) + ' 张</span>';
   }
 
-  // 桌上：只显示他人牌背；我的手牌统一放到下方大号手牌区
+  // 桌上四方都挂名牌（**含真人玩家自己这一方**，双人同屏时 0 / 2 两位真人的名牌都在）；
+  // 牌桌上不再画「手牌牌背」（card-back mini）—— 张数本来就写在名牌的「N 张」里。
   function renderSeats() {
     for (var pos = 0; pos < 4; pos++) {
       var el = $('seat' + pos); if (!el) continue;
       var seat = a(pos);                       // 屏幕位置 → 绝对座位（在线模式会转桌）
-      if (pos === 0) {
-        // 下方是「我」的座位：手牌放在底部手牌区，这里留空；
-        // 看客没有手牌区，就把座位信息挂在这里
-        el.innerHTML = G.isSpectator
-          ? '<div class="seat-info">' + seatInfoHTML(seat) + '</div>'
-          : '';
-        continue;
-      }
-      var vertical = (pos === 1 || pos === 3);
-      var shown = Math.min(handCount(seat), 13);
-      var backs = '';
-      for (var i = 0; i < shown; i++) backs += backHTML(true);
-      var handHTML = '<div class="seat-hand-back' + (vertical ? ' vertical' : '') + '">' + backs + '</div>';
-      el.innerHTML = '<div class="seat-info">' + seatInfoHTML(seat) + '</div>' + handHTML;
+      el.innerHTML = '<div class="seat-info">' + seatInfoHTML(seat) + '</div>';
     }
   }
 

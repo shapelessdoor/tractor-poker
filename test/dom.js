@@ -64,16 +64,28 @@ ok(!/\.side-panel \{[^}]*display: none/.test(css),
 ok(/@media \(max-width: 1200px\), \(max-height: 700px\)/.test(css),
   '窄屏 / 矮屏 → 上下堆叠的响应式分档');
 ok(/@media \(min-width: 1800px\)/.test(css), '高分屏 / 超宽屏 → 整体放大一档');
-ok(/\.trick-area \{[^}]*clamp\(250px, calc\(var\(--table-w\) - 480px\), 480px\)/.test(css),
-  '中央出牌区宽度按牌桌可用宽推导，给左右名牌留足 480px → 至少 24px 空隙，永不压盖');
-ok(/@media \(min-width: 1800px\)[\s\S]*?\.trick-area \{[^}]*calc\(var\(--table-w\) - 560px\)/.test(css),
-  '高分屏名牌放大到 236px 时预留位同步抬到 560px（否则会压盖）');
-ok(/@media \(max-width: 1200px\), \(max-height: 700px\)[\s\S]*?\.trick-area \{[\s\S]*?calc\(100% - 440px\)/.test(css),
-  '上下堆叠后牌桌几乎占满整行 → 改用「桌宽百分比」预留两侧名牌');
+ok(/\.table \{[\s\S]*?display: grid;[\s\S]*?"\.\s+top\s+\."[\s\S]*?"left trick\s+right"[\s\S]*?"\.\s+bottom\s+\."/.test(css),
+  '牌桌是 3×3 网格：四方名牌各占一格（上 / 左 / 右 / 下），中央 trick 格给出牌区');
+ok(/\.trick-area \{ position: absolute; inset: 0; \}/.test(css),
+  '出牌区铺满中央格（不再是一个限宽限高的小盒子挤在正中心）');
+ok(/\.slot-top \.card \+ \.card, \.slot-bottom \.card \+ \.card \{[^}]*margin-left: calc\(var\(--trick-step-x\) - var\(--trick-w\)\)/.test(css) &&
+   /\.slot-left \.card \+ \.card, \.slot-right \.card \+ \.card \{[^}]*margin-top: calc\(var\(--trick-step-y\) - var\(--trick-h\)\)/.test(css),
+  '出牌叠放：同一方多张牌用负 margin 互相压住（只露左上角点数 / 花色）');
+ok(/--hand-card-w: 58px;[\s\S]*?--trick-scale: 1;[\s\S]*?--trick-w: calc\(var\(--hand-card-w\) \* var\(--trick-scale\)\)/.test(css),
+  '出牌大小 = 手牌大小 × --trick-scale（1 ~ 3 倍，按分辨率分档）');
+ok(/@media \(min-width: 1400px\) and \(min-height: 840px\)\s*\{ :root \{ --trick-scale: 1\.25/.test(css) &&
+   /@media \(min-width: 2500px\) and \(min-height: 1350px\) \{ :root \{ --trick-scale: 3/.test(css),
+  '出牌大小档位：分辨率够就放大一档，封顶 3 倍');
+ok(/\.card\.trick-card \{[\s\S]*?width: var\(--trick-w\); height: var\(--trick-h\)/.test(css) &&
+   !/\.trick-card \{ transform: scale/.test(css),
+  '桌上打出的牌按 --trick-w / --trick-h 渲染（旧的 transform: scale 小牌已移除）');
 ok(/@media \(max-width: 760px\)[\s\S]*?\.seat-info \{[^}]*max-width: 90px/.test(css),
-  '手机上两侧名牌收窄到 90px，给中央出牌区让位');
-ok(/@media \(max-width: 760px\)[\s\S]*?\.trick-area \{[^}]*calc\(100% - 240px\)/.test(css),
-  '手机上中央出牌区 = 桌宽 − 两侧名牌与空隙 → 两边都不叠');
+  '手机上名牌收窄到 90px');
+ok(!/\.card-back|\.seat-hand-back/.test(css),
+  '牌桌不再画「手牌牌背」：.card-back / .seat-hand-back 样式已移除');
+ok(/\.hand-dock \{[\s\S]*?flex: 0 1 auto; min-height: 0; overflow-y: auto;/.test(css) &&
+   /\.board \{[\s\S]*?flex: 1 1 auto; min-height: 300px;/.test(css),
+  '手牌区会让位（flex-shrink:1 + 内部滚动），牌桌有保底高度 → 桌面区不被手牌区盖住');
 ok(/\.trick-plays \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/.test(css),
   '回顾里每轮出牌改成「两行 × 每行两家」的两列网格');
 ok(/\.seat-hand-face \{[^}]*max-width: none/.test(css),
@@ -208,14 +220,15 @@ function groupSnapshot(doc) {
         const ph = (doc2.getElementById('chipPhase') || {}).textContent || '';
         if (ph === '出牌') break;
         // 庄已经产生、但不是你 → 立刻换 seed（不用等整局开始）
-        const zAll = doc2.querySelectorAll('.badge-zhuang').length;
+        // 牌桌上 #seat0 名牌也有「庄」徽章 → 只数 .seat 里的那一枚（每位庄家恰好 1 枚）
+        const zAll = doc2.querySelectorAll('.seat .badge-zhuang').length;
         if (zAll === 1 && !doc2.querySelector('#myInfo .badge-zhuang')) break;
         // 底牌暗置（无人定主 → 无人取牌）→ 不弹扣底窗，直接进入出牌：换下一个 seed
         await sleep(30);
       }
       const fin = groupSnapshot(doc2);
       const liang = doc2.querySelectorAll('.badge-liang').length;
-      const zhuangN = doc2.querySelectorAll('.badge-zhuang').length;
+      const zhuangN = doc2.querySelectorAll('.seat .badge-zhuang').length;
       const zhuangIsMe = !!doc2.querySelector('#myInfo .badge-zhuang');
       if (fin.handCount === 33 && fin.pairCards > 0 && fin.tracCards > 0 &&
           liang >= 1 && zhuangN === 1 && zhuangIsMe) {
@@ -573,6 +586,18 @@ function groupSnapshot(doc) {
   ok(!!$('scoreCardsA') && !!$('scoreCardsB') && !!cols[0].contains($('scoreCardsA')),
     '本局得分挂在左栏');
 
+  /* ---------- 牌桌：四方 seat-info 都有（含真人自己这一方）+ 不再有 card-back mini ---------- */
+  const seatInfos = [...doc.querySelectorAll('#table .seat > .seat-info')];
+  ok(seatInfos.length === 4, '牌桌四方都挂着 seat-info（含你这一方），实际 ' + seatInfos.length);
+  ok(seatInfos.every((e) => e.textContent.trim().length > 0), '四方 seat-info 都有内容（名字 / 我方对方 / 张数）');
+  ok(/张/.test(($('seat0') || {}).textContent || '') && /你/.test(($('seat0') || {}).textContent || ''),
+    'seat0（真人玩家这一方）显示了名牌：' + (($('seat0') || {}).textContent || '').replace(/\s+/g, ' ').trim());
+  ok(doc.querySelectorAll('.card-back').length === 0 && doc.querySelectorAll('.seat-hand-back').length === 0,
+    '桌面区域不再显示 card-back mini 牌背');
+  ok(!/seat-hand-back/.test(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')) &&
+     !/backHTML/.test(fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8')),
+    'index.html 没有 seat-hand-back 占位、app.js 没有 backHTML 渲染');
+
   /* ---------- 右栏清空：**只搬展示位置，功能逻辑一行未改** ----------
      设置 → 顶栏「设置」弹窗；记牌 / 前几轮出牌 → 状态条药丸；
      「回顾 · 已结束的局」块已**整个删除**（逐局回顾改走统计表每行的「回顾」按钮）。 */
@@ -721,12 +746,14 @@ function groupSnapshot(doc) {
   section('庄 / 定主 徽章');
   const zhuangEls = [...doc.querySelectorAll('.badge-zhuang')];
   const liangEls = [...doc.querySelectorAll('.badge-liang')];
-  ok(zhuangEls.length === 1, '全页「庄」徽章只有 1 个，实际 ' + zhuangEls.length);
-  ok(zhuangEls.length === 1 && !!zhuangEls[0].closest('#myInfo'),
-    '「庄」只挂在坐庄人（本局 = 你）名字旁，实际位置 ' +
-    (zhuangEls.length ? (zhuangEls[0].closest('#myInfo') ? '#myInfo' : '其他') : '无'));
+  /* 你这一方的 seat-info 现在**牌桌 #seat0 和手牌区 #myInfo 各挂一处**（同一座位），
+     所以「庄」徽章是 2 枚（各 1 次）；别的座位仍然只有 1 枚。 */
+  ok(zhuangEls.length === 2 &&
+     zhuangEls.filter((e) => e.closest('#seat0')).length === 1 &&
+     zhuangEls.filter((e) => e.closest('#myInfo')).length === 1,
+    '「庄」徽章只挂坐庄人（本局 = 你）：牌桌 #seat0 + 手牌区 #myInfo 各 1 枚，实际 ' + zhuangEls.length);
   ok(liangEls.length === 1, '「定主」徽章只有 1 个（只显示最终定主者），实际 ' + liangEls.length);
-  ok(zhuangEls.length === 1 && liangEls.every((e) => !e.closest('#myInfo')),
+  ok(liangEls.every((e) => !e.closest('#myInfo') && !e.closest('#seat0')),
     '定主者不是坐庄人（定主徽章不在「庄」那一边）');
   if (liangEls.length) {
     const lt = liangEls[0].textContent;
@@ -740,7 +767,7 @@ function groupSnapshot(doc) {
     const owner = liangEls[0].closest('[id^="seat"]');
     ok(!!owner, '定主徽章挂在某个玩家面板上（' + (owner ? owner.id : '?') + '）');
   }
-  console.log('    庄=' + (zhuangEls.length ? zhuangEls[0].closest('#myInfo') ? '你' : '其他座位' : '无') +
+  console.log('    庄=' + (zhuangEls.some((e) => e.closest('#myInfo')) ? '你' : '其他座位') +
     '，定主=' + (liangEls.length ? liangEls[0].textContent.trim() : '无'));
 
   /* ---------- 走到人类出牌回合 ---------- */
@@ -1472,8 +1499,10 @@ function groupSnapshot(doc) {
         const tEnd = Date.now() + 8000;
         while (Date.now() < tEnd && ($('chipPhase') || {}).textContent === '定主') await sleep(40);
         const liang2 = [...doc.querySelectorAll('.badge-liang')];
-        ok(liang2.length === 1 && /定主/.test(liang2[0].textContent),
-          '你点的定主生效，全场唯一「定主」徽章：' +
+        /* 定主者是你 → 你这一方的 seat-info 在牌桌 #seat0 与手牌区 #myInfo 各挂一处（2 枚，文案相同） */
+        ok(liang2.length === 2 && liang2.every((e) => /定主/.test(e.textContent)) &&
+           liang2.some((e) => e.closest('#seat0')) && liang2.some((e) => e.closest('#myInfo')),
+          '你点的定主生效，「定主」徽章挂在你这一方（牌桌名牌 + 手牌信息共 2 枚）：' +
           (liang2.length ? liang2.map((e) => e.textContent).join(' / ') : '无'));
         ok(win.__errs.length === 0,
           '定主结束后仍无未捕获错误：' + JSON.stringify(win.__errs));
@@ -1621,6 +1650,12 @@ function groupSnapshot(doc) {
     ok((($('myInfo2') || {}).textContent || '').length > 0,
       '玩家2 的座位信息有内容：' +
       (($('myInfo2') || {}).textContent || '').replace(/\s+/g, ' ').trim().slice(0, 70));
+    {
+      const s0t = (() => { const e = $('seat0') && $('seat0').querySelector('.seat-info'); return e ? e.textContent.replace(/\s+/g, ' ').trim() : ''; })();
+      const s2t = (() => { const e = $('seat2') && $('seat2').querySelector('.seat-info'); return e ? e.textContent.replace(/\s+/g, ' ').trim() : ''; })();
+      ok(/玩家1/.test(s0t) && /玩家2/.test(s2t),
+        '双人同屏：牌桌上两位真人的 seat-info 都显示（seat0=玩家1「' + s0t + '」 / seat2=玩家2「' + s2t + '」）');
+    }
 
     // ② 托管开关互相独立（这是本次需求的核心）
     const on1 = () => $('btnAuto').classList.contains('on');

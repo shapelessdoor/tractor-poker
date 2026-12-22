@@ -22,6 +22,18 @@
   --radius: 14px;
   --card-w: 56px;
   --card-h: 80px;
+  /* ---- 手牌尺寸 / 中央出牌缩放 ----
+   * 牌桌上打出的牌，显示大小 = 手牌大小 × --trick-scale；
+   * --trick-scale 在 1 ~ 3 之间按分辨率分档（见文末「出牌大小档位」的媒体查询）。
+   * 手牌尺寸与 #handRow0/#handRow2 的牌一致（桌面 58×83，≤760px 46×66）。 */
+  --hand-card-w: 58px;
+  --hand-card-h: 83px;
+  --trick-scale: 1;
+  --trick-w: calc(var(--hand-card-w) * var(--trick-scale));
+  --trick-h: calc(var(--hand-card-h) * var(--trick-scale));
+  /* 叠放步长：同一方打出的多张牌互相压住，只露出左上角的点数/花色 */
+  --trick-step-x: calc(var(--trick-w) * 0.36);
+  --trick-step-y: calc(var(--trick-h) * 0.28);
   /* ---- 三栏布局的栏宽（左状态/记牌 · 右设置/回顾）----
    * 全站只在这里定义一次，.board 的三列、牌桌可用宽度都由它们推导，
    * 于是「两侧栏 + 间隙 + 内边距 + 牌桌」永远刚好填满视口，不会互相压盖。 */
@@ -148,7 +160,9 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
  *     绝不互相压盖 —— 高分屏 / 低分辨率都一样。
  */
 .board {
-  flex: 1 1 auto; min-height: 0;
+  /* min-height 保证单屏壳里牌桌永远够高（桌面 300 = 牌桌 276 + 上下 padding 24）：
+     手牌区 flex-shrink:1 会让位，不会反过来把牌桌压扁 / 盖住（含看客模式）。 */
+  flex: 1 1 auto; min-height: 300px;
   display: grid;
   grid-template-columns: var(--panel-l) minmax(0, 1fr) var(--panel-r);
   grid-template-rows: minmax(0, 1fr);
@@ -157,6 +171,11 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   overflow: hidden;
 }
 .table-wrap { min-width: 0; min-height: 0; display: flex; overflow: hidden; }
+/* 牌桌 = 3×3 网格：
+ *   · 四方名牌各占自己那一格（上 / 左 / 右 / 下），中央格给出牌区；
+ *   · 名牌高度 / 宽度随内容（换行、定主徽章）自动变，
+ *     出牌区永远只落在中央格里 → 四方出牌**不会与名牌重叠**；
+ *   · 出牌区占满中央格，四家出的牌贴中央格四边，不再挤在正中心。 */
 .table {
   position: relative; width: 100%; height: 100%; min-height: 220px;
   background: radial-gradient(120% 120% at 50% 0%, var(--felt) 0%, var(--felt-2) 100%);
@@ -164,13 +183,24 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   box-shadow: var(--shadow);
   border: 10px solid #ffffff;
   overflow: hidden;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    ".    top    ."
+    "left trick  right"
+    ".    bottom .";
+  align-items: center;
+  justify-items: center;
+  gap: 6px;
+  padding: 10px;
 }
 
-.seat { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 6px; z-index: 5; }
-.seat-top { top: 10px; left: 50%; transform: translateX(-50%); }
-.seat-left { left: 10px; top: 50%; transform: translateY(-50%); }
-.seat-right { right: 10px; top: 50%; transform: translateY(-50%); }
-.seat-bottom { bottom: 10px; left: 50%; transform: translateX(-50%); }
+.seat { display: flex; flex-direction: column; align-items: center; gap: 6px; z-index: 5; min-width: 0; }
+.seat-top { grid-area: top; }
+.seat-left { grid-area: left; }
+.seat-right { grid-area: right; }
+.seat-bottom { grid-area: bottom; }
 
 .seat-info {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center;
@@ -206,49 +236,46 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 
 @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:0.55;} }
 
-.seat-hand-back { display: flex; gap: 2px; justify-content: center; }
-.seat-hand-back.vertical { flex-direction: column; gap: 1px; }
-.card-back {
-  width: 26px; height: 38px; border-radius: 6px;
-  background: repeating-linear-gradient(45deg, #1e3a8a, #1e3a8a 4px, #2563eb 4px, #2563eb 8px);
-  border: 2px solid #fff; box-shadow: var(--shadow-sm);
+/* ---------------- Center / trick ----------------
+ * .center 占牌桌网格的「trick」格（中央格）；.trick-area 铺满这一格，
+ * 四家出的牌贴中央格的四条边（上 / 左 / 右 / 下），不再挤在正中心。 */
+.center { grid-area: trick; position: relative; align-self: stretch; justify-self: stretch; min-width: 0; min-height: 0; pointer-events: none; }
+.trick-area { position: absolute; inset: 0; }
+.trick-slot {
+  position: absolute; display: flex; align-items: center; justify-content: center;
+  padding: 3px; border-radius: 10px; transition: box-shadow 0.2s ease;
 }
-.card-back.mini { width: 15px; height: 22px; border-width: 1px; }
-.seat-hand-back.vertical .card-back { width: 24px; height: 18px; }
-
-/* ---------------- Center / trick ---------------- */
-.center { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
-/* 牌桌中央的出牌区：
- *   · 宽度 = min(上限, 牌桌可用宽 - 两侧座位名牌预留的 480px) ——
- *     480 = 2×名牌 206 + 2×贴边 10 + 2×呼吸 24，所以左右两家的名牌与
- *     中央出牌卡**永远不叠在一起，至少留 24px 空隙**，无论视口多宽；
- *   · 高度按**牌桌自身高度**的百分比伸缩（42%），而不是按视口高度 ——
- *     矮屏自动收矮，上下两家的牌背不会被中央出牌卡压住。 */
-.trick-area {
-  position: relative;
-  width: clamp(250px, calc(var(--table-w) - 480px), 480px);
-  height: clamp(150px, 42%, 300px);
-}
-.trick-slot { position: absolute; display: flex; gap: 3px; flex-wrap: wrap; justify-content: center; max-width: 180px; border-radius: 10px; padding: 2px; transition: box-shadow 0.2s ease; }
 .slot-top { top: 0; left: 50%; transform: translateX(-50%); }
 .slot-bottom { bottom: 0; left: 50%; transform: translateX(-50%); }
 .slot-left { left: 0; top: 50%; transform: translateY(-50%); }
 .slot-right { right: 0; top: 50%; transform: translateY(-50%); }
 .trick-slot.winner { box-shadow: 0 0 0 3px var(--accent), 0 0 22px rgba(245,158,11,0.8); background: rgba(245,158,11,0.15); }
 
+/* 出牌**叠放**：同一方一次打出的多张牌互相压住（像手牌叠放那样），
+   只露出每张牌左上角的点数 / 花色；越靠后的牌压在越上面。
+   上 / 下两家横着叠（露出左侧一条），左 / 右两家竖着叠（露出顶部一条）。 */
+.slot-top, .slot-bottom { flex-direction: row; }
+.slot-left, .slot-right { flex-direction: column; }
+.slot-top .card + .card, .slot-bottom .card + .card {
+  margin-left: calc(var(--trick-step-x) - var(--trick-w));
+}
+.slot-left .card + .card, .slot-right .card + .card {
+  margin-top: calc(var(--trick-step-y) - var(--trick-h));
+}
+
 .trick-center-info {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
   font-size: 12px; color: rgba(255,255,255,0.95); text-align: center; width: 120px;
   font-weight: 700; line-height: 1.5;
 }
+/* 中央提示条（定主 / 收分 / 底牌暗置…）：挂在中央格正中偏下一行，
+   不再贴牌桌底边（底边现在是「我」这一方的 seat-info 名牌）。 */
 .center-msg {
-  position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+  position: absolute; top: calc(50% + 24px); left: 50%; transform: translateX(-50%);
   background: rgba(0,0,0,0.5); color: #fff; padding: 6px 14px; border-radius: 999px;
   font-size: 13px; font-weight: 600; white-space: nowrap; z-index: 6;
 }
 .center-msg:empty { display: none; }
-
-.trick-card { transform: scale(0.82); }
 
 /* ---------------- Cards ---------------- */
 .card {
@@ -273,16 +300,35 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   content: ""; position: absolute; inset: 0; border-radius: 9px;
   box-shadow: inset 0 0 0 2px var(--red); pointer-events: none;
 }
+/* 桌上打出的牌：尺寸 = 手牌大小 × --trick-scale（1~3 倍，按分辨率分档）。
+   宽高 / 字号 / 圆角 / 内边距全部用 --trick-w 推，缩放后牌面比例不变。
+   放在 .card / .card.joker 规则之后，同优先级下覆盖它们的固定 px 字号。 */
+.card.trick-card {
+  width: var(--trick-w); height: var(--trick-h);
+  padding: calc(var(--trick-w) * 0.07) calc(var(--trick-w) * 0.086);
+  border-radius: calc(var(--trick-w) * 0.16);
+}
+.card.trick-card .rank { font-size: calc(var(--trick-w) * 0.276); }
+.card.trick-card .suit { font-size: calc(var(--trick-w) * 0.345); margin-top: calc(var(--trick-w) * 0.034); }
+.card.trick-card .corner {
+  font-size: calc(var(--trick-w) * 0.19);
+  right: calc(var(--trick-w) * 0.07); bottom: calc(var(--trick-w) * 0.05);
+}
+.card.trick-card.is-trump::after { border-radius: calc(var(--trick-w) * 0.16); }
 
 /* ---------------- Hand dock ---------------- */
 .hand-dock {
-  flex: 0 0 auto;
+  /* flex-shrink:1 + min-height:0 + 内部滚动：内容放不下时**手牌区自己让位 / 滚动**，
+     而不是把上面的牌桌 .board 压到比它还矮（旧版 flex:0 0 auto 会把牌桌挤扁，
+     看客模式 62vh 的手牌区甚至直接盖住牌桌下半截）。 */
+  flex: 0 1 auto; min-height: 0; overflow-y: auto;
   background: var(--surface); border-top: 1px solid var(--line);
   box-shadow: 0 -6px 24px rgba(17,24,39,0.05);
   padding: 6px 14px 8px;
   display: flex; flex-direction: column; gap: 4px;
   max-height: 46vh;
 }
+.hand-dock > * { flex-shrink: 0; }
 .hand-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 /* .hand-toolbar 是 display:flex，会盖掉 UA 样表里的 [hidden]{display:none} ——
    必须自己补一条，否则玩家2 那条工具栏在单人 / 在线模式下永远露着 */
@@ -745,6 +791,7 @@ table.score-table th { color: var(--ink-soft); font-weight: 600; }
 .rp-cards { display: flex; gap: 4px; flex-wrap: wrap; }
 .rp-cards .card { width: 38px; height: 54px; padding: 3px 4px; border-radius: 6px; }
 .rp-cards .card.trick-card { transform: none; }
+.rp-cards .card.trick-card.is-trump::after { border-radius: 6px; }
 .rp-cards .card .rank { font-size: 13px; }
 .rp-cards .card .suit { font-size: 15px; }
 .rp-cards .card .corner { display: none; }
@@ -1073,9 +1120,7 @@ body.online-mode .dir-badge { cursor: default; }
   .score-card, .trump-card, .settings-card, .counter-card {
     font-size: 13px; padding: 12px 14px;
   }
-  /* 名牌放大到 236px → 预留位也从 480 抬到 560（2×236 + 2×10 + 2×34），
-     中央出牌区跟着放大到 560px，两边仍然留 34px 空隙 */
-  .trick-area { width: clamp(340px, calc(var(--table-w) - 560px), 560px); height: clamp(230px, 46%, 360px); }
+  /* 名牌放大到 236px（中央出牌区由 .table 网格自动让位，不再手算预留宽） */
   .seat-info { max-width: 236px; }
 }
 
@@ -1084,12 +1129,21 @@ body.online-mode .dir-badge { cursor: default; }
   .seat-info { max-width: 196px; }
 }
 
+/* ---- 出牌大小档位：桌面打出的牌 = 手牌大小的 1 ~ 3 倍，视分辨率分档 ----
+ * 只有宽度、高度都够的屏幕才放大一档（否则四家出牌叠放后会互相压住）：
+ *   默认 1×（≤1399 宽 / ≤839 高）→ 1.25× → 1.75× → 2.25× → 3×（≥2500 宽且 ≥1350 高）。 */
+@media (min-width: 1400px) and (min-height: 840px)  { :root { --trick-scale: 1.25; } }
+@media (min-width: 1700px) and (min-height: 960px)  { :root { --trick-scale: 1.75; } }
+@media (min-width: 2100px) and (min-height: 1150px) { :root { --trick-scale: 2.25; } }
+@media (min-width: 2500px) and (min-height: 1350px) { :root { --trick-scale: 3; } }
+
 /* ③ 窄屏 / 矮屏 → 上下堆叠（牌桌在最上面，两块面板各摊成一行卡片） */
 @media (max-width: 1200px), (max-height: 700px) {
   body { height: auto; min-height: 100dvh; overflow: auto; }
   .board {
     display: flex; flex-direction: column; gap: 10px;
     padding: 10px; overflow: visible;
+    min-height: 0;                 /* 本档整页滚动，不再需要单屏壳的牌桌保底高 */
   }
   .table-wrap { order: -1; overflow: visible; }
   .table { height: 52vh; min-height: 280px; }
@@ -1099,36 +1153,43 @@ body.online-mode .dir-badge { cursor: default; }
     gap: 10px; align-items: start;
   }
   .hand-dock { max-height: none; }
-  /* 堆叠后牌桌几乎占满整行，--table-w 已经不准（它减的是并排时的两栏宽），
-     这里改用「牌桌自身宽度」的百分比来推导：440 = 2×名牌196 + 2×10 + 2×14 */
-  .trick-area {
-    width: max(240px, min(470px, calc(100% - 440px)));
-    height: clamp(150px, 40%, 250px);
-  }
 }
 
 /* 手机宽度 */
 @media (max-width: 760px) {
   body { overflow: auto; height: auto; min-height: 100dvh; }
-  :root { --card-w: 44px; --card-h: 63px; }
+  :root { --card-w: 44px; --card-h: 63px; --hand-card-w: 46px; --hand-card-h: 66px; }
   .table { height: 52vh; min-height: 260px; }
   .hand-dock { max-height: none; }
   #handRow0 .card, #handRow2 .card { width: 46px; height: 66px; }
   .card .rank { font-size: 13px; }
   .card .suit { font-size: 15px; }
-  /* 对手牌背缩小，才塞得进 360px 宽的小桌子 */
-  .card-back { width: 18px; height: 27px; }
-  .seat-hand-back.vertical .card-back { width: 15px; height: 12px; }
-  /* 手机上两侧名牌收窄到 90px（名字 + 徽章会自动折行），
-     中央出牌区 = 桌宽 − 2×90 − 2×10 − 2×14 = 桌宽 − 248，两边各留 14px */
-  .seat-info { max-width: 90px; font-size: 11px; padding: 3px 8px; gap: 5px; }
+  /* 手机上两侧名牌收窄到 90px（名字 + 徽章会自动折行）；
+     字号 / 内边距再收一档 —— 名牌矮一点，中央出牌区才装得下 1× 手牌大小的牌 */
+  .seat-info { max-width: 90px; font-size: 10px; padding: 2px 4px; gap: 3px; }
+  .seat-info .pcount { font-size: 10px; padding: 0 4px; }
+  .seat-info .badge { font-size: 9px; padding: 0 3px; }
+  /* 「定主 大王 ♠3 ♠2」这枚长徽章在 90px 名牌里单独压到一行 —— 折 3 行会把名牌
+     撑高 30px，中央出牌格就不够放上下两家的 1× 牌了（手机牌桌牌面 = 手牌大小） */
+  .seat-info .badge-liang { font-size: 8px; padding: 0 2px; letter-spacing: 0; }
   /* 「方位 + 名字 + 我方/对方 + 庄 + 定主 + 出」全塞在一个 .pname 里，
      而 .pname 默认 flex-wrap:nowrap —— 整条是一行，90px 装不下就直接
      顶出牌桌、顶出屏幕（右座的「定主 ♦3♦3」就是这么被裁掉的）。
      让它折行，徽章一行一枚，名字本身因为 white-space:nowrap 不会被拆开。 */
   .seat-info .pname { flex-wrap: wrap; justify-content: center; }
-  .trick-area { width: max(120px, min(340px, calc(100% - 240px))); height: clamp(130px, 36%, 200px); }
-  .trick-card { transform: scale(0.62); }
+  /* 手机上牌桌重新排版：三家名牌并排顶在**最上一行**（左 / 对家 / 右），
+     「我」的名牌在**最下一行**，中央整条留给出牌区 —— 左右两家的牌就贴不到名牌了。
+     第一行三格宽度 90+自动+90：320px 宽时中间仍剩 90px，对家名牌刚好放下。 */
+  .table {
+    padding: 3px; gap: 2px;
+    grid-template-areas:
+      "left top right"
+      "trick trick trick"
+      "bottom bottom bottom";
+  }
+  .trick-slot { padding: 2px; }
+  /* 手机上出牌区整条贯通 → 左 / 右两家的牌贴左右边、竖着叠（和桌面一致），
+     上 / 下两家横着叠；这样四家的牌区在中央格里互不相交（见 .trick-slot 的叠放规则） */
 
   /* ④ 出牌评估的策略卡片改成**一行横滑**。
      竖着 wrap 会堆 3 行 → .play-eval 高达 380px，而手牌区在手机上只有
@@ -1239,7 +1300,9 @@ body.online-mode .dir-badge { cursor: default; }
 @media (max-width: 760px) and (min-height: 500px) {
   body { height: 100dvh; overflow: hidden; }
   .board {
-    flex: 1 1 auto; min-height: 0;
+    /* 牌桌保底高：296 = 牌桌 280（含牌桌上下 padding 16）+ 上下 padding 16。
+       手牌区 flex-shrink:1 → 放不下时自己缩 / 内部滚，绝不把牌桌压扁或盖住它。 */
+    flex: 1 1 auto; min-height: 296px;
     overflow-y: auto; -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
   }
@@ -1275,32 +1338,15 @@ body.online-mode .dir-badge { cursor: default; }
   .table-wrap { flex: 0 0 auto; height: 100%; }
   /* min-height 只是兜底：万一 100% 解析不出来，也不至于塌成 0 高 */
   .table { height: 100%; min-height: 140px; }
-  /* 两侧竖排牌背**最多 8 张**：牌背是竖着排的，13 张连起来有 220px 高，
-     而牌桌现在正好等于可视区高度（390×844 时只有 206px），整根柱子会比桌子还高、
-     两端被 overflow:hidden 切掉，名牌「上家 / 下家」跟着被削掉半截。
-     张数本来就写在名牌的「23 张」里，牌背只是示意。矮屏块里再降到 6 张。 */
-  .seat-hand-back.vertical .card-back:nth-child(n + 9) { display: none; }
 }
 
 /* ---- 矮屏（≤700px 高：360×640、320×568 这类老机器）----
- * 这种高度下「顶栏 + 状态条 + 牌桌 + 手牌区」本来就挤不下。旧做法是把牌桌
- * 按 vh 定死再裁 —— 裁掉的正好是**下半张**，而打牌最要紧的中央出牌区就长在
- * 下半张上，于是「看得到三个名字、看不到谁出了什么牌」。
- * 这里改四件事：
- *   ① 手牌区改用**像素预算**而不是 vh：calc(100dvh − 307px)。
- *      307 = 顶栏 55 + 状态条 74 + 牌桌 178（含 .board 上下 padding 20）。
- *      这样牌桌在所有矮屏上恒为 158px（不会因为屏矮就再被裁一次），
- *      屏高多出来的全给手牌区；640px 高时手牌区 = 333px，而
- *      sticky 操作栏占 93 + 8（dock 底 padding）= 101，
- *      两行手牌 146 + 工具栏 77 + 间距 4 = 227 ≤ 333 − 101 = 232 ✓
- *      —— 手牌与出牌按钮**同屏可见**、互不压盖；
- *   ② 牌桌铺满中间那块（height:100%）已提到上面的通用块，任何屏高都整张看得见；
- *   ③ 两侧竖排牌背只留 6 张 —— 张数本来就写在名牌的「23 张」里；
- *   ④ 状态条药丸缩一号，能少折一行是一行（每折一行牌桌就矮 40px）。 */
+ * 这种高度下「顶栏 + 状态条 + 牌桌 + 手牌区」本来就挤不下。
+ * 现在牌桌由 .board 的 min-height:320 兜底（手牌区 flex-shrink:1 自己让位 / 内部滚），
+ * 手牌区上限仍是老预算的像素式：calc(100dvh − 307px)（307 = 顶栏 55 + 状态条 74 +
+ * 牌桌 178 含 padding 20，保持旧屏高预算不变）；状态条药丸缩一号，能少折一行是一行。 */
 @media (max-width: 760px) and (min-height: 500px) and (max-height: 700px) {
   .hand-dock { max-height: calc(100dvh - 307px); }
-  .seat-top { top: 6px; }
-  .seat-hand-back.vertical .card-back:nth-child(n + 7) { display: none; }
   .statusbar { padding: 5px 8px; gap: 5px; }
   .chip { font-size: 12px; padding: 5px 9px; }
 }

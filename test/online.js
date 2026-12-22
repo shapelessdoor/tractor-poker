@@ -317,8 +317,10 @@ const DIRS = ['E', 'N', 'W', 'S'];
       'A（坐东）：屏幕上方挂「西」徽章');
     ok(!!badgeOf(dA, 'seat3') && badgeOf(dA, 'seat3').classList.contains('dir-s'),
       'A（坐东）：屏幕左边挂「南」徽章');
-    ok(dA.getElementById('seat0').innerHTML === '', 'A 自己的座位不重复画手牌');
-    ok(dA.querySelectorAll('#seat1 .card-back').length > 0, '别家在桌上是牌背');
+    ok(!!dA.querySelector('#seat0 .seat-info') && !dA.querySelector('#seat0 .card'),
+      'A 自己的座位在牌桌上也挂 seat-info 名牌（不重复画手牌）');
+    ok(dA.querySelectorAll('#seat1 .card-back').length === 0 && !!dA.querySelector('#seat1 .seat-info'),
+      '别家在桌上只挂名牌，不再画 card-back mini 牌背');
     ok(dA.querySelectorAll('#hand0 .card').length === 25, 'A 的 25 张手牌在下方手牌区');
 
     // 我是西（seat2）→ 下方=西、右=南、上=东、左=北
@@ -329,9 +331,11 @@ const DIRS = ['E', 'N', 'W', 'S'];
       'B（坐西）：屏幕上方挂「东」徽章');
     ok(!!badgeOf(dB, 'seat3') && badgeOf(dB, 'seat3').classList.contains('dir-n'),
       'B（坐西）：屏幕左边挂「北」徽章');
-    ok(dB.getElementById('seat0').innerHTML === '', 'B 自己的座位（西）在下方，不重复画手牌');
+    ok(!!dB.querySelector('#seat0 .seat-info') && !dB.querySelector('#seat0 .card'),
+      'B 自己的座位（西）在下方只挂 seat-info 名牌，不重复画手牌');
     ok(dB.querySelectorAll('#hand0 .card').length === 25, 'B 的 25 张手牌在下方手牌区');
-    ok(dB.querySelectorAll('#seat2 .card-back').length > 0, 'B 眼里「东家」在屏幕上方');
+    ok(dB.querySelectorAll('#seat2 .card-back').length === 0 && !!dB.querySelector('#seat2 .seat-info'),
+      'B 眼里「东家」在屏幕上方只剩名牌（不再画牌背）');
     ok(wB.ShuangShengApp.d(2) === 0 && wB.ShuangShengApp.a(0) === 2, '换算函数 d()/a() 正确');
 
     // 牌局进行中重开落座大厅 → 只读，但随时能「离开房间」
@@ -380,7 +384,11 @@ const DIRS = ['E', 'N', 'W', 'S'];
        !!dC.querySelector('#specHands .dir-badge.sm.dir-n'),
       '看客面板里也带东南西北徽章');
     ok(dC.getElementById('specRoom').textContent === GA.netRoomCode, '看客面板显示房间名');
-    ok(dC.querySelectorAll('#seat1 .card-back').length > 0, '看客在牌桌上仍看到牌背（明牌在下面面板）');
+    ok(dC.querySelectorAll('#seat1 .card-back').length === 0 && !!dC.querySelector('#seat1 .seat-info'),
+      '看客在牌桌上看到四方名牌（不再画 card-back mini 牌背，四家明牌在下面面板）');
+    ok(!!dC.querySelector('#seat0 .seat-info') && !!dC.querySelector('#seat2 .seat-info') &&
+       !!dC.querySelector('#seat3 .seat-info'),
+      '看客的牌桌上四方 seat-info 都有');
 
     /* ---- 「看底牌」按钮 + #modalSpecKitty 底牌弹窗已按需求**隐藏下线** ----
        按钮、弹窗、底牌渲染、对应样式规则都不再存在（不是留 display:none），
