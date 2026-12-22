@@ -1623,6 +1623,38 @@ function groupSnapshot(doc) {
     $('btnAuto2').click(); await sleep(30);
     ok(!on1() && !on2(), '两颗开关都能各自单独关掉');
 
+    // ②b **回归**：玩家1 托管期间，玩家2 必须照常拿到「出牌」按钮。
+    //    操作条不能被「🤖 托管中」那一段整段吃掉 —— 否则玩家2 选了牌也没有出牌键。
+    //    此时只有座位2 是人工（座位0 托管、1/3 是机器人），所以 #btnPlay 一出现
+    //    就必然是「等玩家2 出牌」，断言是精确的。
+    $('btnAuto').click();                    // 只开玩家1 的托管，玩家2 保持人工
+    await sleep(40);
+    ok(on1() && !on2(), '玩家1 托管中、玩家2 仍为人工');
+    let barTxt = '', gotPlay = false;
+    const rp = Date.now() + 40000;
+    while (Date.now() < rp && !gotPlay) {
+      const ts = $('btnThinkSkip'); if (ts) ts.click();           // 跳过「定主思考」
+      if (visible('modalDeclare')) { const b = $('btnPassDeclare'); if (b) b.click(); }
+      if (visible('modalKitty')) {
+        const a = $('btnKittyAuto'); if (a) { a.click(); await sleep(20); }
+        const c = $('btnKittyConfirm'); if (c) c.click();
+      }
+      if (visible('modalResult')) { const n = $('btnNextRound'); if (n) n.click(); }
+      barTxt = ($('actionbar') || {}).textContent || '';
+      if ($('btnPlay') && $('btnHint') && $('btnClear')) { gotPlay = true; break; }
+      await sleep(60);
+    }
+    const barOne = barTxt.replace(/\s+/g, ' ').trim().slice(0, 100);
+    ok(gotPlay,
+      '玩家1 托管期间，操作条仍给出牌三件套（出牌 / 推荐出牌 / 清空）：' + barOne);
+    ok(!/托管中/.test(barTxt),
+      '操作条没被「🤖 托管中」整段吃掉：' + barOne);
+    ok(!!$('btnPlay') && !!$('btnHint') && !!$('btnClear'),
+      '三颗按钮真实存在于 DOM 中');
+    // 收尾：关掉玩家1 的托管，交还人工（游戏停在玩家2 的出牌等待上，便于后续断言）
+    if (on1()) { $('btnAuto').click(); await sleep(40); }
+    ok(!on1() && !on2(), '收尾把托管全关掉，交还人工');
+
     // ③ 分组顺序各自独立
     const order1 = blk(grpSeq());
     const order2 = blk(grpSeq2());

@@ -164,6 +164,19 @@
     if (G.partnerHuman && G.auto.on2) out.push(2);
     return out;
   }
+  /*
+   * 是否正等**某位真人**做人工决策，且这一位没开托管。
+   * 操作条据此决定是给出牌按钮、还是整段显示「托管中」：
+   * 托管开关现在是**按人**的（on = 玩家1 / on2 = 玩家2），
+   * 双人同屏下玩家1 一托管，玩家2 这边必须照常给出牌 / 推荐出牌 / 清空，
+   * 否则玩家2 会被「托管中」那一段吃掉操作条、根本没法出牌。
+   * 定主 / 扣底同理 —— 等的是哪一位，就按那一位有没有托管来判。
+   */
+  function manualPending() {
+    if (!G.round || !G.pendingType || G.pendingSeat == null) return false;
+    if (!isHuman(G.pendingSeat)) return false;
+    return !autoOn(G.pendingSeat);
+  }
   function groupOrderOf(seat) { return isSeat2(seat) ? G.groupOrder2 : G.groupOrder; }
   function setGroupOrder(seat, order) {
     if (isSeat2(seat)) G.groupOrder2 = order; else G.groupOrder = order;
@@ -3516,7 +3529,13 @@
       html += '<div class="spacer"></div>';
       if (autoSeatsOn().length) html += '<button class="btn btn-ghost" id="btnAutoOff">关闭托管</button>';
       html += '<button class="btn btn-accent" id="btnThinkSkip">立即开始定主</button>';
-    } else if (autoSeatsOn().length) {
+    } else if (autoSeatsOn().length && !manualPending()) {
+      /*
+       * 只有「没有任何一位真人在等人工决策」时才整段显示托管提示。
+       * 否则（双人同屏：玩家1 托管、玩家2 等着出牌）必须往下走，
+       * 让玩家2 拿到出牌 / 推荐出牌 / 清空这组按钮。
+       * 正在托管的那一位由状态条药丸 #chipAuto + 各自的「🤖 托管」按钮体现。
+       */
       var autoWho = G.partnerHuman ? autoSeatsOn().map(seatName).join('、') + ' · ' : '';
       html += '<span class="hint">🤖 托管中 · <b>' + autoWho + strategyLabel() + '</b> · 每 ' + G.auto.intervalMs + ' 毫秒出一张</span>';
       html += '<div class="spacer"></div>';
