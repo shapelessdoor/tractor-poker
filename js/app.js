@@ -2425,6 +2425,16 @@
     return '<div class="ct ' + state + ' ' + color + '" title="' + title + '">' + inner + '</div>';
   }
 
+  // 记牌器要不要标「底牌」—— **只有庄家**才标（同屏双人时这一屏含对家，照旧）；
+  // 看客本来就看得到全部底牌，一并标注；底牌暗置 / 还没扣下 → 一律不标。
+  // 标注逻辑与下面那句说明文字**必须共用这一个判定**：原来两处各写一份，
+  // 说明那份漏了「看客」和 discarded 检查，看客就变成「格子标着底牌、
+  // 下面却写着不标注」自相矛盾。
+  function seesKitty(r) {
+    return !!r && !r.kittyFaceDown && (r.discarded || []).length > 0 &&
+      (G.isSpectator || humanSeats().indexOf(r.kittySeat()) !== -1);
+  }
+
   function buildCounter() {
     var r = G.round;
     var deck = E.buildDeck();
@@ -2435,10 +2445,7 @@
       (r.hands[s] || []).forEach(function (c) { mineIds[c.id] = true; });
     });
     var kittyIds = {};
-    // 记牌只在玩家「作为庄家确实拿到底牌」时才标注底牌；其他情况一律不标注。
-    // 看客看得到所有底牌，所以也一并标注。
-    if (r && !r.kittyFaceDown && (r.discarded || []).length &&
-        (G.isSpectator || humanSeats().indexOf(r.kittySeat()) !== -1)) {
+    if (seesKitty(r)) {
       (r.discarded || []).forEach(function (c) { kittyIds[c.id] = true; });
     }
 
@@ -2494,9 +2501,23 @@
       jokers.map(function (c) { return counterTileHTML(c, stateById[c.id]); }).join('') +
       '</div></div>';
 
-    var sawKitty = !!r && !r.kittyFaceDown && humanSeats().indexOf(r.kittySeat()) !== -1;
-    html += '<div class="rules-note">“我有”= 仍在你（及同屏搭档）手中的牌；“底牌”= 你<b>作为庄家亲手扣下的 8 张</b>' +
-      (sawKitty ? '。' : '——本局你没有拿到底牌，因此<b>不标注</b>，这 8 张按“未见”处理。') +
+    // 说明文字与上面的标注**必须同一个判定**（seesKitty），否则两处各说各话：
+    // 看客会「格子标着底牌、下面却写着不标注」；庄家在还没扣下 / 底牌暗置时
+    // 也会被说成「你没有拿到底牌」。
+    var sawKitty = seesKitty(r);
+    var zhuang = !!r && !G.isSpectator && humanSeats().indexOf(r.kittySeat()) !== -1;
+    var kittyDesc = zhuang ? '你<b>作为庄家亲手扣下的 8 张</b>' : '<b>庄家亲手扣下的 8 张</b>';
+    var kittyTail;
+    if (sawKitty) {
+      kittyTail = G.isSpectator ? '。看客本来就看得到全部底牌，这 8 张<b>一并标注</b>' : '。';
+    } else if (r && r.kittyFaceDown) {
+      kittyTail = '——本局底牌暗置（无人定主 · 不取不扣），<b>不标注</b>。';
+    } else if (zhuang) {
+      kittyTail = '——底牌还没扣下，扣完就会标。';
+    } else {
+      kittyTail = '——本局你没有拿到底牌，因此<b>不标注</b>，这 8 张按“未见”处理。';
+    }
+    html += '<div class="rules-note">“我有”= 仍在你（及同屏搭档）手中的牌；“底牌”= ' + kittyDesc + kittyTail +
       '“未见”= 尚未出现、可能在对手手中或底牌堆。点击状态条上的“记牌”随时刷新，<b>牌局结束时会展示本局底牌</b>。</div>';
     $('counterBody').innerHTML = html;
   }

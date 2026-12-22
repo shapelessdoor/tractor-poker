@@ -406,6 +406,26 @@ const DIRS = ['E', 'N', 'W', 'S'];
     ok(dC.getElementById('modalSpecKitty').classList.contains('hidden'),
       '点「×」关掉弹窗（走通用 data-close 接线）');
 
+    /* ---- 记牌器：**标注与说明文字必须同源** ----
+       原来两处各写一份判定，说明那份漏了「看客」→ 看客会「格子标着底牌、
+       下面却写着不标注」自相矛盾。这里按实际计数反查文案是否一致。 */
+    dC.getElementById('chipCounter').click();
+    await waitUntil(() => !!dC.getElementById('counterBody').querySelector('.cnt-summary'), 4000, '看客记牌器');
+    const cntSum = dC.getElementById('counterBody').querySelector('.cnt-summary').textContent;
+    const cntNote = ((dC.getElementById('counterBody').querySelector('.rules-note')) || {}).textContent || '';
+    const kittyN = +((/底牌\s*(\d+)/.exec(cntSum) || [])[1] || -1);
+    ok(kittyN >= 0, '看客记牌器可打开，底牌计数 = ' + kittyN + '（' + cntSum.replace(/\s+/g, ' ').trim() + '）');
+    if (kittyN === 8) {
+      ok(/一并标注/.test(cntNote) && !/没有拿到底牌/.test(cntNote),
+        '标了 8 张 → 说明文字也说「一并标注」（不再自相矛盾）：' + cntNote.slice(0, 70));
+    } else {
+      ok(!/一并标注/.test(cntNote),
+        '没标（暗置 / 还没扣下）→ 说明文字也不说「一并标注」：' + cntNote.slice(0, 70));
+    }
+    const cc = dC.querySelector('[data-close="modalCounter"]');
+    if (cc) cc.click();
+    ok(dC.getElementById('modalCounter').classList.contains('hidden'), '看客的记牌器可关闭');
+
     /* ---- 本房人员：看客自己**和在座真人**都要看得到同一份名单 ---- */
     await waitUntil(() => !dA.getElementById('memberCard').hidden &&
       /老三/.test(dA.getElementById('memberList').textContent), 8000, 'A 看到本房人员');

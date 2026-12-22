@@ -1004,7 +1004,7 @@ body.spec-mode .hand-dock { max-height: 62vh; overflow-y: auto; }
 .spec-panel { display: flex; flex-direction: column; gap: 8px; }
 /* 「看底牌」按钮行 —— 原来常驻在面板里的底牌 .spec-block 已改成 #modalSpecKitty 弹窗，
    这里只剩一颗按钮 + 张数提示（五行 → 两行一按钮的那颗「按钮」） */
-.spec-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.spec-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .spec-actions .sb-count { font-size: 12px; color: var(--ink-soft); font-weight: 700; }
 .spec-head {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;

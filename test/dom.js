@@ -852,6 +852,19 @@ function groupSnapshot(doc) {
       const c = doc.querySelector('[data-close="modalCounter"]'); if (c) c.click(); await sleep(20);
     }
   }
+
+  /* ---------- 记牌底牌标注：标注与说明文字**必须同源** ----------
+     原来这里和说明文字各写一份判定，说明那份漏了「看客」和 discarded 检查 →
+     看客会「格子标着底牌、下面却写着不标注」自相矛盾。 */
+  {
+    const appSrc = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+    ok(/if \(seesKitty\(r\)\)/.test(appSrc) && /var sawKitty = seesKitty\(r\)/.test(appSrc),
+      '记牌器的底牌标注与说明文字共用 seesKitty()，不再各写一份判定');
+    ok(/function seesKitty\(r\) \{[\s\S]{0,220}?humanSeats\(\)\.indexOf\(r\.kittySeat\(\)\)/.test(appSrc),
+      'seesKitty 以庄家座位为准 —— 只有庄家才标注（看客按你的口径保留）');
+    ok(/\.spec-actions \{[^}]*justify-content: flex-end/.test(css),
+      '看客「看底牌」按钮行靠右（justify-content: flex-end）');
+  }
   if (!gotHint) { console.log('\nFAILED ' + fail + '/' + (pass + fail)); process.exit(1); }
 
   /* ---------- 出牌评估：六个托管策略 + 评分/胜率 + 一键选牌 ---------- */
