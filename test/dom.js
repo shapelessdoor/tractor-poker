@@ -873,6 +873,14 @@ function groupSnapshot(doc) {
       '「看底牌」按钮行 .spec-actions 与底牌块 .spec-kitty 的样式规则已移除');
     ok(!/is-trump[^}]*var\(--accent\)/.test(css) && /\.card\.is-trump::after[^}]*var\(--red\)/.test(css),
       '主牌（is-trump）边框用红色 var(--red)，不再是琥珀色 var(--accent)');
+    /* 叠放时成对/拖拉机卡（.card.grp）必须不透明 ——
+       原来把背景写成全透明渐变，.hand.hand-stack 叠放时后一张牌会透出底下的牌框与文字（“透视”） */
+    const grpRule = (css.match(/\.card\.grp\s*\{[^}]*\}/) || [''])[0];
+    ok(/background:\s*var\(--surface\)/.test(grpRule) &&
+       !/rgba\([^)]*,\s*0\)/.test(grpRule),
+      '.card.grp 保持不透明底色 var(--surface)（叠放时不透出底下的牌框/文字）');
+    ok(!/\.hand\.hand-stack[^{]*\{[^}]*background:\s*transparent/.test(css),
+      '叠放模式没有再给牌加透明底色');
   }
   if (!gotHint) { console.log('\nFAILED ' + fail + '/' + (pass + fail)); process.exit(1); }
 

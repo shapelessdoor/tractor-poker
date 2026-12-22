@@ -346,7 +346,12 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .hand .card.is-tractor:hover { box-shadow: 0 6px 14px rgba(124,58,237,.45), inset 0 0 0 3px #7c3aed; }
 .hand .card.is-pair.selected { box-shadow: 0 8px 18px rgba(37,99,235,0.4), inset 0 0 0 3px #f59e0b; }
 .hand .card.is-tractor.selected { box-shadow: 0 8px 18px rgba(37,99,235,0.4), inset 0 0 0 3px #7c3aed; }
-.card.grp { background: linear-gradient(180deg, rgba(255,255,255,0), rgba(255,255,255,0)); }
+/* 成对 / 拖拉机牌（.card.grp）必须保持**不透明**底色 ——
+   原来这里把背景写成了全透明渐变（rgba(255,255,255,0)）：平铺时看不出来，
+   但手牌叠放（.hand.hand-stack）时后一张牌会透出底下的牌框与文字（“透视”），
+   琥珀/紫色的描边、主牌红框、点数全都叠在一起。
+   底色显式回到 .card 的 var(--surface)，避免再被改成透明。 */
+.card.grp { background: var(--surface); }
 
 /* 组标签：挂在每组第一张牌左下角 */
 .grp-tag {
