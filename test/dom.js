@@ -1548,6 +1548,136 @@ function groupSnapshot(doc) {
     }
   }
 
+  /* ---------- 双人同屏：玩家2 的独立工具栏（成对 / 重置分组 / 托管） ---------- */
+  section('双人同屏 · 玩家2 独立工具栏');
+  {
+    const h2Cards = () => [...doc.querySelectorAll('#hand2 .card')];
+    const grpSeq2 = () => h2Cards().map((c) => c.dataset.grp);
+    const tb1 = $('handToolbar1');
+    const tb2El = $('handToolbar2');
+
+    // 与 doDrag 同款的拖拽，但落点限定在指定那只手牌里
+    function doDragIn(root, srcId, dstId) {
+      const src = doc.querySelector(root + ' .card[data-card-id="' + srcId + '"]');
+      const dst = doc.querySelector(root + ' .card[data-card-id="' + dstId + '"]');
+      if (!src || !dst) return false;
+      src.dispatchEvent(dragEv('dragstart'));
+      dst.dispatchEvent(dragEv('dragover'));
+      dst.dispatchEvent(dragEv('drop'));
+      $('handDock').dispatchEvent(dragEv('dragend'));
+      return true;
+    }
+    // 把「最后一组」拖到「最前」—— 无论几组都必定改变顺序（首→尾在两组时是空操作）
+    function dragLastToFront(root, cards, order) {
+      if (!order || order.length < 2) return false;
+      const last = cards.find((c) => c.dataset.grp === order[order.length - 1]);
+      const first = cards.find((c) => c.dataset.grp === order[0]);
+      return !!(last && first && doDragIn(root, last.dataset.cardId, first.dataset.cardId));
+    }
+
+    ok(!!tb1 && !tb1.hidden, '玩家1 的第一条工具栏 #handToolbar1 始终可见');
+    ok(!!tb2El, '页面里有玩家2 的第二条工具栏 #handToolbar2');
+    ok(!!tb2El && tb2El.hidden, '单人模式下第二条工具栏是隐藏的');
+    ok(!!$('btnSortHand2') && !!$('btnAuto2') && !!$('grpHint2') && !!$('myInfo2'),
+      '第二条工具栏带齐玩家2 的四件套：成对提示 / 重置分组 / 托管 / 座位信息');
+
+    // ① 切到「对家 = 真人」→ 新开一局
+    const pb = $('partnerBot');
+    const waitFor = async (fn, ms) => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < (ms || 3000)) { if (fn()) return true; await sleep(20); }
+      return !!fn();
+    };
+    if (pb) {
+      pb.value = 'human';
+      pb.dispatchEvent(new win.Event('change', { bubbles: true }));
+      await waitFor(() => !!$('handToolbar2') && !$('handToolbar2').hidden, 3000);
+      await sleep(60);
+    }
+    ok(!!tb2El && !tb2El.hidden, '双人同屏 → 玩家2 的工具栏显示出来');
+    ok(!$('handRow2').hidden, '双人同屏 → 玩家2 的手牌行显示出来');
+    const gh2Txt = ((($('grpHint2') || {}).textContent) || '');
+    ok(gh2Txt.length > 0, '玩家2 的成对提示按**他那手牌**算出内容：' + gh2Txt);
+    const gh1Txt = ((($('grpHint') || {}).textContent) || '');
+    ok(gh1Txt.length > 0,
+      '玩家1 的成对提示也独立存在（当前：玩家1「' + gh1Txt + '」 / 玩家2「' + gh2Txt + '」）');
+    ok((($('myInfo2') || {}).textContent || '').length > 0,
+      '玩家2 的座位信息有内容：' +
+      (($('myInfo2') || {}).textContent || '').replace(/\s+/g, ' ').trim().slice(0, 70));
+
+    // ② 托管开关互相独立（这是本次需求的核心）
+    const on1 = () => $('btnAuto').classList.contains('on');
+    const on2 = () => $('btnAuto2').classList.contains('on');
+    // 归零：前面的场景可能把玩家1 的托管留着开着（startGame 并不重置托管开关）
+    if (on1()) { $('btnAuto').click(); await sleep(40); }
+    if (on2()) { $('btnAuto2').click(); await sleep(40); }
+    ok(!on1() && !on2(), '进入本节时两颗托管开关都已归零关掉');
+    $('btnAuto').click(); await sleep(30);
+    ok(on1() && !on2(), '只开玩家1 的托管 → 玩家2 不受影响');
+    ok(($('btnAuto').textContent || '').indexOf('托管中') !== -1, '玩家1 按钮文案变成「🤖 托管中」');
+    ok(($('btnAuto2').textContent || '').trim() === '🤖 托管', '玩家2 按钮仍是「🤖 托管」');
+    $('btnAuto2').click(); await sleep(30);
+    ok(on1() && on2(), '两个托管可以同时开着，互不干扰');
+    $('btnAuto').click(); await sleep(30);
+    ok(!on1() && on2(), '**关掉玩家1 的托管，玩家2 的托管仍然开着**（需求核心）');
+    $('btnAuto2').click(); await sleep(30);
+    ok(!on1() && !on2(), '两颗开关都能各自单独关掉');
+
+    // ③ 分组顺序各自独立
+    const order1 = blk(grpSeq());
+    const order2 = blk(grpSeq2());
+    ok(order1.length >= 2 && order2.length >= 2,
+      '两手牌都至少分成 2 组（玩家1 ' + order1.length + ' 组 / 玩家2 ' + order2.length + ' 组）');
+    if (order1.length >= 2 && order2.length >= 2) {
+      ok(dragLastToFront('#hand2', h2Cards(), order2), '在**玩家2** 的手牌里拖动换组');
+      await sleep(30);
+      const after2 = blk(grpSeq2());
+      ok(after2.join(',') !== order2.join(','), '玩家2 的分组顺序被改了：' + after2.join(' → '));
+      ok(blk(grpSeq()).join(',') === order1.join(','),
+        '**玩家1 的分组顺序没被带跑**：' + blk(grpSeq()).join(' → '));
+
+      ok(dragLastToFront('#hand0', handCards(), order1), '在**玩家1** 的手牌里拖动换组');
+      await sleep(30);
+      const after1 = blk(grpSeq());
+      ok(after1.join(',') !== order1.join(','), '玩家1 的分组顺序被改了：' + after1.join(' → '));
+      ok(blk(grpSeq2()).join(',') === after2.join(','),
+        '**玩家2 的分组顺序没被带跑**：' + blk(grpSeq2()).join(' → '));
+
+      $('btnSortHand2').click(); await sleep(30);
+      ok(blk(grpSeq2()).join(',') === order2.join(','),
+        '点**玩家2** 的「重置分组」→ 玩家2 回到默认：' + blk(grpSeq2()).join(' → '));
+      ok(blk(grpSeq()).join(',') === after1.join(','),
+        '**玩家1 仍保持被拖乱的顺序**，没被一起重置：' + blk(grpSeq()).join(' → '));
+      const saved2 = JSON.parse(win.localStorage.getItem('ss-settings') || '{}');
+      ok(Array.isArray(saved2.groupOrder2) && saved2.groupOrder2.join(',') === DEFAULT_GROUPS.join(','),
+        'localStorage 存了玩家2 自己的 groupOrder2 = 默认：' +
+        (Array.isArray(saved2.groupOrder2) ? saved2.groupOrder2.join(',') : typeof saved2.groupOrder2));
+      ok(Array.isArray(saved2.groupOrder) && saved2.groupOrder.join(',') !== DEFAULT_GROUPS.join(','),
+        'localStorage.groupOrder（玩家1）仍是拖乱的那份，两份**各存各的**： ' +
+        (Array.isArray(saved2.groupOrder) ? saved2.groupOrder.join(',') : '-'));
+
+      $('btnSortHand').click(); await sleep(30);
+      ok(blk(grpSeq()).join(',') === order1.join(','),
+        '点**玩家1** 的「重置分组」→ 玩家1 回到默认：' + blk(grpSeq()).join(' → '));
+      ok(blk(grpSeq2()).join(',') === order2.join(','),
+        '**玩家2 的顺序没被玩家1 的重置影响**：' + blk(grpSeq2()).join(' → '));
+    }
+
+    // ④ 切回机器人 → 第二条工具栏收起来
+    if (pb) {
+      pb.value = 'bot';
+      pb.dispatchEvent(new win.Event('change', { bubbles: true }));
+      await waitFor(() => !!$('handToolbar2') && $('handToolbar2').hidden, 3000);
+      await sleep(60);
+    }
+    ok(!!$('handToolbar2') && $('handToolbar2').hidden && $('handRow2').hidden,
+      '切回「对家 = 机器人」→ 玩家2 的工具栏与手牌行一起隐藏');
+    ok(!!$('btnAuto') && !$('btnAuto').hidden && !!$('btnSortHand'),
+      '单人模式下玩家1 的工具栏四件套仍在（托管 / 重置分组）');
+    ok(!!$('btnAuto2') && $('btnAuto2').closest('#handToolbar2').hidden,
+      '玩家2 的托管按钮随第二条工具栏一起被藏起来（不是单独露着）');
+  }
+
   /* ---------- 结算弹窗（抠底翻倍 / 升级文案）---------- */
   section('无 JS 运行时错误');
   ok(win.__errs.length === 0, '页面无未捕获错误：' + JSON.stringify(win.__errs));

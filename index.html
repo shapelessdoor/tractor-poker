@@ -174,7 +174,8 @@
 
   <!-- 手牌区 -->
   <section class="hand-dock" id="handDock">
-    <div class="hand-toolbar">
+    <!-- 玩家1（座位0）的工具栏：成对提示 · 重置分组 · 托管 -->
+    <div class="hand-toolbar" id="handToolbar1">
       <div class="my-info" id="myInfo"></div>
       <div class="hand-tools">
         <span class="grp-hint" id="grpHint" title="理牌分组提示：琥珀色=成对，紫色=拖拉机；用鼠标拖动手牌即可调换组的先后"></span>
@@ -191,6 +192,23 @@
       <span class="hand-label" id="handLabel0">你</span>
       <div class="hand" id="hand0"></div>
     </div>
+
+    <!-- 玩家2（座位2）的工具栏 —— **双人同屏时才有**，与玩家1 完全独立：
+         托管开关（G.auto.on2）与分组顺序（G.groupOrder2）都按人各存一份，
+         重置 / 拖动换序只改自己那手牌。id 全部带 2 后缀，避免与玩家1 撞车。 -->
+    <div class="hand-toolbar" id="handToolbar2" hidden>
+      <div class="my-info" id="myInfo2"></div>
+      <div class="hand-tools">
+        <span class="grp-hint" id="grpHint2" title="玩家2 的理牌分组提示：琥珀色=成对，紫色=拖拉机；用鼠标拖动手牌即可调换组的先后"></span>
+        <button class="btn btn-ghost" id="btnSortHand2" title="把玩家2 的手牌分组恢复成默认顺序：常主 → 花色主 → ♣ → ♦ → ♠ → ♥">重置分组</button>
+
+        <span class="auto-tools">
+          <button class="btn btn-ghost" id="btnAuto2" title="玩家2 独立托管：只托管这一手，不影响玩家1">🤖 托管</button>
+          <!-- 策略 / 间隔仍是全场共用的那一套（顶栏「设置」） -->
+        </span>
+      </div>
+    </div>
+
     <div class="hand-row" id="handRow2" hidden>
       <span class="hand-label" id="handLabel2">对家</span>
       <div class="hand" id="hand2"></div>

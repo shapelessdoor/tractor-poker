@@ -67,12 +67,16 @@
 
     sortDir: 'desc',                     // 组内大小方向：'desc' 从大到小 | 'asc' 从小到大
     groupOrder: E.DEFAULT_GROUP_ORDER.slice(), // 分组先后（常主 → 花色主 → 各花色辅牌），可用鼠标拖动调换
+    // 双人同屏：玩家2（座位2）**自己的一份**分组先后 —— 重置 / 拖动换序只改他那手牌
+    groupOrder2: E.DEFAULT_GROUP_ORDER.slice(),
     dealStyle: 'balanced',   // 发牌牌风：balanced | tractor | points | trump | single
     trickDisplayMs: 2000,    // 每轮出完后展示时长（可配置）
     declareThinkMs: 15000,   // 每局「定主思考」阶段时长（可配置，0 = 跳过）
     recentTricks: 2,         // 「前几轮出牌」默认回看几轮（0 = 全部）
     fontSize: 'std',         // 字号档位：'std' 标准 | 'large' 大 | 'xl' 特大（适老，顶栏「Aa」切换）
-    auto: { on: false, intervalMs: 1200, strategy: 'follow' }, // 自动托管
+    // 托管：on = 玩家1（座位0）；on2 = 玩家2（座位2，**只在双人同屏时用**）。
+    // 策略 / 间隔全场共用（顶栏「设置」），只有开关按人分开。
+    auto: { on: false, on2: false, intervalMs: 1200, strategy: 'follow' },
     showingTrick: false,      // 是否正在展示已完成的轮次
     lastTrick: null,          // { plays, winner, points }
     recommendText: '',
@@ -139,6 +143,31 @@
     if (G.online) return G.isSpectator ? [] : [G.mySeat];
     return G.partnerHuman ? [0, 2] : [0];
   }
+
+  /* ==================================================================
+   * 双人同屏的「按座位取状态」—— 玩家2 与玩家1 必须各管各的
+   *   · 托管开关：G.auto.on（玩家1） / G.auto.on2（玩家2）
+   *   · 分组顺序：G.groupOrder（玩家1） / G.groupOrder2（玩家2）
+   * 策略、出牌间隔、组内方向仍是全场共用的一套（顶栏「设置」）。
+   * 单人 / 在线一律落到玩家1 那一份上 —— 在线托管仍由服务端单开关执行。
+   * ================================================================== */
+  function isSeat2(seat) { return G.partnerHuman && seat === 2; }
+
+  function autoOn(seat) { return isSeat2(seat) ? !!G.auto.on2 : !!G.auto.on; }
+  function setAutoOn(seat, v) {
+    if (isSeat2(seat)) G.auto.on2 = !!v; else G.auto.on = !!v;
+  }
+  // 当前本屏有哪些座位在托管（单人 = [0]）
+  function autoSeatsOn() {
+    var out = [];
+    if (G.auto.on) out.push(0);
+    if (G.partnerHuman && G.auto.on2) out.push(2);
+    return out;
+  }
+  function groupOrderOf(seat) { return isSeat2(seat) ? G.groupOrder2 : G.groupOrder; }
+  function setGroupOrder(seat, order) {
+    if (isSeat2(seat)) G.groupOrder2 = order; else G.groupOrder = order;
+  }
   function teamOf(seat) { return E.teamOf(seat); }
   // 你 + 对家 = 队0（在线看客没有「我方」，按东 / 西 那一队显示）
   function myTeam() { return G.online ? E.teamOf(G.isSpectator ? 0 : G.mySeat) : 0; }
@@ -187,8 +216,8 @@
   }
 
   // 当前分组顺序的可读文本，例如「常主 → 花色主 → ♣ → ♦ → ♠ → ♥」
-  function groupOrderText() {
-    return G.groupOrder.map(function (k) { return GROUP_NAMES[k] || k; }).join(' → ');
+  function groupOrderText(seat) {
+    return groupOrderOf(seat).map(function (k) { return GROUP_NAMES[k] || k; }).join(' → ');
   }
 
   // ------------------------------------------------------------------
@@ -264,24 +293,38 @@
     return '';
   }
 
-  function toggleAuto() {
-    var next = !G.auto.on;
+  // 开关**某个座位**的托管（seat 缺省 = 玩家1）。
+  // 双人同屏时两个开关互不影响；策略 / 间隔仍是全场共用的一套。
+  function toggleAuto(seat) {
+    if (seat == null) seat = 0;
+    var next = !autoOn(seat);
+    var who = G.partnerHuman ? '（' + seatName(seat) + '）' : '';
     if (G.online) {
-      // 在线：托管由**服务端**执行，这里只是把开关发过去
+      // 在线：托管由**服务端**执行（本机只有我这一份开关），这里只是把开关发过去
       G.auto.on = next;
       toast(next ? '已开启托管 · ' + strategyLabel() : '已关闭托管，交还给你操作');
       sendAuto();
       render();
       return;
     }
-    G.auto.on = next;
-    if (G.auto.on) {
-      toast('已开启托管 · ' + strategyLabel() + ' · 每 ' + G.auto.intervalMs + ' 毫秒出一张');
-      resumeAuto();
+    setAutoOn(seat, next);
+    if (next) {
+      toast('已开启托管' + who + ' · ' + strategyLabel() + ' · 每 ' + G.auto.intervalMs + ' 毫秒出一张');
+      resumeAuto(seat);
     } else {
-      toast('已关闭托管，交还给你操作');
+      toast('已关闭托管' + who + '，交还给你操作');
     }
     render();
+  }
+
+  // 操作条上的「关闭托管」：本屏开着的托管一次全关（按钮只在有开关开着时才出现）
+  function turnOffAllAuto() {
+    if (!autoSeatsOn().length) return;
+    if (G.online) { G.auto.on = false; sendAuto(); render(); toast('已关闭托管，交还给你操作'); return; }
+    G.auto.on = false;
+    G.auto.on2 = false;
+    render();
+    toast('已关闭托管，交还给你操作');
   }
 
   // 在线模式：把托管设置（开关 / 策略 / 间隔）交给服务端
@@ -290,10 +333,13 @@
     act({ type: 'auto', on: G.auto.on, strategy: G.auto.strategy, intervalMs: G.auto.intervalMs });
   }
 
-  // 打开托管时，若有正在等待玩家的人工决策，立即用托管逻辑接管
-  function resumeAuto() {
+  // 打开托管时，若有正在等待玩家的人工决策，立即用托管逻辑接管。
+  // seat = 刚打开托管的那个座位 —— 只接管**他自己**正在等的那一步，
+  // 否则玩家2 一开托管就会把玩家1 手上没打完的牌抢走。
+  function resumeAuto(fromSeat) {
     if (G.online) return;   // 在线模式由服务端托管，本地不得改牌局
     if (!G.pendingType || !G.round) return;
+    if (fromSeat != null && G.pendingSeat !== fromSeat) return;
     var type = G.pendingType, seat = G.pendingSeat, resolve = G.pendingResolve;
     var r = G.round;
 
@@ -987,6 +1033,8 @@
         if (s.difficulty) G.difficulty = s.difficulty;
         if (s.sortDir === 'asc' || s.sortDir === 'desc') G.sortDir = s.sortDir;
         if (s.groupOrder) G.groupOrder = normalizeGroupOrder(s.groupOrder);
+        // 玩家2 的分组顺序（双人同屏）：老存档里没有这一项就沿用默认，两份互不相干
+        if (s.groupOrder2) G.groupOrder2 = normalizeGroupOrder(s.groupOrder2);
         if (s.dealStyle && E.dealStyles.some(function (d) { return d.id === s.dealStyle; })) G.dealStyle = s.dealStyle;
         if (typeof s.trickDisplayMs === 'number') G.trickDisplayMs = s.trickDisplayMs;
         if (typeof s.partnerHuman === 'boolean') G.partnerHuman = s.partnerHuman;
@@ -1039,7 +1087,8 @@
   function persistSettings() {
     try {
       localStorage.setItem('ss-settings', JSON.stringify({
-        difficulty: G.difficulty, sortDir: G.sortDir, groupOrder: G.groupOrder, dealStyle: G.dealStyle,
+        difficulty: G.difficulty, sortDir: G.sortDir, groupOrder: G.groupOrder,
+        groupOrder2: G.groupOrder2, dealStyle: G.dealStyle,
         trickDisplayMs: G.trickDisplayMs, partnerHuman: G.partnerHuman,
         autoIntervalMs: G.auto.intervalMs, autoStrategy: G.auto.strategy,
         recentTricks: G.recentTricks, declareThinkMs: G.declareThinkMs, fontSize: G.fontSize
@@ -1317,16 +1366,19 @@
   function wireTouchGroupDrag() {
     var dock = $('handDock');
     if (!dock || !dock.addEventListener) return;
-    var timer = null, srcGrp = null, tgtGrp = null, active = false, sx = 0, sy = 0;
+    var timer = null, srcGrp = null, tgtGrp = null, srcSeat = null, tgtSeat = null,
+      active = false, sx = 0, sy = 0;
 
     function cardUnder(x, y) {
       var el = document.elementFromPoint ? document.elementFromPoint(x, y) : null;
-      return (el && el.closest) ? el.closest('#handDock .card[data-grp]') : null;
+      var card = (el && el.closest) ? el.closest('#handDock .card[data-grp]') : null;
+      // 只能落在**同一手牌**上：双人同屏时两手牌的组名是同一套，不判座位会跨手换组
+      return (card && seatOfCard(card) === srcSeat) ? card : null;
     }
     function reset() {
       if (timer) { clearTimeout(timer); timer = null; }
       clearDragMarks();
-      srcGrp = null; tgtGrp = null; active = false;
+      srcGrp = null; tgtGrp = null; srcSeat = null; tgtSeat = null; active = false;
     }
 
     dock.addEventListener('touchstart', function (ev) {
@@ -1335,14 +1387,15 @@
       var el = (t.target && t.target.closest) ? t.target.closest('#handDock .card[data-grp]') : null;
       if (!el) return;
       sx = t.clientX; sy = t.clientY;
-      srcGrp = null; tgtGrp = null; active = false;
+      srcGrp = null; tgtGrp = null; srcSeat = null; tgtSeat = null; active = false;
       if (timer) clearTimeout(timer);
       timer = setTimeout(function () {
         timer = null;
         srcGrp = el.getAttribute('data-grp');
+        srcSeat = seatOfCard(el);
         if (!srcGrp) return;
         active = true;
-        markGroup(srcGrp, 'dragging', true);
+        markGroup(srcGrp, 'dragging', true, srcSeat);
         if (navigator.vibrate) { try { navigator.vibrate(15); } catch (e) {} }
         toast('已选中这一组，手指滑到要交换的组上松手');
       }, 400);
@@ -1361,14 +1414,15 @@
       var g = el ? el.getAttribute('data-grp') : null;
       if (g === srcGrp) g = null;
       if (g !== tgtGrp) {
-        markGroup(tgtGrp, 'drop-target', false);
+        markGroup(tgtGrp, 'drop-target', false, tgtSeat);
         tgtGrp = g;
-        markGroup(tgtGrp, 'drop-target', true);
+        tgtSeat = (g == null) ? null : srcSeat;
+        markGroup(tgtGrp, 'drop-target', true, tgtSeat);
       }
     }, { passive: false });
 
     function endTouch() {
-      if (active && srcGrp && tgtGrp) moveGroup(srcGrp, tgtGrp);
+      if (active && srcGrp && tgtGrp) moveGroup(srcGrp, tgtGrp, srcSeat);
       reset();
     }
     dock.addEventListener('touchend', endTouch, { passive: true });
@@ -1413,13 +1467,9 @@
       render();
       toast('组内顺序：' + (G.sortDir === 'asc' ? '从小到大' : '从大到小'));
     });
-    // 重置分组顺序（把拖乱的组恢复成 默认顺序）
-    $('btnSortHand').addEventListener('click', function () {
-      G.groupOrder = E.DEFAULT_GROUP_ORDER.slice();
-      persistSettings();
-      render();
-      toast('已重置分组顺序：' + groupOrderText());
-    });
+    // 重置分组顺序（把拖乱的组恢复成 默认顺序）—— 玩家1 / 玩家2 各管各的
+    $('btnSortHand').addEventListener('click', function () { resetGroupOrder(0); });
+    if ($('btnSortHand2')) $('btnSortHand2').addEventListener('click', function () { resetGroupOrder(2); });
     // 拖动手牌调换「组与组」的先后（事件委托到 #handDock，重渲染后依然有效）
     wireHandDrag();
 
@@ -1463,8 +1513,9 @@
     // 五行里的底牌块改成了弹窗，这里只负责开合）
     $('btnSpecKitty').addEventListener('click', function () { openModal('modalSpecKitty'); });
 
-    // 自动托管
-    $('btnAuto').addEventListener('click', toggleAuto);
+    // 自动托管（玩家1 / 玩家2 各一颗，开关互不影响）
+    $('btnAuto').addEventListener('click', function () { toggleAuto(0); });
+    if ($('btnAuto2')) $('btnAuto2').addEventListener('click', function () { toggleAuto(2); });
     $('autoStrategy').addEventListener('change', function () {
       G.auto.strategy = $('autoStrategy').value;
       persistSettings();
@@ -1494,7 +1545,7 @@
       if (seatAttr === '' || seatAttr == null) return;
       var seat = parseInt(seatAttr, 10);
       if (!isHuman(seat)) return;
-      if (G.auto.on) return; // 托管中不接受手动选牌
+      if (autoOn(seat)) return; // 这一手正在托管 → 不接受手动选牌
       if (G.pendingType === 'play' && G.pendingSeat === seat) toggleCard(seat, cardId);
     });
 
@@ -1695,7 +1746,7 @@
       if (!G.round || G.round !== r) return;
       var seat = order[idx];
       if (!r.canDeclare(seat)) continue; // 坐庄人不能定主
-      if (isHuman(seat) && !G.auto.on) {
+      if (isHuman(seat) && !autoOn(seat)) {
         await humanDeclare(seat);
         if (!G.round || G.round !== r) return;
       } else {
@@ -1910,7 +1961,7 @@
     r.pickupKitty();
     render();
 
-    if (isHuman(ks) && !G.auto.on) {
+    if (isHuman(ks) && !autoOn(ks)) {
       await humanKitty(ks);
     } else {
       var discard = Bots.botDiscardKitty(r.hands[ks], r.ctx(), G.difficulty);
@@ -2031,17 +2082,17 @@
     while (r.phase === 'playing' && token === G.token) {
       var seat = r.turn;
       var res = null;
-      if (G.auto.on && isHuman(seat)) {
-        // 托管：按设定间隔自动出一张
+      if (autoOn(seat) && isHuman(seat)) {
+        // 托管：按设定间隔自动出一张（只托管**这一位**，另一位仍等真人操作）
         await delay(G.auto.intervalMs);
         if (token !== G.token) return;
-        if (!G.auto.on) continue; // 期间被关闭 → 交还玩家
+        if (!autoOn(seat)) continue; // 期间被关闭 → 交还玩家
         res = applyPlay(seat, autoChoose(seat));
       } else if (isHuman(seat)) {
         res = await humanPlay(seat);
         if (token !== G.token) return;
       } else {
-        await delay(G.auto.on ? G.auto.intervalMs : 300);
+        await delay(autoSeatsOn().length ? G.auto.intervalMs : 300);
         if (token !== G.token) return;
         var play = Bots.botChoosePlay(r.hands[seat], r.trickPlays, r.ctx(), seat, G.difficulty, G.memory);
         res = applyPlay(seat, play);
@@ -2178,7 +2229,7 @@
     if (!box) return;
     var r = G.round;
     var show = !!r && G.pendingType === 'play' && G.pendingSeat != null &&
-      !G.auto.on && !G.thinking && !G.showingTrick;
+      !autoOn(G.pendingSeat) && !G.thinking && !G.showingTrick;
     if (!show) { box.hidden = true; box.innerHTML = ''; return; }
 
     var groups = groupPlayStrats(G.playStrats);
@@ -2700,19 +2751,27 @@
     renderPlayEval();
   }
 
-  // 托管按钮 / 状态条指示
+  // 托管按钮 / 状态条指示 —— 两颗按钮各看各的开关（双人同屏）
+  function renderAutoBtn(id, seat) {
+    var b = $(id);
+    if (!b) return;
+    var on = autoOn(seat);
+    b.textContent = on ? '🤖 托管中' : '🤖 托管';
+    b.classList.toggle('on', on);
+    b.title = on
+      ? ('托管进行中（' + strategyLabel() + ' · 每 ' + G.auto.intervalMs + ' 毫秒一张），点击关闭')
+      : ('自动托管：由程序按所选策略自动出牌' + (G.partnerHuman ? '（' + seatName(seat) + ' 独立开关）' : ''));
+  }
+
   function renderAuto() {
-    var ba = $('btnAuto');
-    if (ba) {
-      ba.textContent = G.auto.on ? '🤖 托管中' : '🤖 托管';
-      ba.classList.toggle('on', G.auto.on);
-      ba.title = G.auto.on
-        ? ('托管进行中（' + strategyLabel() + ' · 每 ' + G.auto.intervalMs + ' 毫秒一张），点击关闭')
-        : '自动托管：由程序按所选策略自动出牌';
-    }
+    renderAutoBtn('btnAuto', 0);
+    if (G.partnerHuman) renderAutoBtn('btnAuto2', 2);
     var chip = $('chipAuto');
     if (chip) {
-      chip.textContent = G.auto.on ? '🤖 托管 · ' + strategyLabel() : '';
+      var on = autoSeatsOn();
+      chip.textContent = on.length
+        ? '🤖 托管 · ' + (G.partnerHuman ? on.map(seatName).join('、') + ' · ' : '') + strategyLabel()
+        : '';
     }
   }
 
@@ -2944,6 +3003,7 @@
     var h0 = $('hand0'); if (h0) h0.innerHTML = '';
     var hr = $('handRow0'); if (hr) hr.hidden = true;
     var hr2 = $('handRow2'); if (hr2) hr2.hidden = true;
+    var tb2 = $('handToolbar2'); if (tb2) tb2.hidden = true;  // 看客没有第二条工具栏
     var gh = $('grpHint'); if (gh) gh.innerHTML = '';
 
     var box = $('specPanel');
@@ -3007,7 +3067,8 @@
     var r = G.round; var ctx = r.ctx();
     var arr = r.hands[seat].slice();
     var pos = {};
-    G.groupOrder.forEach(function (k, i) { if (pos[k] == null) pos[k] = i; });
+    // 分组先后**按座位取**：双人同屏时玩家2 拖乱的组不会动到玩家1 的牌
+    groupOrderOf(seat).forEach(function (k, i) { if (pos[k] == null) pos[k] = i; });
     var dir = G.sortDir === 'asc' ? 1 : -1; // asc: 小 → 大；desc: 大 → 小
     arr.sort(function (a, b) {
       var oa = pos[E.sortGroupOf(a, ctx)];
@@ -3103,25 +3164,42 @@
   }
 
   // ---- 分组拖拽换序：用鼠标拖动手牌，即可调换「组与组」的先后 ----
-  var dragGrp = null, dropGrp = null;
+  // dragSeat / dropSeat：两手牌的 data-grp 取值是同一套（同一组名），
+  // 不带座位会把另一手牌也一起点亮、甚至跨手换序 —— 双人同屏必须按座位圈死。
+  var dragGrp = null, dropGrp = null, dragSeat = null, dropSeat = null;
 
-  function markGroup(gid, cls, on) {
+  function seatOfCard(el) {
+    var s = el ? el.getAttribute('data-seat') : null;
+    return (s === '' || s == null) ? null : parseInt(s, 10);
+  }
+
+  function markGroup(gid, cls, on, seat) {
     if (!gid || !document.querySelectorAll) return;
-    var list = document.querySelectorAll('#handDock .card[data-grp="' + gid + '"]');
+    var list = document.querySelectorAll('#handDock .card[data-grp="' + gid + '"]' +
+      (seat != null ? '[data-seat="' + seat + '"]' : ''));
     for (var i = 0; i < list.length; i++) list[i].classList.toggle(cls, !!on);
   }
 
   function clearDragMarks() {
-    markGroup(dragGrp, 'dragging', false);
-    markGroup(dropGrp, 'drop-target', false);
-    dragGrp = null;
-    dropGrp = null;
+    markGroup(dragGrp, 'dragging', false, dragSeat);
+    markGroup(dropGrp, 'drop-target', false, dropSeat);
+    dragGrp = null; dropGrp = null; dragSeat = null; dropSeat = null;
+  }
+
+  // 把某个座位的分组顺序恢复成默认（**只动这一位**，另一手牌原样不动）
+  function resetGroupOrder(seat) {
+    if (seat == null) seat = 0;
+    setGroupOrder(seat, E.DEFAULT_GROUP_ORDER.slice());
+    persistSettings();
+    render();
+    toast((G.partnerHuman ? seatName(seat) + '：' : '') + '已重置分组顺序：' + groupOrderText(seat));
   }
 
   // 把 from 组整体挪到 to 组现在所在的位置（to 不动，其余依次顺延）
-  function moveGroup(from, to) {
+  function moveGroup(from, to, seat) {
     if (!from || !to || from === to) return false;
-    var order = G.groupOrder.slice();
+    if (seat == null) seat = 0;
+    var order = groupOrderOf(seat).slice();
     var fi = order.indexOf(from);
     var ti = order.indexOf(to);
     if (fi === -1 || ti === -1 || fi === ti) return false;
@@ -3129,10 +3207,10 @@
     ti = order.indexOf(to);
     if (ti === -1) return false;
     order.splice(ti, 0, from);
-    G.groupOrder = normalizeGroupOrder(order);
+    setGroupOrder(seat, normalizeGroupOrder(order));
     persistSettings();
     render();
-    toast('分组顺序：' + groupOrderText());
+    toast((G.partnerHuman ? seatName(seat) + '：' : '') + '分组顺序：' + groupOrderText(seat));
     return true;
   }
 
@@ -3149,12 +3227,13 @@
       var el = cardOf(ev);
       if (!el) return;
       dragGrp = el.getAttribute('data-grp');
-      dropGrp = null;
+      dragSeat = seatOfCard(el);
+      dropGrp = null; dropSeat = null;
       if (ev.dataTransfer) {
         ev.dataTransfer.effectAllowed = 'move';
         try { ev.dataTransfer.setData('text/plain', dragGrp); } catch (e) {}
       }
-      markGroup(dragGrp, 'dragging', true);
+      markGroup(dragGrp, 'dragging', true, dragSeat);
     }, false);
 
     dock.addEventListener('dragover', function (ev) {
@@ -3163,21 +3242,23 @@
       if (!el) return;
       var tgt = el.getAttribute('data-grp');
       if (!tgt || tgt === dragGrp) return;
+      // 只能在**同一手牌**里换组：跨手的落点直接忽略
+      if (seatOfCard(el) !== dragSeat) return;
       if (ev.preventDefault) ev.preventDefault();
       if (ev.dataTransfer) { try { ev.dataTransfer.dropEffect = 'move'; } catch (e) {} }
       if (dropGrp !== tgt) {
-        markGroup(dropGrp, 'drop-target', false);
-        dropGrp = tgt;
-        markGroup(dropGrp, 'drop-target', true);
+        markGroup(dropGrp, 'drop-target', false, dropSeat);
+        dropGrp = tgt; dropSeat = dragSeat;
+        markGroup(dropGrp, 'drop-target', true, dropSeat);
       }
     }, false);
 
     dock.addEventListener('drop', function (ev) {
       if (!dragGrp || !dropGrp) return;
       if (ev.preventDefault) ev.preventDefault();
-      var from = dragGrp, to = dropGrp;
+      var from = dragGrp, to = dropGrp, seat = dragSeat;
       clearDragMarks();
-      moveGroup(from, to);
+      moveGroup(from, to, seat);
     }, false);
 
     dock.addEventListener('dragend', clearDragMarks, false);
@@ -3198,12 +3279,17 @@
 
     if (G.partnerHuman) {
       $('handRow2').hidden = false;
+      var tb2 = $('handToolbar2'); if (tb2) tb2.hidden = false;
       $('handLabel2').textContent = seatName(2) + ' 手牌';
       $('hand2').innerHTML = handCardsHTML(2);
       $('handRow2').classList.toggle('active', G.pendingSeat === 2 || r.turn === 2);
       $('handLabel0').textContent = seatName(0) + ' 手牌';
+      // 玩家2 自己那条工具栏：成对提示按**他那手牌**算；托管按钮态由 renderAuto 按 on2 填
+      var mi2 = $('myInfo2'); if (mi2) mi2.innerHTML = seatInfoHTML(2);
+      var gh2 = $('grpHint2'); if (gh2) gh2.innerHTML = '🃏 ' + groupHintText(2);
     } else {
       $('handRow2').hidden = true;
+      var tb2b = $('handToolbar2'); if (tb2b) tb2b.hidden = true;
       $('handLabel0').textContent = G.online ? seatName(me) + '（你）' : '你';
     }
 
@@ -3428,10 +3514,11 @@
       html += '<span class="hint">🧠 <b>定主思考</b> · 还剩 <b class="think-num">' +
         G.thinkingSec + '</b> 秒' + (thinkTxt || ' · 四家正在评估手牌…') + '</span>';
       html += '<div class="spacer"></div>';
-      if (G.auto.on) html += '<button class="btn btn-ghost" id="btnAutoOff">关闭托管</button>';
+      if (autoSeatsOn().length) html += '<button class="btn btn-ghost" id="btnAutoOff">关闭托管</button>';
       html += '<button class="btn btn-accent" id="btnThinkSkip">立即开始定主</button>';
-    } else if (G.auto.on) {
-      html += '<span class="hint">🤖 托管中 · <b>' + strategyLabel() + '</b> · 每 ' + G.auto.intervalMs + ' 毫秒出一张</span>';
+    } else if (autoSeatsOn().length) {
+      var autoWho = G.partnerHuman ? autoSeatsOn().map(seatName).join('、') + ' · ' : '';
+      html += '<span class="hint">🤖 托管中 · <b>' + autoWho + strategyLabel() + '</b> · 每 ' + G.auto.intervalMs + ' 毫秒出一张</span>';
       html += '<div class="spacer"></div>';
       html += '<button class="btn btn-accent" id="btnAutoOff">关闭托管</button>';
     } else if (G.showingTrick) {
@@ -3472,7 +3559,7 @@
     var btnPlay = $('btnPlay'); if (btnPlay) btnPlay.addEventListener('click', confirmHumanPlay);
     var btnHint = $('btnHint'); if (btnHint) btnHint.addEventListener('click', hintPlay);
     var btnClear = $('btnClear'); if (btnClear) btnClear.addEventListener('click', function () { G.recommendText = ''; G.recommendCards = null; G.playEvalSel = -1; clearSelection(); render(); });
-    var btnAutoOff = $('btnAutoOff'); if (btnAutoOff) btnAutoOff.addEventListener('click', toggleAuto);
+    var btnAutoOff = $('btnAutoOff'); if (btnAutoOff) btnAutoOff.addEventListener('click', turnOffAllAuto);
     var btnThinkSkip = $('btnThinkSkip');
     if (btnThinkSkip) btnThinkSkip.addEventListener('click', function () { G.thinkingSkip = true; });
   }

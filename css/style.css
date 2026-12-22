@@ -283,6 +283,9 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   max-height: 46vh;
 }
 .hand-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+/* .hand-toolbar 是 display:flex，会盖掉 UA 样表里的 [hidden]{display:none} ——
+   必须自己补一条，否则玩家2 那条工具栏在单人 / 在线模式下永远露着 */
+.hand-toolbar[hidden] { display: none; }
 .my-info { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; flex-wrap: wrap; }
 .hand-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .hand-tools .btn { padding: 5px 10px; font-size: 12px; }
@@ -294,8 +297,8 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   padding: 4px 9px; background: var(--bg-2); border: 1px solid var(--line);
   border-radius: 10px;
 }
-#btnAuto.on { background: #7c3aed; border-color: #7c3aed; color: #fff; }
-#btnAuto.on:hover:not(:disabled) { background: #6d28d9; }
+#btnAuto.on, #btnAuto2.on { background: #7c3aed; border-color: #7c3aed; color: #fff; }
+#btnAuto.on:hover:not(:disabled), #btnAuto2.on:hover:not(:disabled) { background: #6d28d9; }
 
 .hand-row { display: flex; align-items: center; gap: 10px; }
 .hand-row[hidden] { display: none; }
