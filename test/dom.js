@@ -108,6 +108,12 @@ ok(/var step = n > 1 \? Math\.floor\(\(avail - cw\) \/ \(n - 1\)\) : cw;/.test(a
 ok(/\.seat-hand-face \{[\s\S]*?display: grid;[\s\S]*?column-gap: 0;/.test(css) &&
    !/\.seat-hand-face \{[^}]*flex-wrap: wrap/.test(css),
   '看客明牌改成叠放网格（不再 flex-wrap 折行）');
+/* 状态条药丸：不靠 CSS order 重排（保持 DOM 顺序），宽度不够时换缩减版文案 */
+ok(!/\.chip-turn \{[^}]*order:/.test(css) && !/\.chip-btn \{[^}]*order:/.test(css) &&
+   !/#recentNTop \{[^}]*display:\s*none/.test(css),
+  '状态条药丸不再用 CSS order 重排、不再整段藏掉 #recentNTop（保持 DOM 顺序 + 缩减版文案）');
+ok(/\.net-chip\.reconnect \{[^}]*cursor: pointer/.test(css),
+  'chipRoom 可重连时带 .reconnect 光标样式');
 ok(/function layoutSpecHand\(face\)[\s\S]{0,900}?Math\.ceil\(n \/ 2\)/.test(appSrc0),
   '看客一家明牌最多折成两行（列数 = ceil(n/2)）');
 ok(/\.lobby-wait \{/.test(css),
@@ -880,6 +886,94 @@ function groupSnapshot(doc) {
     const e = $(id); return !e || e.children.length === 0;
   });
   ok(slotsEmpty, '首出 = 坐庄人：轮到你出牌时桌面还一张牌都没有（你是本局第一个出牌的）');
+
+  /* ---------- 状态条药丸：完整版 / 缩减版 + chipRoom 点击重连 ---------- */
+  section('状态条药丸缩减版 + chipRoom 点击重连');
+  {
+    const S = win.ShuangShengApp;
+    const g = (id) => (($(id) || {}).textContent || '').replace(/\s+/g, ' ').trim();
+    ok(!!S && typeof S.setStatusCompact === 'function',
+      '暴露了 setStatusCompact（状态条完整 / 缩减切换）');
+    // jsdom 量不到宽度 → 默认完整版
+    ok(S.G.sbCompact === false && g('chipRound') === '第 ' + S.G.roundNo + ' 局',
+      '默认完整版：chipRound = 「' + g('chipRound') + '」');
+    S.setStatusCompact(true);
+    ok(g('chipRound') === S.G.roundNo + '局', '缩减：chipRound → ' + g('chipRound'));
+    ok(/^(主[♠♥♦♣]|无主)$/.test(g('chipTrump')), '缩减：chipTrump → ' + g('chipTrump'));
+    ok(/^级/.test(g('chipLevel')), '缩减：chipLevel → ' + g('chipLevel'));
+    ok(/^庄/.test(g('chipDefending')), '缩减：chipDefending → ' + g('chipDefending'));
+    ok(g('chipPhase') === '出', '缩减：chipPhase 出牌 → ' + g('chipPhase'));
+    ok(g('chipTurn') === '该你', '缩减：chipTurn 轮到：你 → ' + g('chipTurn'));
+    ok(/^记\d+\/108$/.test(g('chipCounter')), '缩减：chipCounter → ' + g('chipCounter'));
+    ok(/^(\d+轮|全部)$/.test(g('chipRecentTop')), '缩减：chipRecentTop → ' + g('chipRecentTop'));
+    ok(/^分\d+:\d+$/.test(g('chipScore')), '缩减：chipScore → ' + g('chipScore'));
+
+    // 房间药丸：断线缩减 / 自动重连失败 / 已连接
+    S.onNetStatus('连接中断，15 秒后重连…', true); S.setStatusCompact(true);
+    ok(g('chipRoom') === '断·15秒重连' && $('chipRoom').classList.contains('off'),
+      '缩减：chipRoom 断线 → ' + g('chipRoom'));
+    S.onNetStatus('自动重连失败，点击重连', true); S.setStatusCompact(true);
+    ok(g('chipRoom') === '断·点击重连', '缩减：chipRoom 重连失败 → ' + g('chipRoom'));
+    S.G.netRoomCode = '吉祥';
+    S.onNetStatus('已连接房间 吉祥', false); S.setStatusCompact(true);
+    ok(g('chipRoom') === '🌐吉祥', '缩减：chipRoom 已连接 → ' + g('chipRoom'));
+
+    // 切回完整版
+    S.setStatusCompact(false);
+    ok(g('chipRound') === '第 ' + S.G.roundNo + ' 局' && g('chipPhase') === '出牌' &&
+       /^记牌 · 已出 \d+\/108$/.test(g('chipCounter')) && /^得分 \d+ : \d+$/.test(g('chipScore')) &&
+       (/^主牌 /.test(g('chipTrump')) || /^主牌/.test(g('chipTrump'))) &&
+       (($('recentNTop') || {}).textContent || '').trim() === '· 2 轮',
+      '切回完整版：' + g('chipRound') + ' / ' + g('chipPhase') + ' / ' + g('chipCounter') + ' / ' + g('chipScore'));
+
+    // 点击 chipRoom：自动重连失败 → 按原房间重新连接（Net.reconnect）
+    {
+      const Net = win.ShuangShengNet;
+      let called = 0;
+      const orig = Net.reconnect;
+      Net.reconnect = function () { called++; return true; };
+      S.onNetStatus('已连接房间 吉祥', false);
+      $('chipRoom').click();
+      const c0 = called;
+      S.G.online = true; Net.online = true;
+      Net.state = { code: '吉祥', token: 't', name: 'x' };
+      Net._reconnectFailed = true;
+      S.onNetStatus('自动重连失败，点击重连', true); S.setStatusCompact(false);
+      const hasCls = $('chipRoom').classList.contains('reconnect');
+      $('chipRoom').click();
+      const c1 = called;
+      // 清理
+      S.G.online = false; Net.online = false; Net._reconnectFailed = false;
+      Net.state = { code: null, token: null, name: null };
+      S.onNetStatus('', false); S.setStatusCompact(false);
+      Net.reconnect = orig;
+      ok(c0 === 0, '离线 / 正常状态点 chipRoom 不触发重连');
+      ok(hasCls && c1 === 1, '自动重连失败时 chipRoom 可点，点它 → 按原房间重新连接');
+    }
+
+    // net.js：自动重连试满次数 → 判失败并停自动重试；Net.reconnect() 清零重来
+    {
+      const Net = win.ShuangShengNet;
+      const oOnStatus = Net.onStatus, oConnect = Net.connect, oOnline = Net.online, oState = Net.state;
+      const log = [];
+      let connects = 0;
+      Net.onStatus = function (t, e) { log.push(t + '|' + !!e); };
+      Net.connect = function () { connects++; };
+      Net.online = true; Net.state = { code: '吉祥', token: 't' };
+      if (Net._retryTimer) { win.clearTimeout(Net._retryTimer); Net._retryTimer = null; }
+      Net._retry = Net.RECONNECT_MAX; Net._reconnectFailed = false;
+      Net._scheduleReconnect();
+      ok(Net._reconnectFailed === true && !Net._retryTimer &&
+         /自动重连失败/.test(log[log.length - 1] || ''),
+        '自动重连试满 ' + Net.RECONNECT_MAX + ' 次 → 判定失败、停止自动重试：' + (log[log.length - 1] || ''));
+      const okRc = Net.reconnect();
+      ok(okRc === true && Net._reconnectFailed === false && Net._retry === 0 && connects === 1 &&
+         /重连中/.test(log[log.length - 1] || ''),
+        'Net.reconnect() 用原房间（code+token）立刻重连、重连计数清零：' + (log[log.length - 1] || ''));
+      Net.onStatus = oOnStatus; Net.connect = oConnect; Net.online = oOnline; Net.state = oState;
+      Net._reconnectFailed = false; Net._retry = 0;
+    }
+  }
 
   /* ---------- 记牌：只有你作为庄家真的拿到底牌时才标注 ----------
      入口已从右栏 #btnCounter 改成状态条 #chipCounter（打开的仍是同一个 #modalCounter） */

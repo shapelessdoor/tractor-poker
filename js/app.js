@@ -83,7 +83,11 @@
     recommendCards: null,     // 推荐出牌的具体牌（用于显示牌型标签）
     thinking: false,          // 是否处于「定主思考」阶段
     thinkingSec: 0,           // 定主思考剩余秒数
-    thinkingSkip: false       // 点了「立即开始定主」
+    thinkingSkip: false,      // 点了「立即开始定主」
+
+    // ---- 状态条药丸：完整版 / 缩减版 ----
+    sbCompact: false,         // true = 用缩减版文案（由 layoutStatusbar() 实测是否折行自动切换）
+    netStatus: null           // 最近一次在线连接状态 { text, err }（chipRoom 药丸用）
   };
 
   function freshStats() {
@@ -412,10 +416,10 @@
   }
 
   function onNetStatus(text, isErr) {
-    var chip = $('chipRoom');
-    if (!chip) return;
-    chip.textContent = text || '';
-    chip.classList.toggle('off', !!isErr);
+    // 只记录状态，药丸文案统一由 applyStatusChips() 按完整 / 缩减版去写
+    G.netStatus = { text: text || '', err: !!isErr };
+    applyStatusChips();
+    layoutStatusbar();           // 文案一变，是否要切缩减版 / 会不会折行都可能变
   }
 
   function netPhaseLabel(phase) {
@@ -549,12 +553,8 @@
     G.mySeat = (snap.me && typeof snap.me.seat === 'number' && snap.me.seat >= 0) ? snap.me.seat : 0;
     G.room = { code: snap.code, token: Net ? Net.state.token : null, name: snap.me && snap.me.name };
 
-    var chip = $('chipRoom');
-    if (chip) {
-      chip.classList.remove('off');
-      chip.textContent = '🌐 ' + snap.code + ' · ' +
-        (G.isSpectator ? '👁 看客' : '你坐' + DIR_FULL[G.mySeat] + '方 · ' + seatName(G.mySeat));
-    }
+    onNetStatus('🌐 ' + snap.code + ' · ' +
+      (G.isSpectator ? '👁 看客' : '你坐' + DIR_FULL[G.mySeat] + '方 · ' + seatName(G.mySeat)), false);
 
     var rd = snap.round;
     var prevPhase = G.prevNetPhase;
@@ -1136,6 +1136,7 @@
     }
     setBtnText($('btnFontSize'), FONT_LABEL[t]);
     layoutHands();          // 字号变了，手牌的行宽与列数要重算
+    layoutStatusbar();      // 药丸字号也跟着字号档变 → 状态条是否要换缩减版要重算
   }
 
   /* ---------------- ① 手牌叠放：自适应重叠量 ---------------- */
@@ -1449,6 +1450,8 @@
     $('chipRecentTop').addEventListener('click', function () { buildRecent(); openModal('modalRecent'); });
     // 状态条「得分」药丸：点开与左栏「本局得分」同款的明细弹窗
     $('chipScore').addEventListener('click', function () { buildLiveScore(); openModal('modalLiveScore'); });
+    // 状态条「房间」药丸：自动重连失败（或断线重连中）时点它 → 按原房间立刻重连
+    if ($('chipRoom')) $('chipRoom').addEventListener('click', onChipRoomClick);
     // 顶栏「设置」：机器人难度 / 对家 / 每轮展示 / 定主思考 / 发牌牌风 / 组内顺序 /
     // 托管间隔 / 托管策略 —— 所有设置项都收在这一个弹窗里（id 未变，下面的接线照旧生效）
     $('btnSettings').addEventListener('click', function () { openModal('modalSettings'); });
@@ -1613,7 +1616,7 @@
       window.addEventListener('resize', function () {
         if (layoutRaf) return;
         var raf = window.requestAnimationFrame || function (f) { return setTimeout(f, 16); };
-        layoutRaf = raf(function () { layoutRaf = 0; layoutHands(); });
+        layoutRaf = raf(function () { layoutRaf = 0; layoutHands(); layoutStatusbar(); });
       });
     }
   }
@@ -2738,7 +2741,8 @@
     renderAuto();
     renderRoomMembers();         // 本房人员（真人 / 看客 / 机器人）：在线就显示，每份快照都重画
     if (!G.round) {
-      var cp = $('chipPhase'); if (cp) cp.textContent = G.phaseName;
+      applyStatusChips();        // 阶段 / 房间 / 托管药丸（原只写 chipPhase）
+      layoutStatusbar();
       renderLobby();
       return;
     }
@@ -2749,9 +2753,10 @@
     renderSidePanel();
     renderActionbar();
     renderPlayEval();
+    layoutStatusbar();           // 文案 / 布局都定了 → 看状态条要不要换缩减版
   }
 
-  // 托管按钮 / 状态条指示 —— 两颗按钮各看各的开关（双人同屏）
+  // 托管按钮 —— 两颗按钮各看各的开关（双人同屏）
   function renderAutoBtn(id, seat) {
     var b = $(id);
     if (!b) return;
@@ -2766,36 +2771,169 @@
   function renderAuto() {
     renderAutoBtn('btnAuto', 0);
     if (G.partnerHuman) renderAutoBtn('btnAuto2', 2);
-    var chip = $('chipAuto');
-    if (chip) {
+    // 状态条上的「托管」药丸文案统一在 applyStatusChips() 里写（完整 / 缩减两套）
+  }
+
+  /* ==================================================================
+   * 状态条药丸：完整版 / 缩减版
+   *   屏幕宽度不足以完整显示（一行折不下）时自动改用缩减版：
+   *   去掉标签词，只保留最关键的数字 / 花色 / 名字 ——
+   *     第 3 局 → 3局   主牌 ♠ 黑桃 → 主♠   级牌 4 → 级4
+   *     坐庄 我方 · 书冬 → 庄书冬   出牌 → 出
+   *     连接中断，15 秒后重连… → 断·15秒重连
+   *     轮到：书花 → 该书花   🤖 托管 · 玩家1 · 跟牌省牌 → 托玩家1跟牌省牌
+   *     记牌 · 已出 18/108 → 记18/108   前几轮出牌 · 2 轮 → 2轮
+   *     得分 0 : 5 → 分0:5
+   *   实在还放不下就保持缩减版、按 DOM 顺序折行：
+   *     chipRound → chipTrump → chipLevel → chipDefending → chipPhase → chipRoom →
+   *     chipTurn → chipAuto → chipCounter → chipRecentTop → chipScore
+   * ================================================================== */
+  var PHASE_SHORT = {
+    '准备中': '备', '定主思考': '定思', '定主中…': '定中', '定主': '定',
+    '扣底牌': '扣', '出牌': '出', '等待落座': '等座', '本局结算': '结算',
+    '游戏结束': '结束', '连接中…': '连接'
+  };
+  function phaseShort(name) {
+    return PHASE_SHORT[name] || String(name || '').slice(0, 2) || '备';
+  }
+  function trumpShort() {
+    var r = G.round;
+    if (!r || r.noTrump || !r.trumpSuit) return '无主';
+    return '主' + E.SUIT_SYMBOL[r.trumpSuit];
+  }
+  function roomChipShort(txt) {
+    if (!txt) return '';
+    var code = G.netRoomCode || (Net && Net.state && Net.state.code) || '';
+    if (/^已连接房间/.test(txt)) return code ? ('🌐' + code) : txt;
+    if (/^🌐/.test(txt)) return code ? ('🌐' + code) : txt.split('·')[0].trim();
+    var m = /连接中断[，,]\s*(\d+)\s*秒后重连/.exec(txt);
+    if (m) return '断·' + m[1] + '秒重连';
+    if (/自动重连失败/.test(txt)) return '断·点击重连';
+    if (/^重连中/.test(txt)) return '重连中';
+    if (/^连接中/.test(txt)) return '连接中';
+    return txt;
+  }
+  // 现在能不能点 chipRoom 药丸重连：在线模式 +（自动重连失败 或 处于断线/重连中）
+  function canReconnect() {
+    if (!G.online || !Net) return false;
+    if (Net._reconnectFailed) return true;
+    return !!(G.netStatus && G.netStatus.err);
+  }
+  function onChipRoomClick() {
+    if (!canReconnect()) return;
+    if (typeof Net.reconnect === 'function') Net.reconnect();
+  }
+
+  function applyStatusChips() {
+    var C = !!G.sbCompact;
+    var r = G.round;
+    if (r) {
+      var el;
+      el = $('chipRound');
+      if (el) el.textContent = C ? (G.roundNo + '局') : ('第 ' + G.roundNo + ' 局');
+      el = $('chipTrump');
+      if (el) el.textContent = C ? trumpShort() : ('主牌 ' + trumpTextShort());
+      el = $('chipLevel');
+      if (el) el.textContent = C ? ('级' + E.rankLabel(r.trumpRank)) : ('级牌 ' + E.rankLabel(r.trumpRank));
+      var zs = r.zhuangSeat();
+      el = $('chipDefending');
+      if (el) el.textContent = C
+        ? (zs == null ? '庄待定' : '庄' + seatName(zs))
+        : (zs == null ? '坐庄 · 待定' : '坐庄 ' + (r.defendingTeam === myTeam() ? '我方' : '对方') + ' · ' + seatName(zs));
+      el = $('chipTurn');
+      if (el) {
+        if (G.showingTrick) el.textContent = C ? '展示中' : '本轮出牌展示中…';
+        else if (r.phase === 'playing') el.textContent = C ? ('该' + seatName(r.turn)) : ('轮到：' + seatName(r.turn));
+        else el.textContent = '';
+      }
+      el = $('chipCounter');
+      if (el) {
+        var nPlayed = G.memory.played.length;
+        el.innerHTML = C
+          ? '记<b id="playedCount">' + nPlayed + '</b>/108'
+          : '记牌 · 已出 <b id="playedCount">' + nPlayed + '</b>/108';
+      }
+      el = $('chipRecentTop');
+      if (el) {
+        var rn = G.recentTricks === 0 ? '全部' : G.recentTricks + ' 轮';
+        el.innerHTML = C
+          ? '<b id="recentNTop">' + (G.recentTricks === 0 ? '全部' : G.recentTricks + '轮') + '</b>'
+          : '<span class="chip-txt">前几轮出牌<b id="recentNTop"> · ' + rn + '</b></span><span class="chip-short">⏱</span>';
+      }
+      el = $('chipScore');
+      if (el) {
+        var my = myTeam(), ptA = r.points[my], ptB = r.points[1 - my];
+        el.innerHTML = C
+          ? '分<b id="scoreTopA">' + ptA + '</b>:<b id="scoreTopB">' + ptB + '</b>'
+          : '得分 <b id="scoreTopA">' + ptA + '</b> : <b id="scoreTopB">' + ptB + '</b>';
+      }
+    }
+    // 阶段 / 房间 / 托管：大厅（没有 round）时也要显示
+    var cp = $('chipPhase');
+    if (cp) cp.textContent = C ? phaseShort(G.phaseName) : G.phaseName;
+    var ca = $('chipAuto');
+    if (ca) {
       var on = autoSeatsOn();
-      chip.textContent = on.length
-        ? '🤖 托管 · ' + (G.partnerHuman ? on.map(seatName).join('、') + ' · ' : '') + strategyLabel()
+      ca.textContent = on.length
+        ? (C ? ('托' + (G.partnerHuman ? on.map(seatName).join('、') : '') + strategyLabel())
+             : ('🤖 托管 · ' + (G.partnerHuman ? on.map(seatName).join('、') + ' · ' : '') + strategyLabel()))
         : '';
+    }
+    var chipRoom = $('chipRoom');
+    if (chipRoom) {
+      var st = G.netStatus || { text: '', err: false };
+      chipRoom.textContent = C ? roomChipShort(st.text) : st.text;
+      chipRoom.classList.toggle('off', !!st.err);
+      chipRoom.classList.toggle('reconnect', canReconnect());
+      chipRoom.title = (Net && Net._reconnectFailed)
+        ? '自动重连失败 —— 点击按原房间重新连接'
+        : '在线房间状态';
+    }
+  }
+
+  // 状态条里所有可见药丸是不是都还在同一行
+  function statusbarWraps(sb) {
+    var kids = sb.children, top = null;
+    for (var i = 0; i < kids.length; i++) {
+      var el = kids[i];
+      if (!el) continue;
+      if (!el.textContent || !el.textContent.trim()) continue;      // 空药丸（房间 / 轮到谁 / 托管）不算
+      var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (cs && cs.display === 'none') continue;
+      var r = el.getBoundingClientRect();
+      if (!(r.width > 0)) continue;
+      if (top == null) top = r.top;
+      else if (Math.abs(r.top - top) > 2) return true;             // 出现第二行 → 折行了
+    }
+    return false;
+  }
+
+  /* 实测：完整版放不下就切缩减版；窗口够宽后再切回完整版。
+     jsdom / 不可见时 clientWidth 为 0 → 直接返回（保持默认的完整版）。 */
+  function layoutStatusbar() {
+    var sb = $('statusbar');
+    if (!sb || !(sb.clientWidth > 0)) return;
+    if (G.sbCompact) {
+      G.sbCompact = false; applyStatusChips();
+      if (!statusbarWraps(sb)) return;             // 完整版放得下 → 用回完整版
+      G.sbCompact = true; applyStatusChips();
+      return;
+    }
+    if (statusbarWraps(sb)) {
+      G.sbCompact = true; applyStatusChips();
     }
   }
 
   function renderStatus() {
     var r = G.round;
-    $('chipRound').textContent = '第 ' + G.roundNo + ' 局';
-    $('chipTrump').textContent = '主牌 ' + trumpTextShort();
-    $('chipLevel').textContent = '级牌 ' + E.rankLabel(r.trumpRank);
     var zs = r.zhuangSeat();
     /* 「待定」那条说明改挂 title：正文从 163px 压到 ~63px。
        状态条在手机上本就顶着「两行」的硬上限（README 的 320×568 预算），
        多一个字就多折一行 → 牌桌直接少 34px；新增的「得分」药丸要靠这 70~100px 才塞得进同一行。 */
-    $('chipDefending').textContent = zs == null
-      ? '坐庄 · 待定'
-      : '坐庄 ' + (r.defendingTeam === myTeam() ? '我方' : '对方') + ' · ' + seatName(zs);
     $('chipDefending').title = zs == null
       ? '坐庄待定 —— 定主后才产生坐庄方'
       : '本局坐庄：' + (r.defendingTeam === myTeam() ? '我方' : '对方') + ' · ' + seatName(zs);
-    $('chipPhase').textContent = G.phaseName;
-    var pc = $('playedCount'); if (pc) pc.textContent = G.memory.played.length;
     var rn = $('recentN'); if (rn) rn.textContent = G.recentTricks === 0 ? '全部' : G.recentTricks + ' 轮';
-    /* 状态条上的同款计数（#recentNTop）—— **只追加、不改上面任何既有语句**，
-       元素不在就直接跳过，因此不会影响 renderStatus 的其余 20 条执行流。 */
-    var rnT = $('recentNTop'); if (rnT) rnT.textContent = ' · ' + (G.recentTricks === 0 ? '全部' : G.recentTricks + ' 轮');
     var cr = $('chipRecent');
     if (cr) {
       var nDone = G.roundLog.length;
@@ -2808,15 +2946,12 @@
     if (crT && cr) crT.title = cr.title;
     /* 「得分」药丸：显示双方当前比分 —— 只在元素存在时追加更新，
        不动上面任何既有语句，renderStatus 的执行流不变。 */
-    var scA = $('scoreTopA'), scB = $('scoreTopB'), scP = $('chipScore');
+    var scP = $('chipScore');
     var my = myTeam(), ptA = r.points[my], ptB = r.points[1 - my];
-    if (scA) scA.textContent = ptA;
-    if (scB) scB.textContent = ptB;
     if (scP) scP.title = '我方 ' + ptA + ' : ' + ptB + ' 对方 —— 点开看本局得分明细';
-    var turnEl = $('chipTurn');
-    if (G.showingTrick) turnEl.textContent = '本轮出牌展示中…';
-    else if (r.phase === 'playing') turnEl.textContent = '轮到：' + seatName(r.turn);
-    else turnEl.textContent = '';
+    // 所有药丸正文（含记牌 / 前几轮出牌 / 得分 / 轮到谁）统一在 applyStatusChips() 里写：
+    // 完整版 / 缩减版两套文案都按 G.sbCompact 走。
+    applyStatusChips();
   }
 
   function trumpTextShort() {
@@ -3704,8 +3839,12 @@
     enterOnline: enterOnline,
     leaveOnline: leaveOnline,
     onNetState: onNetState,
+    onNetStatus: onNetStatus,
     act: act,
-    renderLobby: renderLobby
+    renderLobby: renderLobby,
+    // 状态条药丸：强制切完整 / 缩减版（测试 / 调试用；正常由 layoutStatusbar 自动切）
+    setStatusCompact: function (v) { G.sbCompact = !!v; applyStatusChips(); },
+    layoutStatusbar: layoutStatusbar
   };
 
   // ------------------------------------------------------------------

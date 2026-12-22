@@ -34,7 +34,12 @@
     _ws: null,
     _retryTimer: null,
     _retry: 0,
-    _leaving: false
+    _leaving: false,
+    /* 自动重连最多试 RECONNECT_MAX 次（1+2+4+8+15 ≈ 30 秒）；
+       用完仍连不上就置 _reconnectFailed = true 并停止自动重试，
+       状态条药丸显示「自动重连失败，点击重连」→ 点它调 Net.reconnect() 按原房间重连。 */
+    RECONNECT_MAX: 5,
+    _reconnectFailed: false
   };
 
   // ------------------------------------------------------------------
@@ -183,6 +188,7 @@
 
     sock.onopen = function () {
       Net._retry = 0;
+      Net._reconnectFailed = false;
       if (Net.onStatus) Net.onStatus('已连接房间 ' + Net.state.code, false);
     };
 
@@ -217,10 +223,29 @@
 
   Net._scheduleReconnect = function () {
     if (Net._leaving || !Net.online) return;
+    // 自动重连次数用完 → 判定「自动重连失败」，不再排下一次；等用户点状态条药丸手动重连。
+    if (Net._retry >= Net.RECONNECT_MAX) {
+      Net._reconnectFailed = true;
+      if (Net.onStatus) Net.onStatus('自动重连失败，点击重连', true);
+      return;
+    }
     var wait = Math.min(15000, 1000 * Math.pow(2, Net._retry++));
     if (Net.onStatus) Net.onStatus('连接中断，' + Math.round(wait / 1000) + ' 秒后重连…', true);
     if (Net._retryTimer) clearTimeout(Net._retryTimer);
     Net._retryTimer = setTimeout(function () { Net._retryTimer = null; Net.connect(); }, wait);
+  };
+
+  /* 按**原先的房间**重新连接（自动重连失败 / 连接中断时点状态条药丸走这里）：
+     用 Net.state 里保留的 code + token 立刻重开 WebSocket，并把重连计数清零重来。 */
+  Net.reconnect = function () {
+    if (!Net.online || !Net.state || !Net.state.code || !Net.state.token) return false;
+    Net._leaving = false;
+    Net._retry = 0;
+    Net._reconnectFailed = false;
+    if (Net._retryTimer) { clearTimeout(Net._retryTimer); Net._retryTimer = null; }
+    if (Net.onStatus) Net.onStatus('重连中…', true);
+    Net.connect();
+    return true;
   };
 
   Net._closeStream = function () {
@@ -238,6 +263,8 @@
     Net._leaving = true;
     Net._closeStream();
     if (Net._retryTimer) { clearTimeout(Net._retryTimer); Net._retryTimer = null; }
+    Net._retry = 0;
+    Net._reconnectFailed = false;
     Net.online = false;
     Net.clearSession();
   };

@@ -889,6 +889,9 @@ table.score-table th { color: var(--ink-soft); font-weight: 600; }
 /* ---------------- 在线状态 / 房间名 ---------------- */
 .net-chip { color: #0ea5e9; border-color: #0ea5e9; font-weight: 700; }
 .net-chip.off { color: var(--ink-soft); border-color: var(--line); }
+/* 自动重连失败 / 断线重连中 → 药丸可点，点了按原房间重新连接 */
+.net-chip.reconnect { cursor: pointer; border-style: dashed; }
+.net-chip.reconnect:hover { background: #eff6ff; }
 .room-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .room-code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -1280,26 +1283,15 @@ body.online-mode .dir-badge { cursor: default; }
   /* 320~350px：「双升扑克」四个字会把顶栏挤成两行（55→83px，牌桌白少 28px）。
      标题是纯装饰，让位给「设置」这颗功能按钮 —— 只藏文字，保留 🃏 logo。 */
   .brand .title { display: none; }
-  /* 同一条原则用在状态条上：320×568 连「前几轮出牌」这 80px 都塞不进原来那行，
-     整段正文让位（状态条 74→108px 会让牌桌少 34px，牌桌 178→144px，掉 19%）。
-     但右栏回顾区那颗同名按钮已随右栏清空删除 —— 这里若整颗 display:none，
-     320~360px 上「前几轮出牌」就彻底没有入口了。改成**只换正文**：
-     .chip-txt 隐藏、.chip-short 显示 ⏱，药丸仍在、照样可点。 */
-  #chipRecentTop .chip-txt { display: none; }
-  #chipRecentTop .chip-short { display: inline; }
 }
 
-/* ---- 状态条：稍微加高，「轮到谁」与「记牌」排到最前面 ---- */
+/* ---- 状态条：稍微加高 ----
+ * 药丸顺序固定是 DOM 顺序（chipRound → … → chipScore），不靠 CSS `order` 重排；
+ * 宽度不够时由 js/app.js 的 layoutStatusbar() 自动换「缩减版文案」，
+ * 实在还放不下才按这个顺序折行。 */
 @media (max-width: 760px) {
   .statusbar { padding: 6px 8px; gap: 6px; }
   .chip { font-size: 13px; padding: 7px 11px; }
-  .chip-turn { order: -2; }     /* 打牌时最要紧的一条，永远排第一 */
-  .chip-btn { order: -1; }      /* 记牌器入口其次 */
-  /* 手机状态条本来已经两行，「前几轮出牌」后面那段「· N 轮」会让它**多折一行**、
-     白吃 34px 牌桌高度（74→108px，牌桌 178→144px）。这里整段藏掉 ——
-     只留名字（113→80px），正好塞回原来那行；轮数在弹窗里照样切得到，
-     ≤360px 时连名字也让位、只留 ⏱（见上面那条 ≤360px 规则）。 */
-  #recentNTop { display: none; }
 }
 
 /* ---- 单屏应用壳：只有中间的 .board 滚 ---- */
