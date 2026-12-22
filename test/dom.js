@@ -68,9 +68,10 @@ ok(/\.table \{[\s\S]*?display: grid;[\s\S]*?"\.\s+top\s+\."[\s\S]*?"left trick\s
   '牌桌是 3×3 网格：四方名牌各占一格（上 / 左 / 右 / 下），中央 trick 格给出牌区');
 ok(/\.trick-area \{ position: absolute; inset: 0; \}/.test(css),
   '出牌区铺满中央格（不再是一个限宽限高的小盒子挤在正中心）');
-ok(/\.slot-top \.card \+ \.card, \.slot-bottom \.card \+ \.card \{[^}]*margin-left: calc\(var\(--trick-step-x\) - var\(--trick-w\)\)/.test(css) &&
-   /\.slot-left \.card \+ \.card, \.slot-right \.card \+ \.card \{[^}]*margin-top: calc\(var\(--trick-step-y\) - var\(--trick-h\)\)/.test(css),
-  '出牌叠放：同一方多张牌用负 margin 互相压住（只露左上角点数 / 花色）');
+ok(/\.trick-slot \{ flex-direction: row; \}/.test(css) &&
+   /\.trick-slot \.card \+ \.card \{[^}]*margin-left: calc\(var\(--trick-step-x\) - var\(--trick-w\)\)/.test(css) &&
+   !/--trick-step-y/.test(css) && !/\.slot-left[^{]*\.card \+ \.card/.test(css),
+  '出牌叠放：**四家统一左右叠放**（flex-direction:row + 负 margin-left，左 / 右两家不再竖着叠）');
 ok(/--hand-card-w: 58px;[\s\S]*?--trick-scale: 1;[\s\S]*?--trick-w: calc\(var\(--hand-card-w\) \* var\(--trick-scale\)\)/.test(css),
   '出牌大小 = 手牌大小 × --trick-scale（1 ~ 3 倍，按分辨率分档）');
 ok(/@media \(min-width: 1400px\) and \(min-height: 840px\)\s*\{ :root \{ --trick-scale: 1\.25/.test(css) &&

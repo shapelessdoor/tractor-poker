@@ -31,9 +31,8 @@
   --trick-scale: 1;
   --trick-w: calc(var(--hand-card-w) * var(--trick-scale));
   --trick-h: calc(var(--hand-card-h) * var(--trick-scale));
-  /* 叠放步长：同一方打出的多张牌互相压住，只露出左上角的点数/花色 */
-  --trick-step-x: calc(var(--trick-w) * 0.36);
-  --trick-step-y: calc(var(--trick-h) * 0.28);
+  /* 叠放步长：同一方打出的多张牌互相压住（四家统一**左右叠放**），只露出左上角的点数/花色 */
+  --trick-step-x: calc(var(--trick-w) * 0.30);
   /* ---- 三栏布局的栏宽（左状态/记牌 · 右设置/回顾）----
    * 全站只在这里定义一次，.board 的三列、牌桌可用宽度都由它们推导，
    * 于是「两侧栏 + 间隙 + 内边距 + 牌桌」永远刚好填满视口，不会互相压盖。 */
@@ -253,14 +252,11 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 
 /* 出牌**叠放**：同一方一次打出的多张牌互相压住（像手牌叠放那样），
    只露出每张牌左上角的点数 / 花色；越靠后的牌压在越上面。
-   上 / 下两家横着叠（露出左侧一条），左 / 右两家竖着叠（露出顶部一条）。 */
-.slot-top, .slot-bottom { flex-direction: row; }
-.slot-left, .slot-right { flex-direction: column; }
-.slot-top .card + .card, .slot-bottom .card + .card {
+   **四家统一左右叠放**（flex-direction: row + 负 margin-left），
+   上 / 下 / 左 / 右都沿水平方向叠（左 / 右两家不再竖着叠）。 */
+.trick-slot { flex-direction: row; }
+.trick-slot .card + .card {
   margin-left: calc(var(--trick-step-x) - var(--trick-w));
-}
-.slot-left .card + .card, .slot-right .card + .card {
-  margin-top: calc(var(--trick-step-y) - var(--trick-h));
 }
 
 .trick-center-info {
@@ -1156,12 +1152,21 @@ body.online-mode .dir-badge { cursor: default; }
     gap: 10px; align-items: start;
   }
   .hand-dock { max-height: none; }
+  /* 本档左右列名牌收窄到 150px → 中央出牌区更宽（768 时 304 → 418）：
+     四家统一左右叠放后，左右两家各叠 8 张（连对）仍能在中央格里错开、不与上下两家相压 */
+  .seat-info { max-width: 150px; }
 }
 
 /* 手机宽度 */
 @media (max-width: 760px) {
   body { overflow: auto; height: auto; min-height: 100dvh; }
-  :root { --card-w: 44px; --card-h: 63px; --hand-card-w: 46px; --hand-card-h: 66px; }
+  :root {
+    --card-w: 44px; --card-h: 63px;
+    --hand-card-w: 46px; --hand-card-h: 66px;
+    /* 手机上出牌区整条贯通：左右两家的牌也**左右叠放** → 步长再收一点，
+       让左右两家各叠 8 张时仍能在中央格里错开（不互相压住） */
+    --trick-step-x: calc(var(--trick-w) * 0.26);
+  }
   .table { height: 52vh; min-height: 260px; }
   .hand-dock { max-height: none; }
   #handRow0 .card, #handRow2 .card { width: 46px; height: 66px; }
@@ -1191,8 +1196,6 @@ body.online-mode .dir-badge { cursor: default; }
       "bottom bottom bottom";
   }
   .trick-slot { padding: 2px; }
-  /* 手机上出牌区整条贯通 → 左 / 右两家的牌贴左右边、竖着叠（和桌面一致），
-     上 / 下两家横着叠；这样四家的牌区在中央格里互不相交（见 .trick-slot 的叠放规则） */
 
   /* ④ 出牌评估的策略卡片改成**一行横滑**。
      竖着 wrap 会堆 3 行 → .play-eval 高达 380px，而手牌区在手机上只有
