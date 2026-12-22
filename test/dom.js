@@ -94,6 +94,21 @@ ok(/body\.spec-mode \.hand-dock \{[^}]*62vh/.test(css),
   '看客手牌区放高到 62vh 并可内部滚动');
 ok(!/\.seat-hand-face \.card \{[^}]*22px/.test(css),
   '看客明牌不再是 22×32 的小牌');
+/* 手牌 / 看客明牌：叠放、一方一行（不折行）；看客最多折两行 */
+const appSrc0 = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+ok(/\.hand\.hand-stack \{[\s\S]*?display: grid;/.test(css) &&
+   /\.hand\.hand-stack \.card \{ margin-left: 0; \}/.test(css),
+  '手牌叠放是 grid 列（一列一张牌）');
+ok(/for \(var k = 0; k < n; k\+\+\) tmpl\.push\(\(k === n - 1 \? cw : step\) \+ 'px'\)/.test(appSrc0) &&
+   !/Math\.ceil\(n \/ rows\)/.test(appSrc0),
+  'layoutHand 按 n 列排成**一行**（不再按行数折行）');
+ok(/var step = n > 1 \? Math\.floor\(\(avail - cw\) \/ \(n - 1\)\) : cw;/.test(appSrc0),
+  '放不下时步长 = (可用宽 − 牌宽)/(张数 − 1) → 上面的牌多遮盖下面一部分');
+ok(/\.seat-hand-face \{[\s\S]*?display: grid;[\s\S]*?column-gap: 0;/.test(css) &&
+   !/\.seat-hand-face \{[^}]*flex-wrap: wrap/.test(css),
+  '看客明牌改成叠放网格（不再 flex-wrap 折行）');
+ok(/function layoutSpecHand\(face\)[\s\S]{0,900}?Math\.ceil\(n \/ 2\)/.test(appSrc0),
+  '看客一家明牌最多折成两行（列数 = ceil(n/2)）');
 ok(/\.lobby-wait \{/.test(css),
   '落座大厅兜底面板 .lobby-wait 有样式（不再是一句干等的「正在等待房间状态」）');
 ok(/\.lobby-wait \.modal-foot \{[^}]*justify-content: center/.test(css),

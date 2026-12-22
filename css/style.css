@@ -1068,14 +1068,17 @@ body.spec-mode .hand-dock { max-height: 62vh; overflow-y: auto; }
 .spec-block { border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; background: var(--surface); }
 .spec-block-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
 .spec-block-head .sb-count { margin-left: auto; font-size: 12px; color: var(--ink-soft); font-weight: 700; }
-/* 看客看到的四家明牌 / 底牌：**整行铺开、牌面放大到接近正常手牌**
- * （旧版压成 22×32 的小牌、还限宽 190px，25 张挤成一小团根本看不清） */
+/* 看客看到的四家明牌：**叠放**（同一方多张牌互相压住，只露左上角点数/花色），
+ * 列数 / 步长由 js/app.js 的 layoutSpecHand() 写进 grid-template-columns：
+ *   · 放得下就一行；一行太挤 → 最多折成两行（绝不折第三行）；
+ *   · 牌面仍是放大后的 46×66（旧版压成 22×32 的小牌、还限宽 190px）。 */
 .seat-hand-face {
-  display: flex; flex-wrap: wrap; gap: 3px;
-  justify-content: flex-start; align-content: flex-start;
+  display: grid; grid-auto-rows: min-content;
+  justify-content: center; align-items: start;
+  column-gap: 0; row-gap: 4px;
+  position: relative;
   width: 100%; max-width: none;
 }
-.seat-hand-face.vertical { flex-direction: column; max-height: 240px; overflow: hidden; }
 .seat-hand-face .card {
   width: 46px; height: 66px; padding: 3px 4px; border-radius: 7px;
   transform: none !important; outline: none !important;

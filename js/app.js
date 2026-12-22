@@ -1139,9 +1139,8 @@
   }
 
   /* ---------------- ① 手牌叠放：自适应重叠量 ---------------- */
-  var HAND_MIN_EXPOSE = 26;        // 桌面：每张牌至少露出 26px 的保底值
-  var HAND_MIN_EXPOSE_NARROW = 20; // 手机：20px（牌本身只有 46px 宽）
   var HAND_FLAT_GAP = 4;           // 平铺时的牌间距，必须和 style.css 里 .hand 的 gap 一致
+  var SPEC_HAND_MIN_EXPOSE = 22;   // 看客明牌「一行」时每张至少露出 22px（约 = 点数 + 花色那一列）
 
   function unstackHand(handEl, cards) {
     handEl.classList.remove('hand-stack');
@@ -1150,42 +1149,19 @@
   }
 
   /**
-   * 这张牌**必须露出来**多少像素，才不会把字压在下一张牌底下。
-   * 量的是 .rank / .suit / .grp-tag 的**实际字形**右边缘离牌左边多远 ——
-   * 不能量盒子（.rank 的盒子是整块牌宽，会一律误判成「露不下」）。
-   * 关键：这个数只跟牌面内容有关，跟牌之间怎么摆**无关**，
-   * 所以在重排之前量一次就是准的，也不会因为排版变了来回震荡。
-   */
-  function cardContentNeed(card) {
-    var cr = card.getBoundingClientRect();
-    if (!(cr.width > 0)) return 0;
-    var need = 0;
-    var els = card.querySelectorAll('.rank, .suit, .grp-tag');
-    for (var i = 0; i < els.length; i++) {
-      var rg = document.createRange();
-      rg.selectNodeContents(els[i]);
-      var g = rg.getBoundingClientRect();
-      if (g.width > 0 && g.right - cr.left > need) need = g.right - cr.left;
-    }
-    return Math.ceil(need);
-  }
-
-  /**
-   * 给 #hand0 / #hand2 排一版「叠放」手牌。
+   * 给 #hand0 / #hand2 排一版「叠放」手牌 —— **一方的手牌永远只排一行（不折行）**。
    *
    * 算法（全部在这一处，CSS 只负责把结果画出来）：
-   *   1. 平铺本来放得下 → 不叠，摘掉 .hand-stack，桌面小手牌观感不变；
-   *   2. 量出所有牌里最宽的字形需要露多少（need），取
-   *        minExpose = max(保底值, need)     ← 「显示清晰」的硬指标
-   *   3. 一行最多放几张 = floor((可用宽 − 牌宽) / minExpose) + 1；
-   *   4. 相邻两张的步长 = 让这一行尽量填满，但既 ≥ minExpose（读得清），
-   *      又 ≤ 牌宽 − 6（永远保留一点重叠，才是「叠放」而不是「平铺」）。
-   *      于是**牌少时露得多**（接近平铺）、**牌多时露得少**（紧紧叠在一起）。
+   *   1. 平铺（gap 4px）一行放得下 → 用原来的逐张平铺（仍是一行，不折行）；
+   *   2. 放不下 → 把相邻两张的**步长**压到 (可用宽 − 牌宽) / (张数 − 1)：
+   *      也就是**上面的牌多遮盖一部分下面的牌**，遮挡比例随可用宽度自动调整，
+   *      总宽 = (张数−1)×步长 + 牌宽 ≤ 可用宽，一行放完所有牌；
+   *   3. 步长越大露得越多、越小露得越少，所以牌少露得多、牌多露得少。
    *
-   * 换行完全由 grid 的列数决定：网格总宽 = (列数−1)×步长 + 牌宽 = 整行的
-   * 真实视觉宽度，居中不偏；行首牌也不需要负 margin 补偿。
-   * 组与组之间不额外留空隙（那样每行塞不下几张），改用 .grp-start 的左边
-   * 分隔线 + 组标签来标 —— 省下来的宽度全换成更少的行数。
+   * 换行与否完全由 grid 的列数决定：**正好 n 列 → 只有一行**；
+   * 网格总宽 = 整行的真实视觉宽度，居中不偏，行首牌不需要负 margin 补偿。
+   * 组与组之间不额外留空隙（那会把牌挤到第二行），改用 .grp-start 的左边
+   * 分隔线 + 组标签来标。
    *
    * jsdom / 该行还没布局时 clientWidth 为 0 → 直接返回，一行样式都不加。
    */
@@ -1203,40 +1179,17 @@
     var cw = cards[0].getBoundingClientRect().width;
     if (!(cw > 0)) { unstackHand(handEl, cards); return; }
 
-    // 平铺（gap 4px）放得下就别叠 —— 小手牌保持原来的样子
+    // 平铺（gap 4px）一行放得下 → 平铺（仍是一行、不折行）
     if (n * cw + (n - 1) * HAND_FLAT_GAP <= avail) { unstackHand(handEl, cards); return; }
 
-    var need = 0;
-    for (var m = 0; m < n; m++) need = Math.max(need, cardContentNeed(cards[m]));
-
-    var minExpose = (window.innerWidth || 0) <= 760 ? HAND_MIN_EXPOSE_NARROW : HAND_MIN_EXPOSE;
-    if (need > minExpose) minExpose = need;
-    if (minExpose > cw - 6) minExpose = cw - 6;      // 再宽也不能把牌整张露出来（那就不是叠放了）
-    if (minExpose < 12) minExpose = 12;
-
-    var maxCols = Math.floor((avail - cw) / minExpose) + 1;
-    if (maxCols > n) maxCols = n;
-    if (maxCols < 1) maxCols = 1;
-
-    // 拿到「放得下且露得够」的最大列数后，再按**行数最少**回头收一次列数。
-    // 例：25 张最多能塞 16 列（两行 16 + 9），但收成 13 列就是 13 + 12 ——
-    // 行数一样、每张反而露得更多、两行也齐整，不会出现「最后一行孤零零一张」。
-    // 收窄只会让步长变大（分母变小），所以仍然 ≥ minExpose，可放心直接用。
-    var rows = Math.ceil(n / maxCols);
-    var balanced = Math.ceil(n / rows);
-    if (balanced > 1 && balanced < maxCols) maxCols = balanced;
-
-    var cols = 0, step = cw - 6;
-    for (var c = maxCols; c >= 1; c--) {
-      var s = c > 1 ? Math.floor((avail - cw) / (c - 1)) : cw - 6;
-      if (s > cw - 6) s = cw - 6;
-      if (s < minExpose) continue;                   // 露得不够 → 少放一张重来
-      cols = c; step = s; break;
-    }
-    if (!cols) { cols = 1; step = cw - 6; }          // 兜底：容器窄到一张都挤不下也得显示
+    // 平铺放不下 → 仍是一行：步长 = (可用宽 − 牌宽) / (张数 − 1)
+    // （上面的牌多遮盖一部分下面的牌；遮挡比例完全跟着可用宽走）
+    var step = n > 1 ? Math.floor((avail - cw) / (n - 1)) : cw;
+    if (step > cw) step = cw;                        // 叠放态里不留缝（最多贴边）
+    if (step < 1) step = 1;                          // 极窄兜底：不出现 0 / 负列宽
 
     var tmpl = [];
-    for (var k = 0; k < cols; k++) tmpl.push((k === cols - 1 ? cw : step) + 'px');
+    for (var k = 0; k < n; k++) tmpl.push((k === n - 1 ? cw : step) + 'px');
 
     handEl.classList.add('hand-stack');
     handEl.style.gridTemplateColumns = tmpl.join(' ');
@@ -1246,9 +1199,46 @@
     }
   }
 
+  /**
+   * 看客面板里**一家**的明牌（.seat-hand-face）：同样叠放，**最多折成两行**。
+   *   · 先试一行：步长 = (可用宽 − 牌宽) / (张数 − 1)，≥ SPEC_HAND_MIN_EXPOSE 就一行；
+   *   · 一行太挤 → 折成两行（列数 = ceil(张数/2)，两行尽量等长），步长按两行重算；
+   *   · 最多两行，绝不继续往下折。
+   * 列数 / 步长写进 grid-template-columns（列宽 = 步长，最后一列 = 牌宽）。
+   */
+  function layoutSpecHand(face) {
+    if (!face) return;
+    var cards = face.querySelectorAll('.card');
+    var n = cards.length;
+    if (!n) { face.style.gridTemplateColumns = ''; return; }
+    var avail = face.clientWidth;
+    if (!(avail > 0)) return;                        // 还没布局（jsdom / 面板隐藏）
+    var cw = cards[0].getBoundingClientRect().width;
+    if (!(cw > 0)) return;
+
+    var cols, step;
+    var oneStep = n > 1 ? Math.floor((avail - cw) / (n - 1)) : cw;
+    if (oneStep >= SPEC_HAND_MIN_EXPOSE) {           // 一行就够清楚 → 一行
+      cols = n; step = Math.min(cw, oneStep);
+    } else {                                         // 一行太挤 → 折两行（最多两行）
+      cols = Math.ceil(n / 2);
+      step = cols > 1 ? Math.floor((avail - cw) / (cols - 1)) : cw;
+      step = Math.min(cw, Math.max(1, step));
+    }
+    var tmpl = [];
+    for (var k = 0; k < cols; k++) tmpl.push((k === cols - 1 ? cw : step) + 'px');
+    face.style.gridTemplateColumns = tmpl.join(' ');
+  }
+
+  function layoutSpecHands() {
+    var faces = document.querySelectorAll ? document.querySelectorAll('#specHands .seat-hand-face') : [];
+    for (var i = 0; i < faces.length; i++) layoutSpecHand(faces[i]);
+  }
+
   function layoutHands() {
     layoutHand($('hand0'));
     layoutHand($('hand2'));
+    layoutSpecHands();      // 看客的四家明牌也随视口重排（叠放，1~2 行）
   }
 
   /* ---------------- ③ 全屏 ----------------
@@ -3028,6 +3018,9 @@
       // 原先往 #specKittyCount / #specKitty 填底牌的那段渲染一并移除，
       // 看客面板现在只画四家明牌；记牌器的底牌标注仍走 seesKitty()，不受影响。
     }
+
+    // 四家明牌刚画进 DOM → 立刻按可用宽度排成叠放（一行，或最多两行）
+    layoutHands();
   }
 
   // ---- 下方手牌区 ----
