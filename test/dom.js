@@ -121,8 +121,41 @@ ok(/function layoutMobilePortrait\(\)/.test(appSrc0) &&
 ok(/dock\.style\.height = dockH \+ 'px'/.test(appSrc0) && /手牌区高度定了[\s\S]{0,140}?layoutHands\(\);/.test(appSrc0),
   '竖屏重排后按手牌区最新宽度再叠放一次手牌 → 永不横向滚动');
 
-/* 状态条药丸：不靠 CSS order 重排（保持 DOM 顺序），宽度不够时换缩减版文案 */
-ok(!/\.chip-turn \{[^}]*order:/.test(css) && !/\.chip-btn \{[^}]*order:/.test(css) &&
+/* 出牌评估 + 操作栏 三级缩减：CSS 契约（等级挂在 body 上，由 layoutPevBar 实测定级） */
+ok(/\.pev-bar \{ display: flex; flex-direction: column; gap: 4px; \}/.test(css) &&
+   /body\.pev-l1 \.pev-bar, body\.pev-l2 \.pev-bar \{ flex-direction: row; align-items: center; \}/.test(css),
+  '.pev-bar 默认竖排、第 1 级起把出牌评估与操作栏并成一行');
+ok(/body\.pev-l1 \.pev-head, body\.pev-l2 \.pev-head, body\.pev-l3 \.pev-head \{ display: none; \}/.test(css) &&
+   /body\.pev-l1 \.actionbar \.hint, body\.pev-l1 \.actionbar \.recommend,/.test(css),
+  '第 1 级省掉提示性标识：.pev-head + 操作栏三个按钮之外的 .hint / .recommend');
+ok(/body\.pev-l1 \.pev-list, body\.pev-l2 \.pev-list \{ flex-wrap: nowrap; overflow: visible; \}/.test(css) &&
+   /body\.pev-l1 \.pstrat, body\.pev-l2 \.pstrat \{ flex: 0 0 auto; max-width: none; \}/.test(css),
+  '第 1 级出法列表单行不折、按钮不压扁 → 溢出才量得到（不自己横滑）');
+ok(/body\.pev-l2 \.pstrat small\.pev-full, body\.pev-l3 \.pstrat small\.pev-full \{ display: none; \}/.test(css) &&
+   /body\.pev-l2 \.pstrat small\.pev-short, body\.pev-l3 \.pstrat small\.pev-short \{ display: block; \}/.test(css) &&
+   /body\.pev-l2 #btnHint \.lbl-full, body\.pev-l3 #btnHint \.lbl-full \{ display: none; \}/.test(css) &&
+   /body\.pev-l2 #btnHint \.lbl-short, body\.pev-l3 #btnHint \.lbl-short \{ display: inline; \}/.test(css),
+  '第 2 级换缩减文案（牌面 · 胜NN）并把「推荐出牌」缩成「推荐」');
+ok(/body\.pev-l3 \.play-eval \{ display: none; \}/.test(css),
+  '第 3 级整块隐藏出牌评估（操作栏仍在）');
+ok(/function layoutPevBar\(\)/.test(appSrc0) && /function pevFits\(\)/.test(appSrc0) &&
+   /if \(pevFits\(\) \|\| lv >= 3\) break;/.test(appSrc0) &&
+   /setPevLevel\(lv\);\s*layoutMobilePortrait\(\);/.test(appSrc0),
+  'layoutPevBar：逐级「定级 → 按新高度定手牌区 → 量」，量不过就往下降一级');
+ok(/var next = \(cur < 0 \|\| cur >= groups\.length - 1\) \? 0 : cur \+ 1;/.test(appSrc0) &&
+   /applyPlayEval\(next\);/.test(appSrc0),
+  'hintPlay：多次点击「推荐出牌」在不同「出法」之间轮换（换完一圈回头）');
+/* 手牌横向溢出会让 pevFits() 的「不横滚」判据永远为假 → 一路降到第 3 级，
+   而根因是 layoutHand 量到了自己上一次算出的宽列（横屏 874px 卡死不缩）。
+   既有 bug（HEAD 同样 hand0=842 / dockSW=850），本轮一并修掉。 */
+ok(/handEl\.style\.gridTemplateColumns = '';[\s\S]{0,200}?var avail = handEl\.clientWidth - padX;/.test(appSrc0),
+  'layoutHand 量可用宽前先清掉上次写入的列宽（否则 min-width:auto 被固定列宽顶死、缩不回来）');
+ok(/<small class="pev-full">/.test(appSrc0) && /<small class="pev-short">/.test(appSrc0) &&
+   /<span class="lbl-full">推荐出牌<\/span>/.test(appSrc0) &&
+   /<span class="lbl-short">推荐<\/span>/.test(appSrc0),
+  '完整 / 缩减两套文案都写进 DOM（牌面 · 胜NN、按钮「推荐」），靠等级类切换');
+
+/* 状态条药丸：不靠 CSS order 重排（保持 DOM 顺序），宽度不够时换缩减版文案 */ok(!/\.chip-turn \{[^}]*order:/.test(css) && !/\.chip-btn \{[^}]*order:/.test(css) &&
    !/#recentNTop \{[^}]*display:\s*none/.test(css),
   '状态条药丸不再用 CSS order 重排、不再整段藏掉 #recentNTop（保持 DOM 顺序 + 缩减版文案）');
 ok(/\.net-chip\.reconnect \{[^}]*cursor: pointer/.test(css),
@@ -1088,7 +1121,9 @@ function groupSnapshot(doc) {
     ok(nSel3 >= 1, '「推荐出牌」后手牌已选中 ' + nSel3 + ' 张');
   }
 
-  // 1) 推荐出牌
+  // 1) 推荐出牌（先清空，把「出法轮换」归零到评分最高那一手，再点一次）
+  ok(clickId('btnClear'), '点“清空”（把出法轮换归零）');
+  await sleep(25);
   $('btnHint').click();
   await sleep(30);
   const rec = doc.querySelector('#actionbar .recommend');
@@ -1101,6 +1136,55 @@ function groupSnapshot(doc) {
     '牌型标签为有效类型之一');
   const selTag = doc.querySelector('#actionbar .hint .type-tag');
   ok(!!selTag && /已选/.test(selTag.parentNode.textContent), '已选牌处也显示牌型标签');
+
+  /* ---- 多次点「推荐出牌」→ 在不同「出法」之间轮换（评估面板被隐藏时的唯一入口） ---- */
+  {
+    const nG = doc.querySelectorAll('#playEval .pstrat').length;
+    ok(nG >= 2, '出牌评估至少给出 2 种「出法」可轮换，实际 ' + nG);
+    const Sv = win.ShuangShengApp;
+    ok(Sv.G.playEvalSel === 0, '第一次点「推荐出牌」= 评分最高的第 0 种出法');
+    const seen = [Sv.G.playEvalSel];
+    for (let k = 1; k < nG; k++) {
+      ok(clickId('btnHint'), '再点一次「推荐出牌」（第 ' + (k + 1) + ' 下）');
+      await sleep(20);
+      seen.push(Sv.G.playEvalSel);
+    }
+    ok(seen.join(',') === Array.from({ length: nG }, (_, i) => String(i)).join(','),
+      '逐次点「推荐出牌」在各「出法」间依次轮换：' + seen.join(' → '));
+    ok(clickId('btnHint'), '点满一圈再点一下');
+    await sleep(20);
+    ok(Sv.G.playEvalSel === 0, '换完一圈回到评分最高的出法');
+    ok(doc.querySelectorAll('#playEval .pstrat.on').length === 1,
+      '每次轮换后仍恰好一个出法高亮');
+
+    /* ---- 三级缩减：完整 / 缩减两套文案都在 DOM 里，靠 body 上的等级类切 ---- */
+    const first = doc.querySelector('#playEval .pstrat');
+    ok(!!first && !!first.querySelector('small.pev-full') && !!first.querySelector('small.pev-short'),
+      '每个出法按钮同时带完整版 .pev-full 与缩减版 .pev-short 文案');
+    ok(!!first && /评分\s*\d+/.test((first.querySelector('small.pev-full') || {}).textContent || '') &&
+      /·胜\d+$/.test(((first.querySelector('small.pev-short') || {}).textContent || '').trim()),
+      '缩减版只剩「牌面 · 胜NN」：' + ((first && first.querySelector('small.pev-short') || {}).textContent || ''));
+    const hintBtn = $('btnHint');
+    ok(!!hintBtn && !!hintBtn.querySelector('.lbl-full') && !!hintBtn.querySelector('.lbl-short') &&
+      (hintBtn.querySelector('.lbl-short') || {}).textContent === '推荐',
+      '「推荐出牌」按钮同时带完整 .lbl-full 与缩减 .lbl-short（「推荐」）');
+
+    // 强制定级 / 实测
+    ok(typeof Sv.setPevLevel === 'function' && typeof Sv.layoutPevBar === 'function' &&
+      typeof Sv.pevFits === 'function',
+      '暴露 setPevLevel / layoutPevBar / pevFits');
+    Sv.setPevLevel(2);
+    ok(win.document.body.classList.contains('pev-l2') && Sv.G.pevLevel === 2,
+      'setPevLevel(2) → body 挂 pev-l2（CSS 换成缩减版）');
+    Sv.setPevLevel(0);
+    ok(!win.document.body.classList.contains('pev-l2') && Sv.G.pevLevel === 0,
+      'setPevLevel(0) → 摘掉等级类，回到完整版');
+    // jsdom 量不出溢出（clientWidth / scrollHeight 全是 0）→ layoutPevBar 判为放得下
+    Sv.layoutPevBar();
+    ok(Sv.G.pevLevel === 0 && !win.document.body.classList.contains('pev-l1') &&
+      !win.document.body.classList.contains('pev-l2') && !win.document.body.classList.contains('pev-l3'),
+      'layoutPevBar 在量不出溢出时停在第 0 级完整版，实际 pevLevel=' + Sv.G.pevLevel);
+  }
 
   // 每次点击后 DOM 会重绘，必须按 id / data-card-id 重新取元素
   function clickId(id) {

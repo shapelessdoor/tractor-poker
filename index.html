@@ -222,9 +222,14 @@
       <div id="specHands"></div>
     </div>
 
-    <div class="play-eval" id="playEval" hidden></div>
+    <!-- .pev-bar = 出牌评估 + 操作栏的**外层容器**：
+         缩减到第 1 级时这两块会并成**一行**（js 的 layoutPevBar() 按实测定级，
+         见 style.css「出牌评估 / 操作栏 三级缩减」那段）。 -->
+    <div class="pev-bar" id="pevBar">
+      <div class="play-eval" id="playEval" hidden></div>
 
-    <div class="actionbar" id="actionbar"></div>
+      <div class="actionbar" id="actionbar"></div>
+    </div>
   </section>
 
   <!-- 模态：规则 -->

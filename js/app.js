@@ -33,6 +33,7 @@
     kittyStrats: [],       // 扣牌评估：当前手牌的四种扣牌策略
     playStrats: [],        // 出牌评估：本轮六种出牌策略的候选与评分
     playEvalSel: -1,       // 出牌评估里当前被点中的那一组（-1 = 未点）
+    pevLevel: 0,           // 出牌评估/操作栏缩减等级：0 完整 → 1 去提示并一行 → 2 缩内容 → 3 隐藏评估
     pendingSeat: null,     // 当前等待输入的座位
     pendingType: null,     // 'declare' | 'kitty' | 'play'
     pendingResolve: null,
@@ -1174,6 +1175,16 @@
 
     var cs = window.getComputedStyle ? window.getComputedStyle(handEl) : null;
     var padX = cs ? (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) : 4;
+    /*
+     * 量可用宽之前，先清掉**上一次**写进去的列宽。
+     * 列宽是固定 px，而 .hand 是 flex 项（flex:1 1 auto）、min-width 取 auto =
+     * 「内容最小宽度」= 各列之和 —— 一旦横屏算出 874px 的宽列，回竖屏后它就再也
+     * 缩不回来（实测 430→932→430：hand0 卡在 842px，把手牌区撑出 420px 横向溢出，
+     * 右边一半手牌被截掉，而且再怎么重排都修不回来 —— 因为下一次量到的还是 842）。
+     * 清掉后 min-content 回到「一张牌宽」，flex 才收缩到真正的可用宽；
+     * 这一步和后面写回列宽在同一个同步块里完成，中间不会发生绘制。
+     */
+    handEl.style.gridTemplateColumns = '';
     var avail = handEl.clientWidth - padX;
     if (!(avail > 0)) { unstackHand(handEl, cards); return; }        // 还没布局（jsdom / 隐藏行）
 
@@ -2251,11 +2262,18 @@
       var cards = describePlay(g.play, ctx);
       var title = g.names.join(' · ') + ' → ' + cards +
         '（评分 ' + g.score + ' · 胜率 ' + g.winRate + '%）';
+      /*
+       * 同一个按钮里写**两套文案**，靠 body 上的缩减等级类切换（与状态条药丸同一套做法）：
+       *   完整版 .pev-full：牌面 · 评分 N · 胜率 M% + 牌型标签
+       *   缩减版 .pev-short：牌面 · 胜M（第 2 级起，例：♦3♦3·胜62）
+       * 缩减版排在后面 —— 测试与 hover 都以第一个 <small>（完整版）为准。
+       */
       html += '<button class="pstrat' + (i === 0 ? ' best' : '') +
         (i === G.playEvalSel ? ' on' : '') + '" data-pev="' + i + '" title="' + title + '">' +
         '<b>' + label + (i === 0 ? '<i class="prec">推荐</i>' : '') + '</b>' +
-        '<small>' + cards + ' · 评分 ' + g.score + ' · 胜率 ' + g.winRate + '%' +
-        typeTagHTML(g.play, ctx) + '</small></button>';
+        '<small class="pev-full">' + cards + ' · 评分 ' + g.score + ' · 胜率 ' + g.winRate + '%' +
+        typeTagHTML(g.play, ctx) + '</small>' +
+        '<small class="pev-short">' + cards + '·胜' + g.winRate + '</small></button>';
     });
     html += '</div>';
 
@@ -2281,7 +2299,12 @@
     render();
   }
 
-  // 推荐出牌：选中「出牌评估」里评分最高的那一手（等同于点第一个策略按钮）
+  /*
+   * 推荐出牌：**多次点击在不同「出法」之间轮换** ——
+   *   第一下（还没选 = -1）选评分最高的一手（第 0 组），之后逐组往下换，换完一圈回头；
+   *   手动点过某个出法按钮时，就从那一组接着往下轮。
+   * 出牌评估面板被缩到第 3 级整块隐藏时，这颗按钮就是**唯一**的出法入口。
+   */
   function hintPlay() {
     var r = G.round; var seat = G.pendingSeat;
     if (seat == null || !r) return;
@@ -2289,7 +2312,11 @@
       G.playStrats = Bots.playStrategies(r.hands[seat], r.trickPlays, r.ctx(), seat, { memory: G.memory });
     }
     if (!G.playStrats.length) return;
-    applyPlayEval(0);
+    var groups = groupPlayStrats(G.playStrats);
+    if (!groups.length) return;
+    var cur = G.playEvalSel;
+    var next = (cur < 0 || cur >= groups.length - 1) ? 0 : cur + 1;
+    applyPlayEval(next);
   }
 
   /*
@@ -2962,6 +2989,69 @@
     layoutHands();
   }
 
+  /* ---------------- ⑤ 出牌评估 + 操作栏：三级缩减 ----------------
+   * 屏幕宽 / 高放不下「完整版」时逐级让步（等级挂在 body 上：pev-l1 / pev-l2 / pev-l3）：
+   *   0 完整 → 1 省掉提示性标识 + 两块并成一行 → 2 缩出法内容、按钮缩成「推荐」
+   *   → 3 整块隐藏出牌评估（改用「推荐出牌」逐次点着轮换出法）。
+   * 每一级都必须**先改样式、再按改完的实际高度重算手牌区**（layoutMobilePortrait）
+   * 才量得准 —— 所以循环是「定级 → 定高 → 量」，量不过就往下降一级。
+   * jsdom / 不可见时量出来全是 0 → 一律判为放得下，停在第 0 级（完整版）。 */
+  var PevLevelCls = ['pev-l1', 'pev-l2', 'pev-l3'];
+
+  function setPevLevel(lv) {
+    G.pevLevel = lv;
+    var b = document.body;
+    if (!b || !b.classList) return;
+    for (var i = 0; i < PevLevelCls.length; i++) b.classList.remove(PevLevelCls[i]);
+    if (lv > 0 && b.classList.add) b.classList.add(PevLevelCls[lv - 1]);
+  }
+
+  // 容器里的子元素是不是折成了两行（判法同 statusbarWraps）。
+  // 用**中心线**而不是 top：.actionbar 是 align-items:center，同行里按钮 / 空心 .spacer
+  // 高度不同，top 会差出十几像素 → 拿 top 比会把「同一行」误判成折行。
+  // 高度为 0 的元素（没内容的 .spacer）没有中心线可言，直接跳过。
+  function rowWraps(el) {
+    var kids = el.children, mid = null;
+    for (var i = 0; i < kids.length; i++) {
+      var c = kids[i];
+      if (!c || !c.classList) continue;
+      if (c.classList.contains('hint') || c.classList.contains('recommend')) continue; // 缩减级里已隐藏
+      var cs = window.getComputedStyle ? window.getComputedStyle(c) : null;
+      if (cs && cs.display === 'none') continue;
+      var r = c.getBoundingClientRect();
+      if (!(r.width > 0) || !(r.height > 0)) continue;
+      var m = (r.top + r.bottom) / 2;
+      if (mid == null) mid = m;
+      else if (Math.abs(m - mid) > 2) return true;
+    }
+    return false;
+  }
+
+  // 当前等级下，出牌评估 + 操作栏能不能「完整显示」：不横滚、不折行、手牌区不纵滚
+  function pevFits() {
+    var dock = $('handDock'), pev = $('playEval'), bar = $('actionbar');
+    if (!dock || !pev || !bar || pev.hidden) return true;
+    if (dock.scrollWidth > dock.clientWidth + 1) return false;    // 横向溢出：整块被挤出屏幕
+    // 出法列表自己量一遍：它溢出时是往**操作栏底下压**（同在一行里），不会撑破
+    // .hand-dock 的 scrollWidth —— 只看 dock 会漏判（实测 390×844 第 2 级
+    // list.scrollWidth 316 > clientWidth 93，却因 dock 没被撑宽而误判为放得下）。
+    var list = pev.querySelector('.pev-list');
+    if (list && list.scrollWidth > list.clientWidth + 1) return false;
+    if (dock.scrollHeight > dock.clientHeight + 1) return false;   // 纵向溢出：得靠手牌区内部滚动才看得到
+    if (G.pevLevel >= 1 && rowWraps(bar)) return false;           // 并成一行后操作栏还折行
+    return true;
+  }
+
+  function layoutPevBar() {
+    var pev = $('playEval');
+    if (!pev || pev.hidden) { setPevLevel(0); return; }   // 这一回合没在显示 → 回到完整版
+    for (var lv = 0; lv <= 3; lv++) {
+      setPevLevel(lv);
+      layoutMobilePortrait();      // 内容高度变了 → 手牌区高度跟着变，才量得准
+      if (pevFits() || lv >= 3) break;
+    }
+  }
+
   /* 实测：完整版放不下就切缩减版；窗口够宽后再切回完整版。
      jsdom / 不可见时 clientWidth 为 0 → 直接返回（保持默认的完整版）。 */
   function layoutStatusbar() {
@@ -2974,6 +3064,7 @@
       G.sbCompact = true; applyStatusChips();
     }
     layoutMobilePortrait();   // 状态条高度可能变了 → 竖屏重新精确铺满一屏（横屏则清行内高度）
+    layoutPevBar();           // 再看「出牌评估 + 操作栏」要不要降级（会回头复算手牌区高度）
   }
 
   function renderStatus() {
@@ -3694,7 +3785,9 @@
         html += '<span class="recommend">推荐：' + G.recommendText + rt + '</span>';
       }
       html += '<div class="spacer"></div>';
-      html += '<button class="btn btn-accent" id="btnHint">推荐出牌</button>';
+      /* 两套文案（完整 / 缩减「推荐」）都写进 DOM，由 body.pev-l2 / pev-l3 切换 */
+      html += '<button class="btn btn-accent" id="btnHint"><span class="lbl-full">推荐出牌</span>' +
+        '<span class="lbl-short">推荐</span></button>';
       html += '<button class="btn btn-ghost" id="btnClear">清空</button>';
       html += '<button class="btn btn-primary" id="btnPlay"' + (legal ? '' : ' disabled') + '>出牌</button>';
     } else if (G.pendingType === 'kitty') {
@@ -3782,7 +3875,9 @@
       '并<b>优先推荐成对与拖拉机</b>（领出对子 / 拖拉机更难被单张压住，同时提示<b>不要拆对</b>）。' +
       '<b>给出相同出法的策略会合并成一个按钮</b>（如「跟牌省牌 等 3 种」），' +
       '<b>最高分挂「推荐」</b>；<b>点一下按钮就自动选好那手牌</b>，之后仍可手动调整再「出牌」，' +
-      '<b>「推荐出牌」按钮 = 直接选中评分最高的那一手</b>。' +
+      '<b>「推荐出牌」按钮 = 直接选中评分最高的那一手</b>，' +
+      '<b>再点一下就在其余「出法」之间依次轮换</b>（换完一圈回头）——' +
+      '出牌评估面板被屏幕压到第 3 级整块隐藏时，靠它逐个看候选。' +
       '<b>记牌器分析只对真人玩家与困难机器人开放</b>：它会用「哪些牌已经出过」算出<b>这手牌到底压不压得住</b>' +
       '（面板上的「🃏 记牌分析」徽标即表示当前已启用），简单 / 中等机器人不做记牌分析；' +
       '<b>机器人按难度执行</b>：简单机器人在六种候选里随机挑一种，中等 / 困难取评分最高的那一种。</li>' +
@@ -3897,7 +3992,11 @@
     // 状态条药丸：强制切完整 / 缩减版（测试 / 调试用；正常由 layoutStatusbar 自动切）
     setStatusCompact: function (v) { G.sbCompact = !!v; applyStatusChips(); },
     layoutStatusbar: layoutStatusbar,
-    layoutMobilePortrait: layoutMobilePortrait
+    layoutMobilePortrait: layoutMobilePortrait,
+    // 出牌评估 / 操作栏三级缩减：强制定级 + 实测量（测试 / 调试用；正常由 layoutPevBar 自动定）
+    setPevLevel: setPevLevel,
+    layoutPevBar: layoutPevBar,
+    pevFits: pevFits
   };
 
   // ------------------------------------------------------------------
