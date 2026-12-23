@@ -63,6 +63,8 @@ PORT=3000 node server.js      # 换端口
 shuangsheng/
   index.html          页面结构
   css/style.css       样式（简洁明快，响应式 + 在线/看客/方位徽章）
+  img/favicon.png     网站图标（`<head>` 的 `<link rel="icon" href="img/favicon.png" type="image/png">` 指向它，替换掉旧的 🃏 内联 SVG data URI）
+  img/welcome.png     右栏「🃏 欢迎来玩」的扑克牌图
   js/engine.js        双升规则引擎（纯逻辑，无 DOM；UMD，可在 Node 中测试）
   js/bots.js          机器人玩家（三档难度，纯逻辑）
   js/naming.js        玩家取名策略（7 组 × 每组 4 字 = 28 个文雅字，任取两个不同的字成词、**跨组也行**，按固有次序排一次，共 C(28,2) = 378 种；UMD）

@@ -98,6 +98,17 @@ ok(/body\.spec-mode \.hand-dock \.hand-toolbar[^{]*\{[^}]*display: none/.test(cs
 ok(!/\.spec-head\s*\{/.test(css) &&
    !/id="specRoom"/.test(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')),
   '看客面板顶部说明行 .spec-head / #specRoom 已从 HTML 与样式表里一并删除');
+/* 网站图标：<head> 的 <link rel="icon"> 指向 img/favicon.png（PNG 随仓库提交，
+   替换掉旧的 🃏 内联 SVG data URI） */
+{
+  const idxHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const iconPath = path.join(ROOT, 'img/favicon.png');
+  ok(/<link rel="icon" href="img\/favicon\.png" type="image\/png" \/>/.test(idxHtml) &&
+     !/rel="icon"[^>]*data:image\/svg/.test(idxHtml),
+    'index.html 的网站图标 <link rel="icon"> 指向 img/favicon.png（旧的 🃏 内联 SVG 已替换）');
+  ok(fs.existsSync(iconPath) && fs.statSync(iconPath).size > 0,
+    'img/favicon.png 文件存在且非空（' + fs.statSync(iconPath).size + ' 字节）');
+}
 ok(!/\.seat-hand-face \.card \{[^}]*22px/.test(css),
   '看客明牌不再是 22×32 的小牌');
 /* 手牌 / 看客明牌：叠放、一方一行（不折行）；看客最多折两行 */
