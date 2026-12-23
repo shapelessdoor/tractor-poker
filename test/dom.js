@@ -80,17 +80,28 @@ ok(/@media \(min-width: 1400px\) and \(min-height: 840px\)\s*\{ :root \{ --trick
 ok(/\.card\.trick-card \{[\s\S]*?width: var\(--trick-w\); height: var\(--trick-h\)/.test(css) &&
    !/\.trick-card \{ transform: scale/.test(css),
   '桌上打出的牌按 --trick-w / --trick-h 渲染（旧的 transform: scale 小牌已移除）');
-/* 字号三档 × 出牌放大倍数：牌桌打出的牌（.card.trick-card）在 fs-large / fs-xl 下的
+/* 字号三档 × 出牌放大倍数：**牌桌上打出的牌**（.trick-slot 里的牌）在 fs-large / fs-xl 下的
    档位字号必须再乘 --trick-scale —— 否则 body.fs-large/xl 的 `.card .rank` 按特异性
-   盖掉 calc(var(--trick-w) * …)，大屏 1.25× ~ 3× 的出牌字号被压回固定 19/22px */
-ok(/body\.fs-large \.card\.trick-card \.rank \{ font-size: calc\(19px \* var\(--trick-scale\)\); \}/.test(css) &&
-   /body\.fs-large \.card\.trick-card \.suit \{ font-size: calc\(23px \* var\(--trick-scale\)\); \}/.test(css) &&
-   /body\.fs-xl \.card\.trick-card \.rank \{ font-size: calc\(22px \* var\(--trick-scale\)\); \}/.test(css) &&
-   /body\.fs-xl \.card\.trick-card \.suit \{ font-size: calc\(26px \* var\(--trick-scale\)\); \}/.test(css),
+   盖掉 calc(var(--trick-w) * …)，大屏 1.25× ~ 3× 的出牌字号被压回固定 19/22px。
+   只限 .trick-slot 里的牌：回顾 / 前几轮出牌 / 底牌的小牌（.rp-cards，固定 38×54）也带
+   .trick-card 类，但不能被 --trick-scale 乘大（38px 小牌会被撑破） */
+ok(/body\.fs-large \.trick-slot \.card \.rank \{ font-size: calc\(19px \* var\(--trick-scale\)\); \}/.test(css) &&
+   /body\.fs-large \.trick-slot \.card \.suit \{ font-size: calc\(23px \* var\(--trick-scale\)\); \}/.test(css) &&
+   /body\.fs-xl \.trick-slot \.card \.rank \{ font-size: calc\(22px \* var\(--trick-scale\)\); \}/.test(css) &&
+   /body\.fs-xl \.trick-slot \.card \.suit \{ font-size: calc\(26px \* var\(--trick-scale\)\); \}/.test(css),
   '字号档位（fs-large / fs-xl）下牌桌出牌字号 = 档位字号 × --trick-scale（1× 时与档位一致，大屏等比放大）');
-ok(/body\.fs-large \.card\.joker\.trick-card \.rank, body\.fs-xl \.card\.joker\.trick-card \.rank \{ font-size: calc\(15px \* var\(--trick-scale\)\); \}/.test(css) &&
-   /body\.fs-large \.card\.joker\.trick-card \.suit, body\.fs-xl \.card\.joker\.trick-card \.suit \{ font-size: calc\(28px \* var\(--trick-scale\)\); \}/.test(css),
+ok(/body\.fs-large \.trick-slot \.card\.joker \.rank, body\.fs-xl \.trick-slot \.card\.joker \.rank \{ font-size: calc\(15px \* var\(--trick-scale\)\); \}/.test(css) &&
+   /body\.fs-large \.trick-slot \.card\.joker \.suit, body\.fs-xl \.trick-slot \.card\.joker \.suit \{ font-size: calc\(28px \* var\(--trick-scale\)\); \}/.test(css),
   '王牌（joker）在牌桌上的封顶字号同样乘 --trick-scale');
+ok(!/body\.fs-(large|xl) \.card[^,{]*\.trick-card/.test(css),
+  '字号档位乘 --trick-scale 的规则只作用于牌桌 .trick-slot，不再用 .card.trick-card 误伤 rp-cards 小牌');
+/* 回顾 / 前几轮出牌：每轮出牌改成叠牌形式（与牌桌出牌同一套读法，负 margin 互相压住） */
+ok(/\.trick-plays \.rp-cards \{[\s\S]*?--rp-step-x: calc\(var\(--rp-card-w\) \* 0\.30\);[\s\S]*?gap: 0; flex-wrap: nowrap;/.test(css) &&
+   /\.trick-plays \.rp-cards \.card \+ \.card \{ margin-left: calc\(var\(--rp-step-x\) - var\(--rp-card-w\)\); \}/.test(css),
+  '回顾 / 前几轮出牌的每轮出牌叠牌展示（.trick-plays .rp-cards：gap 0、不折行、后一张压住前一张露左上角）');
+/* 右侧栏顶部与牌桌对齐：本房人员卡现在是右栏第一张卡，不再有遗留的 margin-top */
+ok(!/\.member-card \{[^}]*margin-top/.test(css),
+  '#memberCard 不再带 margin-top（原在左栏第二张卡时的遗留）→ 联网时右栏顶部与桌面区域对齐');
 /* 落座大厅房间名 .room-code 的字体：中文不能走 monospace 缺字兜底（Windows 火狐没有
    ui-monospace → Consolas 不含中文 → 落到新宋体、生僻吉庆字再换字体、还缺粗体），
    显式把中文字体排在等宽字体后面兜底，并单独放开 weight 合成 */
@@ -234,7 +245,9 @@ ok(/\.seat-info \.pname \{[^}]*flex-wrap: wrap/.test(css),
   '座位名字行允许换行 —— 定主徽章变长后不会顶出 .seat-info（206px 面板）');
 ok(/\.badge-liang \{[^}]*white-space: normal/.test(css) && /\.badge \{[^}]*white-space: nowrap/.test(css),
   '只有定主徽章放开折行，「庄 / 出 / 我方」这些短徽章仍 nowrap');
-ok(/\.member-card \{/.test(css), '右栏「本房人员」卡片 .member-card 有样式');
+ok(/\.member-card \.score-title \{[^}]*display: flex/.test(css) &&
+   /\.member-card \.sb-count \{[^}]*margin-left: auto/.test(css),
+  '右栏「本房人员」卡片 .member-card 有样式（标题行 / 计数子规则齐全，卡片外观借用 .counter-card）');
 ok(/\.member-list \{[^}]*flex-direction: column/.test(css),
   '本房人员名单 .member-list 竖排成行（不是一排会挤爆侧栏的 chip）');
 ok(/\.mem-row \{[^}]*flex-wrap: wrap/.test(css),

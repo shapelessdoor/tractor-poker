@@ -854,6 +854,15 @@ table.score-table th { color: var(--ink-soft); font-weight: 600; }
 .rp-cards .card .corner { display: none; }
 .rp-cards .card.joker .rank { font-size: 11px; }
 .rp-cards .card.joker .suit { font-size: 17px; }
+/* 每轮出牌（「回顾」/「前几轮出牌」）改用**叠牌形式**：与牌桌上打出的牌同一套读法 ——
+   同一方打出的多张牌互相压住（步长 = 牌宽 38px 的 30% = 11.4px），只露左上角点数 / 花色；
+   一格里 8 张连对也不再折行 / 撑爆两列网格。底牌（.replay-kitty）的 .rp-cards 仍平铺。 */
+.trick-plays .rp-cards {
+  --rp-card-w: 38px;
+  --rp-step-x: calc(var(--rp-card-w) * 0.30);
+  gap: 0; flex-wrap: nowrap;
+}
+.trick-plays .rp-cards .card + .card { margin-left: calc(var(--rp-step-x) - var(--rp-card-w)); }
 .replay-kitty { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 10px; }
 
 /* ---------------- 前几轮出牌 ---------------- */
@@ -1058,7 +1067,10 @@ table.score-table th { color: var(--ink-soft); font-weight: 600; }
  * 真人（在线 / 掉线 ·🤖接管中 ·🤖托管）· 看客（在线 / 掉线中 / 已离开）· 机器人 · 空位。
  * 在线模式才有（单机隐藏），在座真人和看客看到的是同一份，随快照实时刷新。
  * 借用 .counter-card 的卡片外观，再补上标题行与计数的排布。 */
-.member-card { margin-top: 12px; }
+/* 本房人员卡在看客 / 联网模式下是**右栏的第一张卡**（原先在左栏、头顶还有「当前定主」卡，
+   那时才有 margin-top: 12px）。现在它就在栏顶，再留 12px 会让整条右栏比牌桌 / 桌面区域低
+   一截（单人模式该卡隐藏，所以只有联网后看得出多一块空白）—— 卡片间距统一交给
+   .side-panel 的 gap: 10px，这里不再加任何上外边距，顶部与桌面区域对齐。 */
 .member-card .score-title { display: flex; align-items: center; gap: 8px; }
 .member-card .sb-count { margin-left: auto; font-size: 12px; color: var(--ink-soft); font-weight: 700; }
 .member-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
@@ -1541,20 +1553,22 @@ body.fs-large .seat-info .pcount { font-size: 13px; }
 body.fs-large .badge { font-size: 11.5px; }
 body.fs-large .card .rank { font-size: 19px; }
 body.fs-large .card .suit { font-size: 23px; }
-/* 字号三档 × 牌桌放大倍数：牌桌上打出的牌（.card.trick-card，宽 / 高 / 字号都按
+/* 字号三档 × 牌桌放大倍数：**牌桌上打出的牌**（.trick-slot 里的牌，宽 / 高 / 字号都按
    --trick-w = 手牌宽度 × --trick-scale 推）在切换字号档位时，最终字号还得再乘上当前
-   的出牌放大倍数 --trick-scale。原来这里缺 .trick-card 的档位规则，于是
-   body.fs-large/xl 的 `.card .rank`（特异性 0,3,1）盖掉了
-   `.card.trick-card .rank` 的 calc(var(--trick-w) * 0.276)（0,3,0）——
-   大屏 1.25× ~ 3× 的出牌字号被压回固定的 19px / 22px，牌放大字没放大。
-   乘 --trick-scale 后：1× 与档位字号完全一致，屏幕越大按倍数等比放大。 */
-body.fs-large .card.trick-card .rank { font-size: calc(19px * var(--trick-scale)); }
-body.fs-large .card.trick-card .suit { font-size: calc(23px * var(--trick-scale)); }
-body.fs-xl .card.trick-card .rank { font-size: calc(22px * var(--trick-scale)); }
-body.fs-xl .card.trick-card .suit { font-size: calc(26px * var(--trick-scale)); }
+   的出牌放大倍数 --trick-scale。原来这里缺档位规则，于是 body.fs-large/xl 的
+   `.card .rank`（特异性 0,3,1）盖掉了 `.card.trick-card .rank` 的
+   calc(var(--trick-w) * 0.276)（0,3,0）—— 大屏 1.25× ~ 3× 的出牌字号被压回固定的
+   19px / 22px，牌放大字没放大。乘 --trick-scale 后：1× 与档位字号完全一致，屏幕越大等比放大。
+   这里限定 `.trick-slot .card`（而**不是** `.card.trick-card`）：回顾 / 前几轮出牌 /
+   底牌里的小牌（.rp-cards，固定 38×54）也带 .trick-card 类，但它们不跟出牌倍数走 ——
+   若按 .trick-card 命中，大屏 + 大字档会把 38px 小牌的字号乘成 33~57px 直接撑破。 */
+body.fs-large .trick-slot .card .rank { font-size: calc(19px * var(--trick-scale)); }
+body.fs-large .trick-slot .card .suit { font-size: calc(23px * var(--trick-scale)); }
+body.fs-xl .trick-slot .card .rank { font-size: calc(22px * var(--trick-scale)); }
+body.fs-xl .trick-slot .card .suit { font-size: calc(26px * var(--trick-scale)); }
 /* 王牌的封顶字号同样要乘 --trick-scale（joker 的档位规则特异性 0,4,1，这里 0,5,1） */
-body.fs-large .card.joker.trick-card .rank, body.fs-xl .card.joker.trick-card .rank { font-size: calc(15px * var(--trick-scale)); }
-body.fs-large .card.joker.trick-card .suit, body.fs-xl .card.joker.trick-card .suit { font-size: calc(28px * var(--trick-scale)); }
+body.fs-large .trick-slot .card.joker .rank, body.fs-xl .trick-slot .card.joker .rank { font-size: calc(15px * var(--trick-scale)); }
+body.fs-large .trick-slot .card.joker .suit, body.fs-xl .trick-slot .card.joker .suit { font-size: calc(28px * var(--trick-scale)); }
 body.fs-large .score-card, body.fs-large .trump-card, body.fs-large .settings-card,
 body.fs-large .counter-card, body.fs-large .lobby-wait { font-size: 15px; }
 body.fs-large .grp-hint, body.fs-large .my-info { font-size: 14px; }
