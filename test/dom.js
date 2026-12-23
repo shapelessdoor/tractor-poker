@@ -95,6 +95,14 @@ ok(/body\.fs-large \.trick-slot \.card\.joker \.rank, body\.fs-xl \.trick-slot \
   '王牌（joker）在牌桌上的封顶字号同样乘 --trick-scale');
 ok(!/body\.fs-(large|xl) \.card[^,{]*\.trick-card/.test(css),
   '字号档位乘 --trick-scale 的规则只作用于牌桌 .trick-slot，不再用 .card.trick-card 误伤 rp-cards 小牌');
+/* 字号档位下，牌框也跟着放大一档（牌桌出牌区 .trick-slot 除外）：把放大后的字包住 */
+ok(/body\.fs-large \.rp-cards \.card \{ width: 42px; height: 56px; \}/.test(css) &&
+   /body\.fs-xl \.rp-cards \.card \{ width: 42px; height: 60px; \}/.test(css) &&
+   /body\.fs-large \.trick-plays \.rp-cards, body\.fs-xl \.trick-plays \.rp-cards \{ --rp-card-w: 42px; \}/.test(css),
+  '字号档位下回顾 / 前几轮出牌 / 底牌小牌 .rp-cards 牌框放大（38×54 → 42×56 / 42×60），叠牌步长跟着牌宽走');
+ok(/body\.fs-large \.sc-list \.card \{ width: 38px; height: 52px; \}/.test(css) &&
+   /body\.fs-xl \.sc-list \.card \{ width: 42px; height: 58px; \}/.test(css),
+  '字号档位下分牌明细小牌 .sc-list 牌框放大（27×38 / 33×46 → 38×52 / 42×58）');
 /* 回顾 / 前几轮出牌：每轮出牌改成叠牌形式（与牌桌出牌同一套读法，负 margin 互相压住） */
 ok(/\.trick-plays \.rp-cards \{[\s\S]*?--rp-step-x: calc\(var\(--rp-card-w\) \* 0\.30\);[\s\S]*?gap: 0; flex-wrap: nowrap;/.test(css) &&
    /\.trick-plays \.rp-cards \.card \+ \.card \{ margin-left: calc\(var\(--rp-step-x\) - var\(--rp-card-w\)\); \}/.test(css),

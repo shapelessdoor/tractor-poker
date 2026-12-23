@@ -1593,6 +1593,20 @@ body.fs-xl .center-msg, body.fs-xl .trick-center-info { font-size: 16.5px; }
    所以王单独封顶（叠放模式下还会再压一档，见上面的 .hand-stack 规则） */
 body.fs-large .card.joker .rank, body.fs-xl .card.joker .rank { font-size: 15px; }
 body.fs-large .card.joker .suit, body.fs-xl .card.joker .suit { font-size: 28px; }
+/* 字号档位下，**牌框也跟着放大一档**（牌桌出牌区 .trick-slot 除外 —— 那边宽高字号都由
+   --trick-scale 自己算）。只放大原来装不下放大后字号的**小牌框**，能包住就行：
+     · 回顾 / 前几轮出牌 / 底牌的小牌 .rp-cards：38×54 → 大 42×56 / 特大 42×60
+       （「大王」15px 两个汉字 30px 宽，38px 牌面的内容宽只有 28px 会折成两行顶出框外）；
+     · 分牌明细小牌 .sc-list（左栏 / 回顾 .rs-body 里的）：27×38 / 33×46 → 大 38×52 / 特大 42×58
+       （fs-xl 点数字号 22px + 花色 26px 竖着就要 ~49px）。
+   手牌（58×83、手机 46×66）、看客明牌（46×66）、底牌弹窗（56×80 默认牌）本来就把
+   最大档的字包得住，不动。 */
+body.fs-large .rp-cards .card { width: 42px; height: 56px; }
+body.fs-xl .rp-cards .card { width: 42px; height: 60px; }
+/* 叠牌步长跟着牌宽走（--rp-step-x = --rp-card-w × 0.30，见上面的 .trick-plays .rp-cards） */
+body.fs-large .trick-plays .rp-cards, body.fs-xl .trick-plays .rp-cards { --rp-card-w: 42px; }
+body.fs-large .sc-list .card { width: 38px; height: 52px; }
+body.fs-xl .sc-list .card { width: 42px; height: 58px; }
 
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
