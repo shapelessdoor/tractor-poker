@@ -123,14 +123,19 @@ ok(/dock\.style\.height = dockH \+ 'px'/.test(appSrc0) && /手牌区高度定了
 
 /* 出牌评估 + 操作栏 三级缩减：CSS 契约（等级挂在 body 上，由 layoutPevBar 实测定级） */
 ok(/\.pev-bar \{ display: flex; flex-direction: column; gap: 4px; \}/.test(css) &&
-   /body\.pev-l1 \.pev-bar, body\.pev-l2 \.pev-bar \{ flex-direction: row; align-items: center; \}/.test(css),
-  '.pev-bar 默认竖排、第 1 级起把出牌评估与操作栏并成一行');
+   /body\.pev-l1 \.pev-bar, body\.pev-l2 \.pev-bar \{ flex-direction: row; align-items: stretch; \}/.test(css) &&
+   /body\.pev-l1 \.pev-bar \.play-eval, body\.pev-l2 \.pev-bar \.play-eval \{\s*flex: 1 1 auto; justify-content: center;/s.test(css),
+  '.pev-bar 默认竖排、第 1 级起把出牌评估与操作栏并成一行，且两块等高（stretch）');
 ok(/body\.pev-l1 \.pev-head, body\.pev-l2 \.pev-head, body\.pev-l3 \.pev-head \{ display: none; \}/.test(css) &&
    /body\.pev-l1 \.actionbar \.hint, body\.pev-l1 \.actionbar \.recommend,/.test(css),
   '第 1 级省掉提示性标识：.pev-head + 操作栏三个按钮之外的 .hint / .recommend');
-ok(/body\.pev-l1 \.pev-list, body\.pev-l2 \.pev-list \{ flex-wrap: nowrap; overflow: visible; \}/.test(css) &&
-   /body\.pev-l1 \.pstrat, body\.pev-l2 \.pstrat \{ flex: 0 0 auto; max-width: none; \}/.test(css),
+ok(/body\.pev-l1 \.pev-list \{ flex-wrap: nowrap; overflow: visible; \}/.test(css) &&
+   /body\.pev-l1 \.pstrat, body\.pev-l2 \.pstrat \{ flex: 0 0 auto; max-width: none; \}/.test(css) &&
+   !/body\.pev-l1 \.pev-list, body\.pev-l2 \.pev-list/.test(css),
   '第 1 级出法列表单行不折、按钮不压扁 → 溢出才量得到（不自己横滑）');
+ok(/body\.pev-l2 \.pev-list \{ flex-wrap: wrap; \}/.test(css) &&
+   /body\.pev-l2 \.actionbar \.btn \{ padding: 4px 7px; font-size: 12px; \}/.test(css),
+  '第 2 级：出法列表改折行 + 操作栏按钮收紧（手机上「按钮+出法」才拼得进一行）');
 ok(/body\.pev-l2 \.pstrat small\.pev-full, body\.pev-l3 \.pstrat small\.pev-full \{ display: none; \}/.test(css) &&
    /body\.pev-l2 \.pstrat small\.pev-short, body\.pev-l3 \.pstrat small\.pev-short \{ display: block; \}/.test(css) &&
    /body\.pev-l2 #btnHint \.lbl-full, body\.pev-l3 #btnHint \.lbl-full \{ display: none; \}/.test(css) &&
@@ -142,6 +147,13 @@ ok(/function layoutPevBar\(\)/.test(appSrc0) && /function pevFits\(\)/.test(appS
    /if \(pevFits\(\) \|\| lv >= 3\) break;/.test(appSrc0) &&
    /setPevLevel\(lv\);\s*layoutMobilePortrait\(\);/.test(appSrc0),
   'layoutPevBar：逐级「定级 → 按新高度定手牌区 → 量」，量不过就往下降一级');
+/* 量测必须在「过渡动画关掉」的状态下做：.btn 挂着 transition:all .15s，
+   setPevLevel 之后立刻量会量到字号/内边距渐变的中间值（L2 按钮 240 vs 稳态 144）
+   → 判据忽宽忽窄，390×844 的等级会随机在 L2 / L3 之间跳。 */
+ok(/classList\.add\('pev-measure'\)/.test(appSrc0) &&
+   /classList\.remove\('pev-measure'\)/.test(appSrc0) &&
+   /body\.pev-measure, body\.pev-measure \* \{ transition: none !important; \}/.test(css),
+  'layoutPevBar 量测期间挂 body.pev-measure 关掉过渡（否则量到中间值、等级随机跳）');
 ok(/var next = \(cur < 0 \|\| cur >= groups\.length - 1\) \? 0 : cur \+ 1;/.test(appSrc0) &&
    /applyPlayEval\(next\);/.test(appSrc0),
   'hintPlay：多次点击「推荐出牌」在不同「出法」之间轮换（换完一圈回头）');

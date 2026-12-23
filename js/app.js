@@ -3045,10 +3045,21 @@
   function layoutPevBar() {
     var pev = $('playEval');
     if (!pev || pev.hidden) { setPevLevel(0); return; }   // 这一回合没在显示 → 回到完整版
-    for (var lv = 0; lv <= 3; lv++) {
-      setPevLevel(lv);
-      layoutMobilePortrait();      // 内容高度变了 → 手牌区高度跟着变，才量得准
-      if (pevFits() || lv >= 3) break;
+    /* 量测期间先把过渡动画关掉：`.btn` 上挂着 `transition: all .15s`，等级一变
+       字号 / 内边距就要花 150ms 渐变，而我们**紧接着就量** → 量到的全是中间值
+       （实测第 2 级按钮稳态宽 144px，刚切过去那一下量到 240px）。判据忽宽忽窄，
+       等级就随机跳：390×844 有时 L2、有时 L3。body.pev-measure 只在这一瞬间存在。 */
+    var b = document.body;
+    var has = b && b.classList;
+    if (has) b.classList.add('pev-measure');
+    try {
+      for (var lv = 0; lv <= 3; lv++) {
+        setPevLevel(lv);
+        layoutMobilePortrait();      // 内容高度变了 → 手牌区高度跟着变，才量得准
+        if (pevFits() || lv >= 3) break;
+      }
+    } finally {
+      if (has) b.classList.remove('pev-measure');
     }
   }
 

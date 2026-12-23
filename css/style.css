@@ -510,21 +510,39 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .pev-bar > * { min-width: 0; }
 .pstrat small.pev-short { display: none; }
 #btnHint .lbl-short { display: none; }
+/* 量测期间关掉一切过渡：layoutPevBar 在 setPevLevel 之后**立刻**量，
+   `.btn` 的 `transition: all .15s` 会让量到的宽 / 高停在中间值
+   （第 2 级按钮稳态 144px、刚切过去那一下 240px → 等级随机跳）。
+   这个类只在量测的那一瞬间挂在 body 上，量完就摘掉。 */
+body.pev-measure, body.pev-measure * { transition: none !important; }
 
 /* 第 1 级：去提示 + 两块并一行 */
 body.pev-l1 .pev-head, body.pev-l2 .pev-head, body.pev-l3 .pev-head { display: none; }
 body.pev-l1 .actionbar .hint, body.pev-l1 .actionbar .recommend,
 body.pev-l2 .actionbar .hint, body.pev-l2 .actionbar .recommend,
 body.pev-l3 .actionbar .hint, body.pev-l3 .actionbar .recommend { display: none; }
-body.pev-l1 .pev-bar, body.pev-l2 .pev-bar { flex-direction: row; align-items: center; }
-body.pev-l1 .pev-bar .play-eval, body.pev-l2 .pev-bar .play-eval { flex: 1 1 auto; }
+/* 第 1 级起两块并一行，且**等高**：用 align-items:stretch（不是 center）——
+   行高 = 较高那块，较矮的那块跟着拉满；出法列表再竖向居中，
+   视觉上是一整条，而不是两块高度参差的卡片。 */
+body.pev-l1 .pev-bar, body.pev-l2 .pev-bar { flex-direction: row; align-items: stretch; }
+body.pev-l1 .pev-bar .play-eval, body.pev-l2 .pev-bar .play-eval {
+  flex: 1 1 auto; justify-content: center;
+}
 /* 操作栏按内容定宽（flex:0 0 auto）：放不下时**整行溢出**被 layoutPevBar 量到，
    而不是自己偷偷折行 —— 这样「宽度太大」才测得出来、才会降到第 2 级 */
-body.pev-l1 .pev-bar .actionbar, body.pev-l2 .pev-bar .actionbar { flex: 0 0 auto; }
-body.pev-l1 .pev-list, body.pev-l2 .pev-list { flex-wrap: nowrap; overflow: visible; }
+body.pev-l1 .pev-bar .actionbar, body.pev-l2 .pev-bar .actionbar { flex: 0 0 auto; align-self: stretch; }
+/* 第 1 级的出法列表**单行不折** —— 这正是「并成一行」的定义，折了就量不出「宽度太大」 */
+body.pev-l1 .pev-list { flex-wrap: nowrap; overflow: visible; }
 body.pev-l1 .pstrat, body.pev-l2 .pstrat { flex: 0 0 auto; max-width: none; }
 
-/* 第 2 级：缩内容 + 缩按钮 */
+/* 第 2 级：缩内容 + 缩按钮。
+   ① 出法列表这时**允许折行**：第 1 级的单行已经证明放不下，再死撑只会整行溢出、
+      连第 2 级都显示不出来（手机 375/390 正是这样被一路顶到第 3 级的）；
+   ② 操作栏按钮同步收紧，把宽度让给出法列表 —— 三颗按钮原本要占 244px，
+      不让的话「按钮 + 出法」在手机上永远拼不进一行。 */
+body.pev-l2 .pev-list { flex-wrap: wrap; }
+body.pev-l2 .actionbar { gap: 6px; padding: 4px 6px; }
+body.pev-l2 .actionbar .btn { padding: 4px 7px; font-size: 12px; }
 body.pev-l2 .pstrat b, body.pev-l3 .pstrat b { display: none; }
 body.pev-l2 .pstrat, body.pev-l3 .pstrat { min-width: 0; padding: 3px 7px; }
 body.pev-l2 .pstrat small.pev-full, body.pev-l3 .pstrat small.pev-full { display: none; }
