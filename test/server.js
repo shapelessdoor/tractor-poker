@@ -84,6 +84,8 @@ async function tableTests() {
   ok(e5.spectator === true && e5.seat === null, '第 5 位真人直接标注成「看客」');
   ok(t.spectators.length === 1, '看客列表长度 = 1');
   ok(t.snapshot(e5.token).me.spectator === true, '戊知道自己是看客');
+  ok(t.snapshot(e5.token).me.name === '戊',
+    '看客快照带自己的名字 me.name（状态条房间药丸「房名·名字」的缩减排料）');
 
   ok(t.act(a.token, { type: 'sit', dir: 'W' }).ok === false, '已被占用的方位不能再坐');
   ok(t.act(b.token, { type: 'sit', dir: 'S' }).ok === false, '别人的方位不能抢');

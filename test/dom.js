@@ -984,6 +984,20 @@ function groupSnapshot(doc) {
     S.onNetStatus('已连接房间 吉祥', false); S.setStatusCompact(true);
     ok(g('chipRoom') === '🌐吉祥', '缩减：chipRoom 已连接 → ' + g('chipRoom'));
 
+    /* 房间药丸缩减版 = **房名 · 当前玩家名**（看客也用自己的名字，与完整版一致）：
+       完整版是「🌐 房名 · 身份/座位 · 名字」三段 → 缩减版取首段房名 + 末段名字。 */
+    S.G.netRoomCode = '禄晨';
+    S.onNetStatus('🌐 禄晨 · 你坐东方 · 画冬', false); S.setStatusCompact(true);
+    ok(g('chipRoom') === '禄晨·画冬', '缩减：chipRoom 玩家 → 房名·玩家名 = ' + g('chipRoom'));
+    S.onNetStatus('🌐 禄晨 · 👁 看客 · 画冬', false); S.setStatusCompact(true);
+    ok(g('chipRoom') === '禄晨·画冬', '缩减：chipRoom 看客 → 房名·看客自己的名字 = ' + g('chipRoom'));
+    S.onNetStatus('🌐 禄晨 · 👁 看客', false); S.setStatusCompact(true);
+    ok(g('chipRoom') === '禄晨', '缩减：chipRoom 只有两段（还没拿到名字）→ 只留房名 = ' + g('chipRoom'));
+    S.G.netRoomCode = '吉祥';
+    ok(/var myName = \(snap\.me && snap\.me\.name\) \|\| '';/.test(appSrc0) &&
+       /'👁 看客' \+ \(myName \? ' · ' \+ myName : ''\)/.test(appSrc0),
+      '完整版房间药丸：看客也带上自己的名字 → 「🌐 房名 · 👁 看客 · 名字」（与玩家版同构）');
+
     // 切回完整版
     S.setStatusCompact(false);
     ok(g('chipRound') === '第 ' + S.G.roundNo + ' 局' && g('chipPhase') === '出牌' &&

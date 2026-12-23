@@ -554,8 +554,13 @@
     G.mySeat = (snap.me && typeof snap.me.seat === 'number' && snap.me.seat >= 0) ? snap.me.seat : 0;
     G.room = { code: snap.code, token: Net ? Net.state.token : null, name: snap.me && snap.me.name };
 
+    /* 房间药丸完整版 = 「🌐 房名 · 身份/座位 · 名字」三段 —— 看客也**带上自己的名字**
+       （me.name），与玩家版同构：缩减版正是从这三段里取房名 + 名字拼出来的。 */
+    var myName = (snap.me && snap.me.name) || '';
     onNetStatus('🌐 ' + snap.code + ' · ' +
-      (G.isSpectator ? '👁 看客' : '你坐' + DIR_FULL[G.mySeat] + '方 · ' + seatName(G.mySeat)), false);
+      (G.isSpectator
+        ? ('👁 看客' + (myName ? ' · ' + myName : ''))
+        : '你坐' + DIR_FULL[G.mySeat] + '方 · ' + seatName(G.mySeat)), false);
 
     var rd = snap.round;
     var prevPhase = G.prevNetPhase;
@@ -2835,7 +2840,16 @@
     if (!txt) return '';
     var code = G.netRoomCode || (Net && Net.state && Net.state.code) || '';
     if (/^已连接房间/.test(txt)) return code ? ('🌐' + code) : txt;
-    if (/^🌐/.test(txt)) return code ? ('🌐' + code) : txt.split('·')[0].trim();
+    if (/^🌐/.test(txt)) {
+      /* 缩减版 = **房名 · 当前玩家名**（看客同样用自己的名字，与完整版一致）。
+         完整版固定是「🌐 房名 · 身份/座位 · 名字」三段 → 取最后一段就是名字；
+         只有两段（还没拿到名字的老快照）就只留房名。房名优先取 netRoomCode，
+         拿不到再从文案第一段里剥掉 🌐 兜底。 */
+      var seg = txt.split('·');
+      var who = seg.length >= 3 ? seg[seg.length - 1].trim() : '';
+      var room = code || seg[0].replace('🌐', '').trim();
+      return who ? (room + '·' + who) : room;
+    }
     var m = /连接中断[，,]\s*(\d+)\s*秒后重连/.exec(txt);
     if (m) return '断·' + m[1] + '秒重连';
     if (/自动重连失败/.test(txt)) return '断·点击重连';
