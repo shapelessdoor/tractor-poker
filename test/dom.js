@@ -129,6 +129,9 @@ ok(/\.seat-hand-face \{[^}]*max-width: none/.test(css),
   '看客明牌整行铺开（去掉旧的 190px 限宽）');
 ok(/body\.spec-mode \.hand-dock \{[^}]*62vh/.test(css),
   '看客手牌区放高到 62vh 并可内部滚动');
+ok(/body\.spec-mode \.hand-dock \{[\s\S]{0,200}?padding: var\(--board-pad\);[\s\S]{0,40}?gap: 0;/.test(css) &&
+   /#specHands \{[^}]*gap: var\(--board-gap\);/.test(css),
+  '看客模式四周留白 / 块间距与 .board 同源（.hand-dock padding = --board-pad、#specHands gap = --board-gap）：不再贴着容器边');
 ok(/body\.spec-mode \.hand-dock \.hand-toolbar[^{]*\{[^}]*display: none/.test(css),
   '看客模式 #handToolbar1 整条不显示（.my-info 与里面的 .hand-tools 一起藏）');
 ok(!/\.spec-head\s*\{/.test(css) &&

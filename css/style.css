@@ -1142,8 +1142,16 @@ body.spec-mode .hand-dock .play-eval { display: none; }
 body.spec-mode .actionbar { display: none; }
 /* 看客没有自己的手牌，手牌区整块让给「四家明牌 + 底牌」：
  * 放高到 62vh 并允许内部滚动 —— 牌放大之后四家明牌要占不少高度，
- * 旧版 46vh 会把最后几家的手牌直接裁掉。 */
-body.spec-mode .hand-dock { max-height: 62vh; overflow-y: auto; }
+ * 旧版 46vh 会把最后几家的手牌直接裁掉。
+ * 四周留白参照「四周」对齐：容器 padding 用 --board-pad、块与块之间用 --board-gap
+ * （与 .board 的 padding / gap 同一套变量）—— 原来沿用 .hand-dock 的 6px 14px 8px
+ * （手机竖屏更是 0 8px 8px，上沿几乎贴着边框），四家明牌块挤在容器边上、显得局促；
+ * 看客模式下 .pev-bar 是空壳，gap 归零免得底部多出 4px 不对称。 */
+body.spec-mode .hand-dock {
+  max-height: 62vh; overflow-y: auto;
+  padding: var(--board-pad);
+  gap: 0;
+}
 .spec-panel { display: flex; flex-direction: column; gap: 8px; }
 /* 「看底牌」按钮行（.spec-actions）、#modalSpecKitty 底牌弹窗，以及顶部那条说明行
    .spec-head（「👁 看客视角 · 房间 XXXX · 你没有手牌，但四家手牌与底牌都是明的」，
@@ -1182,7 +1190,7 @@ body.spec-mode .hand-dock { max-height: 62vh; overflow-y: auto; }
 .spec-panel[hidden] { display: none; }                 /* .spec-panel 是 flex，会盖掉 [hidden] */
 /* 四家明牌从**四行**（一列四块）压成**两行**（2×2 网格）——
    面板高度直接砍半，看客不用再上下滚四屏去看四家。 */
-#specHands { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+#specHands { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--board-gap); }
 body.online-mode #ctlPartner,
 body.online-mode #ctlTrick, body.online-mode #tipTrick,
 body.online-mode #ctlThink, body.online-mode #tipThink { display: none; }
