@@ -60,7 +60,7 @@ const css = fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8');
 ok(/grid-template-columns:\s*var\(--panel-l\)\s*minmax\(0,\s*1fr\)\s*var\(--panel-r\)/.test(css),
   '.board 是三列网格：左栏 + 中间 1fr 牌桌 + 右栏');
 ok(!/\.side-panel \{[^}]*display: none/.test(css),
-  '侧栏不再被整块 display:none 藏掉（旧版 ≤1000px 直接隐藏侧栏）');
+  '基础档（>1000px）侧栏不被整块 display:none 藏掉 —— 藏只允许发生在媒体查询里');
 ok(/@media \(max-width: 1200px\), \(max-height: 700px\)/.test(css),
   '窄屏 / 矮屏 → 上下堆叠的响应式分档');
 ok(/@media \(min-width: 1800px\)/.test(css), '高分屏 / 超宽屏 → 整体放大一档');
@@ -113,6 +113,11 @@ ok(/@media \(max-width: 760px\) and \(orientation: portrait\)[\s\S]*?\.side-pane
    /@media \(max-width: 760px\) and \(orientation: portrait\)[\s\S]*?body \{ height: 100dvh; overflow: hidden; \}/.test(css) &&
    /@media \(max-width: 760px\) and \(orientation: portrait\)[\s\S]*?\.hand-dock \{ max-height: none; overflow-y: auto/.test(css),
   '手机竖屏（≤760 宽 + orientation:portrait）隐藏左右两栏、整页单屏不滚');
+/* 低宽档（≤1000，**不分横竖屏**）：左右两栏整块隐藏 —— 横屏手机 568/667/844/932 与
+   1000×700 小窗口宽度不够，两栏只会挤小牌桌；信息由状态条「主牌」药丸 + 顶栏「得分」
+   药丸（点开同款明细）接住。1024 起恢复三栏。 */
+ok(/@media \(max-width: 1000px\) \{\s*\.side-panel, \.side-left, \.side-right \{ display: none; \}/.test(css),
+  '低宽档（≤1000px，不分横竖屏）左右两栏整块隐藏；1024 起恢复三栏');
 ok(/function layoutMobilePortrait\(\)/.test(appSrc0) &&
    /var on = w > 0 && w <= 760 && h >= w;/.test(appSrc0) &&
    /board\.style\.height = ''; board\.style\.minHeight = '';/.test(appSrc0) &&

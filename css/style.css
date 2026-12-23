@@ -1424,7 +1424,8 @@ body.online-mode .dir-badge { cursor: default; }
  *   牌桌保底 280（1× 出牌不遮挡），剩下的都给手牌区 ——
  *   放得下就整块露出不滚，放不下才在 handDock 内部纵向滚动；
  * 整个屏幕（顶栏 + 状态条 + 牌桌 + 手牌区）= 一屏，不需要整页垂直滚动。
- * 横屏（orientation: landscape）不套这组规则：左右栏照旧显示、布局回到 ③ / ≤760 档。 */
+ * 横屏（orientation: landscape）不套这组规则：布局回到 ③ / ≤760 档；
+ * 但**横屏宽度 ≤1000 时左右栏仍由下面的「低宽档」藏掉**（只藏栏，不做单屏壳）。 */
 @media (max-width: 760px) and (orientation: portrait) {
   .side-panel, .side-left, .side-right { display: none; }
   body { height: 100dvh; overflow: hidden; }
@@ -1437,6 +1438,18 @@ body.online-mode .dir-badge { cursor: default; }
   .hand-dock { max-height: none; overflow-y: auto; padding: 0 8px 8px; }
   .hand-dock > * { flex-shrink: 0; }
   .pev-bar { position: sticky; bottom: 0; z-index: 50; }
+}
+
+/* ---- 低宽（≤1000px）：左右两栏整块隐藏 ----
+ * 竖屏（≤760 宽）本来就不显示；这里补上**非竖屏**的低宽场景 —— 横屏手机
+ * （568 / 667 / 844 / 932 宽）与小桌面窗口（1000×700）宽度不够，两栏再摆出来
+ * 只会把中央牌桌挤小、把整页撑到要滚动 → 一律藏掉，宽度全留给牌桌与手牌。
+ * 信息不丢：当前定主 → 状态条「主牌」药丸；本局得分 → 顶栏「得分」药丸（点开同款明细）；
+ * 本房人员 / 欢迎来玩 只在右栏，低宽下优先保证出牌。**1024 及以上恢复三栏**。
+ * 纯 CSS 就够：③ 档（≤1200）已把 .board 改成上下堆叠的 flex 列，藏掉两栏后中间那块
+ * 自动占满整行；两栏是纯展示，不参与任何对局测量（js 里没有一处读它们的尺寸）。 */
+@media (max-width: 1000px) {
+  .side-panel, .side-left, .side-right { display: none; }
 }
 
 /* ---- 手牌叠放（自适应重叠）----
