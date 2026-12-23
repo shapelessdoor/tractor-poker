@@ -241,11 +241,12 @@ ok(/var relayoutSoon = function \(\) \{[\s\S]{0,400}?setTimeout\(function \(\) \
    /window\.addEventListener\('resize', relayoutSoon\);/.test(appSrc0) &&
    /window\.addEventListener\('orientationchange', relayoutSoon\);/.test(appSrc0),
   '转屏 / 缩放后 rAF 那一遍之外再补一遍延后重排（尺寸晚一两帧才定下来时四家明牌仍按最终宽度重叠）');
-/* 大 / 小王的牌面标志统一用 😊（不再用 🃏 / 🂿） */
-ok(/inner = '<span class="rank">大王<\/span><span class="suit">😊<\/span>'/.test(appSrc0) &&
-   /inner = '<span class="rank">小王<\/span><span class="suit">😊<\/span>'/.test(appSrc0) &&
-   !/<span class="suit">🃏<\/span>/.test(appSrc0) && appSrc0.indexOf('🂿') < 0,
-  '大王 / 小王牌面标志都改成 😊（rank 仍是 大王 / 小王，旧的 🃏 / 🂿 不再出现在牌面）');
+/* 大 / 小王的牌面标志：大王 ★、小王 ☆（不再用 🃏 / 🂿 / 😊） */
+ok(/inner = '<span class="rank">大王<\/span><span class="suit">★<\/span>'/.test(appSrc0) &&
+   /inner = '<span class="rank">小王<\/span><span class="suit">☆<\/span>'/.test(appSrc0) &&
+   !/<span class="suit">🃏<\/span>/.test(appSrc0) && appSrc0.indexOf('🂿') < 0 &&
+   appSrc0.indexOf('😊') < 0,
+  '大王 / 小王牌面标志 = ★ / ☆（rank 仍是 大王 / 小王，旧的 🃏 / 🂿 / 😊 不再出现在牌面）');
 ok(/\.lobby-wait \{/.test(css),
   '落座大厅兜底面板 .lobby-wait 有样式（不再是一句干等的「正在等待房间状态」）');
 ok(/\.lobby-wait \.modal-foot \{[^}]*justify-content: center/.test(css),

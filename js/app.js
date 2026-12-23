@@ -260,9 +260,9 @@
 
     var inner;
     if (card.joker === 'BJ') {
-      inner = '<span class="rank">大王</span><span class="suit">😊</span>';
+      inner = '<span class="rank">大王</span><span class="suit">★</span>';
     } else if (card.joker === 'SJ') {
-      inner = '<span class="rank">小王</span><span class="suit">😊</span>';
+      inner = '<span class="rank">小王</span><span class="suit">☆</span>';
     } else {
       var sym = E.SUIT_SYMBOL[card.suit];
       inner = '<span class="rank">' + E.rankLabel(card.rank) + '</span>' +
