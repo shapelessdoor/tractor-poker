@@ -80,6 +80,23 @@ ok(/@media \(min-width: 1400px\) and \(min-height: 840px\)\s*\{ :root \{ --trick
 ok(/\.card\.trick-card \{[\s\S]*?width: var\(--trick-w\); height: var\(--trick-h\)/.test(css) &&
    !/\.trick-card \{ transform: scale/.test(css),
   '桌上打出的牌按 --trick-w / --trick-h 渲染（旧的 transform: scale 小牌已移除）');
+/* 字号三档 × 出牌放大倍数：牌桌打出的牌（.card.trick-card）在 fs-large / fs-xl 下的
+   档位字号必须再乘 --trick-scale —— 否则 body.fs-large/xl 的 `.card .rank` 按特异性
+   盖掉 calc(var(--trick-w) * …)，大屏 1.25× ~ 3× 的出牌字号被压回固定 19/22px */
+ok(/body\.fs-large \.card\.trick-card \.rank \{ font-size: calc\(19px \* var\(--trick-scale\)\); \}/.test(css) &&
+   /body\.fs-large \.card\.trick-card \.suit \{ font-size: calc\(23px \* var\(--trick-scale\)\); \}/.test(css) &&
+   /body\.fs-xl \.card\.trick-card \.rank \{ font-size: calc\(22px \* var\(--trick-scale\)\); \}/.test(css) &&
+   /body\.fs-xl \.card\.trick-card \.suit \{ font-size: calc\(26px \* var\(--trick-scale\)\); \}/.test(css),
+  '字号档位（fs-large / fs-xl）下牌桌出牌字号 = 档位字号 × --trick-scale（1× 时与档位一致，大屏等比放大）');
+ok(/body\.fs-large \.card\.joker\.trick-card \.rank, body\.fs-xl \.card\.joker\.trick-card \.rank \{ font-size: calc\(15px \* var\(--trick-scale\)\); \}/.test(css) &&
+   /body\.fs-large \.card\.joker\.trick-card \.suit, body\.fs-xl \.card\.joker\.trick-card \.suit \{ font-size: calc\(28px \* var\(--trick-scale\)\); \}/.test(css),
+  '王牌（joker）在牌桌上的封顶字号同样乘 --trick-scale');
+/* 落座大厅房间名 .room-code 的字体：中文不能走 monospace 缺字兜底（Windows 火狐没有
+   ui-monospace → Consolas 不含中文 → 落到新宋体、生僻吉庆字再换字体、还缺粗体），
+   显式把中文字体排在等宽字体后面兜底，并单独放开 weight 合成 */
+ok(/\.room-code \{[\s\S]*?font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Microsoft YaHei", "微软雅黑",\s+"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;[\s\S]*?font-synthesis: weight;/.test(css) &&
+   !/\.room-code \{[\s\S]*?Consolas, monospace;/.test(css),
+  '房间名 .room-code：等宽字体后显式兜底中文字体（微软雅黑 / 苹方 / 思源黑体）+ font-synthesis: weight');
 ok(/@media \(max-width: 760px\)[\s\S]*?\.seat-info \{[^}]*max-width: 90px/.test(css),
   '手机上名牌收窄到 90px');
 ok(!/\.card-back|\.seat-hand-back/.test(css),
@@ -108,9 +125,12 @@ ok(!/\.spec-head\s*\{/.test(css) &&
     'index.html 的网站图标 <link rel="icon"> 指向 img/favicon.png（旧的 🃏 内联 SVG 已替换）');
   ok(fs.existsSync(iconPath) && fs.statSync(iconPath).size > 0,
     'img/favicon.png 文件存在且非空（' + fs.statSync(iconPath).size + ' 字节）');
-  /* 移动端「保存到主屏幕」：图标 + 主屏幕名字 + standalone 启动 */
-  ok(/<link rel="apple-touch-icon" href="img\/favicon\.png" \/>/.test(idxHtml),
-    '「添加到主屏幕」图标 <link rel="apple-touch-icon"> 也指向 img/favicon.png');
+  /* 移动端「保存到主屏幕」：图标（主屏幕专用图 img/appleicon.png）+ 主屏幕名字 + standalone 启动 */
+  const appleIconPath = path.join(ROOT, 'img/appleicon.png');
+  ok(/<link rel="apple-touch-icon" href="img\/appleicon\.png" \/>/.test(idxHtml),
+    '「添加到主屏幕」图标 <link rel="apple-touch-icon"> 指向主屏幕专用图 img/appleicon.png（不再复用 favicon.png）');
+  ok(fs.existsSync(appleIconPath) && fs.statSync(appleIconPath).size > 0,
+    'img/appleicon.png 文件存在且非空（' + fs.statSync(appleIconPath).size + ' 字节）');
   ok(/<meta name="apple-mobile-web-app-title" content="双升扑克" \/>/.test(idxHtml) &&
      /<meta name="apple-mobile-web-app-capable" content="yes" \/>/.test(idxHtml) &&
      /<meta name="mobile-web-app-capable" content="yes" \/>/.test(idxHtml),

@@ -957,7 +957,16 @@ table.score-table th { color: var(--ink-soft); font-weight: 600; }
 .net-chip.reconnect:hover { background: #eff6ff; }
 .room-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .room-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* 房间名是两个**中文**吉庆字（如「吉祥」「禄晨」），不能让中文去走 monospace 兜底：
+     Windows 上的火狐不支持 ui-monospace，落到 Consolas；Consolas 没有中文，于是按
+     zh-CN 的等宽缺字兜底去显示（新宋体 NSimSun —— 细、没粗体，生僻点的吉庆字还会再换
+     字体），同一个房间名里两个字粗细 / 字形会不一致，有时跟页面别处的黑体完全不是一个样
+     （:root 的 font-synthesis:none 又让缺粗体的兜底字体连合成粗体都没有）。
+     现在把中文黑体显式排在等宽字体后面兜底：拉丁字符 / 数字仍走等宽，中文一律落到
+     微软雅黑 / 苹方（有粗体、字形统一），并单独放开 weight 合成兜底。 */
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Microsoft YaHei", "微软雅黑",
+    "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+  font-synthesis: weight;
   font-size: 24px; font-weight: 900; letter-spacing: 6px; color: var(--brand);
   background: var(--bg-2); border: 2px dashed var(--brand); border-radius: 12px; padding: 6px 14px;
 }
@@ -1532,6 +1541,20 @@ body.fs-large .seat-info .pcount { font-size: 13px; }
 body.fs-large .badge { font-size: 11.5px; }
 body.fs-large .card .rank { font-size: 19px; }
 body.fs-large .card .suit { font-size: 23px; }
+/* 字号三档 × 牌桌放大倍数：牌桌上打出的牌（.card.trick-card，宽 / 高 / 字号都按
+   --trick-w = 手牌宽度 × --trick-scale 推）在切换字号档位时，最终字号还得再乘上当前
+   的出牌放大倍数 --trick-scale。原来这里缺 .trick-card 的档位规则，于是
+   body.fs-large/xl 的 `.card .rank`（特异性 0,3,1）盖掉了
+   `.card.trick-card .rank` 的 calc(var(--trick-w) * 0.276)（0,3,0）——
+   大屏 1.25× ~ 3× 的出牌字号被压回固定的 19px / 22px，牌放大字没放大。
+   乘 --trick-scale 后：1× 与档位字号完全一致，屏幕越大按倍数等比放大。 */
+body.fs-large .card.trick-card .rank { font-size: calc(19px * var(--trick-scale)); }
+body.fs-large .card.trick-card .suit { font-size: calc(23px * var(--trick-scale)); }
+body.fs-xl .card.trick-card .rank { font-size: calc(22px * var(--trick-scale)); }
+body.fs-xl .card.trick-card .suit { font-size: calc(26px * var(--trick-scale)); }
+/* 王牌的封顶字号同样要乘 --trick-scale（joker 的档位规则特异性 0,4,1，这里 0,5,1） */
+body.fs-large .card.joker.trick-card .rank, body.fs-xl .card.joker.trick-card .rank { font-size: calc(15px * var(--trick-scale)); }
+body.fs-large .card.joker.trick-card .suit, body.fs-xl .card.joker.trick-card .suit { font-size: calc(28px * var(--trick-scale)); }
 body.fs-large .score-card, body.fs-large .trump-card, body.fs-large .settings-card,
 body.fs-large .counter-card, body.fs-large .lobby-wait { font-size: 15px; }
 body.fs-large .grp-hint, body.fs-large .my-info { font-size: 14px; }
