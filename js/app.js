@@ -260,9 +260,9 @@
 
     var inner;
     if (card.joker === 'BJ') {
-      inner = '<span class="rank">大王</span><span class="suit">🃏</span>';
+      inner = '<span class="rank">大王</span><span class="suit">😊</span>';
     } else if (card.joker === 'SJ') {
-      inner = '<span class="rank">小王</span><span class="suit">🂿</span>';
+      inner = '<span class="rank">小王</span><span class="suit">😊</span>';
     } else {
       var sym = E.SUIT_SYMBOL[card.suit];
       inner = '<span class="rank">' + E.rankLabel(card.rank) + '</span>' +
@@ -1227,7 +1227,12 @@
     if (!face) return;
     var cards = face.querySelectorAll('.card');
     var n = cards.length;
-    if (!n) { face.style.gridTemplateColumns = ''; return; }
+    /* 量可用宽之前先清掉上一次写进去的列宽（与 layoutHand 同一个道理）：
+       固定 px 的 grid-template-columns 一旦让 .seat-hand-face 的宽度被上一次
+       （比如横屏）的列宽钉住，转屏后它量到的还是旧宽 → 这一家永远缩不回来。
+       清掉后宽度回到父级的 100%，再按当前宽度重算。 */
+    face.style.gridTemplateColumns = '';
+    if (!n) return;
     var avail = face.clientWidth;
     if (!(avail > 0)) return;                        // 还没布局（jsdom / 面板隐藏）
     var cw = cards[0].getBoundingClientRect().width;
@@ -1248,6 +1253,7 @@
   }
 
   function layoutSpecHands() {
+    // 看客四家明牌：**逐家都重排**（转屏 / 字号切换 / 整块重渲染之后都走这里，不是只排第一家）
     var faces = document.querySelectorAll ? document.querySelectorAll('#specHands .seat-hand-face') : [];
     for (var i = 0; i < faces.length; i++) layoutSpecHand(faces[i]);
   }
@@ -1628,15 +1634,27 @@
 
     // 视口一变（转屏 / 拖窗口 / 调字号）就重排手牌；rAF 去抖，连拖不会排几十遍
     if (window.addEventListener) {
-      var layoutRaf = 0;
+      var layoutRaf = 0, layoutLater = 0;
+      var relayoutOnce = function () { layoutHands(); layoutStatusbar(); };
       var relayoutAll = function () {
         if (layoutRaf) return;
         var raf = window.requestAnimationFrame || function (f) { return setTimeout(f, 16); };
-        layoutRaf = raf(function () { layoutRaf = 0; layoutHands(); layoutStatusbar(); });
+        layoutRaf = raf(function () { layoutRaf = 0; relayoutOnce(); });
       };
-      window.addEventListener('resize', relayoutAll);
+      /* 转屏 / 缩放之后，视口尺寸常**晚一两帧**才真正定下来（iOS Safari 的
+         orientationchange 早于新尺寸；滚动条出现 / 消失也会再挪一点宽度）。
+         只在事件当下 rAF 排一遍会拿旧宽度算 → 看客四家明牌里只有刚被重建 /
+         刚好量到新宽度的那一家重排了，其余三家还停在旧步长上。所以事件之后
+         再补一遍延后重排（250ms 内去抖），保证看客四家明牌 + 两手手牌都按
+         最终宽度重新叠放。 */
+      var relayoutSoon = function () {
+        relayoutAll();
+        if (layoutLater) clearTimeout(layoutLater);
+        layoutLater = setTimeout(function () { layoutLater = 0; relayoutAll(); }, 250);
+      };
+      window.addEventListener('resize', relayoutSoon);
       // 横竖屏切换：除了 resize，有些浏览器还会单独发 orientationchange（可能早于尺寸更新）
-      window.addEventListener('orientationchange', relayoutAll);
+      window.addEventListener('orientationchange', relayoutSoon);
     }
   }
 
