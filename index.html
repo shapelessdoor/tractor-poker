@@ -6,6 +6,16 @@
   <title>双升扑克 · 双扣</title>
   <link rel="stylesheet" href="css/style.css" />
   <link rel="icon" href="img/favicon.png" type="image/png" />
+  <!-- 移动端「保存到主屏幕」时用的图标与名字：
+       · apple-touch-icon（iOS Safari / Android Chrome 添加到主屏幕都用它）沿用同一张
+         img/favicon.png（997×997 正方形、不透明 RGB —— iOS 自己切圆角，不写 sizes，系统自动缩放）；
+       · apple-mobile-web-app-title 是主屏幕图标下方的名称（不写则按很长的 <title> 截断）；
+       · 两个 *-web-app-capable 让从主屏幕图标打开时按「应用」方式启动（不显示浏览器地址栏），
+         页面本身的布局 / 全屏按钮不受影响。 -->
+  <link rel="apple-touch-icon" href="img/favicon.png" />
+  <meta name="apple-mobile-web-app-title" content="双升扑克" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
 </head>
 <body>
   <!-- 顶部栏 -->

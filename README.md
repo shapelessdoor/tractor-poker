@@ -63,7 +63,7 @@ PORT=3000 node server.js      # 换端口
 shuangsheng/
   index.html          页面结构
   css/style.css       样式（简洁明快，响应式 + 在线/看客/方位徽章）
-  img/favicon.png     网站图标（`<head>` 的 `<link rel="icon" href="img/favicon.png" type="image/png">` 指向它，替换掉旧的 🃏 内联 SVG data URI）
+  img/favicon.png     网站图标（`<head>` 的 `<link rel="icon" href="img/favicon.png" type="image/png">` 指向它，替换掉旧的 🃏 内联 SVG data URI）；**同时也是移动端「保存到主屏幕」的图标**：`<link rel="apple-touch-icon" href="img/favicon.png">`（iOS Safari / Android Chrome 都认）指向同一张图，配 `apple-mobile-web-app-title`（主屏幕名称「双升扑克」）与 `apple-mobile-web-app-capable` / `mobile-web-app-capable`（从主屏幕图标打开时按应用方式启动、不显示地址栏）
   img/welcome.png     右栏「🃏 欢迎来玩」的扑克牌图
   js/engine.js        双升规则引擎（纯逻辑，无 DOM；UMD，可在 Node 中测试）
   js/bots.js          机器人玩家（三档难度，纯逻辑）

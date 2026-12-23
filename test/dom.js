@@ -108,6 +108,13 @@ ok(!/\.spec-head\s*\{/.test(css) &&
     'index.html 的网站图标 <link rel="icon"> 指向 img/favicon.png（旧的 🃏 内联 SVG 已替换）');
   ok(fs.existsSync(iconPath) && fs.statSync(iconPath).size > 0,
     'img/favicon.png 文件存在且非空（' + fs.statSync(iconPath).size + ' 字节）');
+  /* 移动端「保存到主屏幕」：图标 + 主屏幕名字 + standalone 启动 */
+  ok(/<link rel="apple-touch-icon" href="img\/favicon\.png" \/>/.test(idxHtml),
+    '「添加到主屏幕」图标 <link rel="apple-touch-icon"> 也指向 img/favicon.png');
+  ok(/<meta name="apple-mobile-web-app-title" content="双升扑克" \/>/.test(idxHtml) &&
+     /<meta name="apple-mobile-web-app-capable" content="yes" \/>/.test(idxHtml) &&
+     /<meta name="mobile-web-app-capable" content="yes" \/>/.test(idxHtml),
+    '主屏幕名称 apple-mobile-web-app-title=双升扑克 + standalone 启动（apple-mobile-web-app-capable / mobile-web-app-capable）齐全');
 }
 ok(!/\.seat-hand-face \.card \{[^}]*22px/.test(css),
   '看客明牌不再是 22×32 的小牌');
