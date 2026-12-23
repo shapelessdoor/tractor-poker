@@ -212,13 +212,15 @@
       <div class="hand" id="hand2"></div>
     </div>
 
-    <!-- 看客：四家手牌已在牌桌上全明，这里只列房间信息与四家明牌。
+    <!-- 看客：四家手牌已在牌桌上全明，这里**只列四家明牌**。
+         顶部那条说明行 .spec-head（「👁 看客视角 · 房间 XXXX · 你没有手牌，但四家手牌与底牌
+         都是明的」，含 #specRoom）已按需求**整体删除**（HTML + 样式 + 渲染一并去掉），
+         房间名改由状态条的「房间」药丸承载；手牌区第一条工具栏 #handToolbar1 在
+         spec-mode 下整条不显示（元素要留给玩家模式，见 style.css 的 body.spec-mode 规则）。
          「🃏 看底牌」按钮（.spec-actions）与它点开的 #modalSpecKitty 底牌弹窗
          已按需求**隐藏下线**，不再从看客面板单独入口展示底牌；
          记牌器里的底牌标注仍走 seesKitty()，那条链路一行未动。 -->
     <div class="spec-panel" id="specPanel" hidden>
-      <div class="spec-head">👁 <b>看客视角</b> · 房间 <b id="specRoom">----</b>
-        · 你没有手牌，但<b>四家手牌与底牌都是明的</b></div>
       <div id="specHands"></div>
     </div>
 

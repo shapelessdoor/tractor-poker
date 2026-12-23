@@ -1112,7 +1112,11 @@ table.score-table th { color: var(--ink-soft); font-weight: 600; }
 .lobby-wait .btn[disabled] { opacity: .5; cursor: not-allowed; }
 
 /* ---------------- 看客模式：四家手牌全明 + 底牌 ---------------- */
-body.spec-mode .hand-dock .hand-tools,
+/* 手牌区第一条工具栏 #handToolbar1（本局信息 .my-info + 分组提示 + 重置分组 + 托管）
+   在看客模式整条不显示 —— 看客没有「我」，这一行只剩一句重复的看客说明；
+   元素本身要留给玩家模式用（#handToolbar1 始终存在于 HTML），所以按 spec-mode 藏，
+   而不是从 HTML 删掉。里面的 .hand-tools 也随之一起藏（原规则只藏了 .hand-tools）。 */
+body.spec-mode .hand-dock .hand-toolbar,
 body.spec-mode .hand-dock .play-eval { display: none; }
 body.spec-mode .actionbar { display: none; }
 /* 看客没有自己的手牌，手牌区整块让给「四家明牌 + 底牌」：
@@ -1120,13 +1124,10 @@ body.spec-mode .actionbar { display: none; }
  * 旧版 46vh 会把最后几家的手牌直接裁掉。 */
 body.spec-mode .hand-dock { max-height: 62vh; overflow-y: auto; }
 .spec-panel { display: flex; flex-direction: column; gap: 8px; }
-/* 「看底牌」按钮行（.spec-actions）与 #modalSpecKitty 底牌弹窗已按需求隐藏下线，
-   对应规则一并移除 —— 看客面板现在只剩 header + 四家明牌 */
-.spec-head {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  background: linear-gradient(90deg, #eef2ff, #f5f3ff); border: 1px solid #c7d2fe;
-  border-radius: 12px; padding: 7px 12px; font-size: 12.5px; color: #4338ca; font-weight: 700;
-}
+/* 「看底牌」按钮行（.spec-actions）、#modalSpecKitty 底牌弹窗，以及顶部那条说明行
+   .spec-head（「👁 看客视角 · 房间 XXXX · 你没有手牌，但四家手牌与底牌都是明的」，
+   含 #specRoom）都已按需求**移除**（HTML 与对应样式规则一并删掉，不是留 display:none）——
+   看客面板现在只剩四家明牌；房间名由状态条的房间药丸承载。 */
 .spec-block { border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; background: var(--surface); }
 .spec-block-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
 .spec-block-head .sb-count { margin-left: auto; font-size: 12px; color: var(--ink-soft); font-weight: 700; }

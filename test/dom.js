@@ -93,6 +93,11 @@ ok(/\.seat-hand-face \{[^}]*max-width: none/.test(css),
   '看客明牌整行铺开（去掉旧的 190px 限宽）');
 ok(/body\.spec-mode \.hand-dock \{[^}]*62vh/.test(css),
   '看客手牌区放高到 62vh 并可内部滚动');
+ok(/body\.spec-mode \.hand-dock \.hand-toolbar[^{]*\{[^}]*display: none/.test(css),
+  '看客模式 #handToolbar1 整条不显示（.my-info 与里面的 .hand-tools 一起藏）');
+ok(!/\.spec-head\s*\{/.test(css) &&
+   !/id="specRoom"/.test(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')),
+  '看客面板顶部说明行 .spec-head / #specRoom 已从 HTML 与样式表里一并删除');
 ok(!/\.seat-hand-face \.card \{[^}]*22px/.test(css),
   '看客明牌不再是 22×32 的小牌');
 /* 手牌 / 看客明牌：叠放、一方一行（不折行）；看客最多折两行 */

@@ -383,7 +383,15 @@ const DIRS = ['E', 'N', 'W', 'S'];
     ok(!!dC.querySelector('#specHands .dir-badge.sm.dir-e') &&
        !!dC.querySelector('#specHands .dir-badge.sm.dir-n'),
       '看客面板里也带东南西北徽章');
-    ok(dC.getElementById('specRoom').textContent === GA.netRoomCode, '看客面板显示房间名');
+    /* 顶部说明行 .spec-head（「👁 看客视角 · 房间 XXXX · 你没有手牌…」，含 #specRoom）
+       与 #handToolbar1 里那句重复的看客说明，都按需求删掉 —— 面板里只剩四家明牌 */
+    ok(!dC.querySelector('#specPanel .spec-head') && !dC.getElementById('specRoom'),
+      '看客面板顶部说明行 .spec-head / #specRoom 已整体删除');
+    const chipTxtC = (dC.getElementById('chipRoom') || {}).textContent || '';
+    ok(chipTxtC.indexOf(GA.netRoomCode) >= 0,
+      '房间名不再在面板里重复第二遍，改由状态条「房间」药丸承载 → ' + chipTxtC);
+    ok(dC.getElementById('myInfo').innerHTML === '',
+      '#handToolbar1 里的 #myInfo 已清空（看客没有「我」的信息条）');
     ok(dC.querySelectorAll('#seat1 .card-back').length === 0 && !!dC.querySelector('#seat1 .seat-info'),
       '看客在牌桌上看到四方名牌（不再画 card-back mini 牌背，四家明牌在下面面板）');
     ok(!!dC.querySelector('#seat0 .seat-info') && !!dC.querySelector('#seat2 .seat-info') &&
@@ -464,6 +472,10 @@ const DIRS = ['E', 'N', 'W', 'S'];
       '看客手牌牌面放大到 46×66（旧版 22×32 的小牌）');
     ok(/body\.spec-mode \.hand-dock \{[^}]*max-height: 62vh/.test(specCss),
       '看客手牌区放高到 62vh（旧版 46vh）并允许内部滚动');
+    ok(/body\.spec-mode \.hand-dock \.hand-toolbar[^{]*\{[^}]*display: none/.test(specCss),
+      '看客模式 #handToolbar1 整条不显示（原规则只藏里面的 .hand-tools）');
+    ok(!/\.spec-head\s*\{/.test(specCss),
+      '.spec-head 样式规则已随顶部说明行一并删除（不是留 display:none）');
     ok(dC.querySelectorAll('#specKitty').length === 0,
       '看客底牌容器 #specKitty 已随「看底牌」功能一起下线');
     ok(/#specHands \{[^}]*display: grid[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/.test(specCss),

@@ -3286,11 +3286,10 @@
   // （本房人员名单在左栏 renderRoomMembers 里画，这里不再重复填 #memberList）
   function renderSpectatorDock() {
     var r = G.round;
-    var mi = $('myInfo');
-    if (mi) {
-      mi.innerHTML = '<span class="pname">👁 看客视角</span>' +
-        '<span class="pcount">你没有手牌，但四家手牌与底牌都是明的 · 房间 <b>' + esc(G.netRoomCode || '--') + '</b></span>';
-    }
+    // 看客没有「我」：#handToolbar1 整条按需求不显示（style.css 的 body.spec-mode 规则），
+    // 这里把 #myInfo 一并清空 —— DOM 里不再留一句没人看的看客说明（原为
+    // 「👁 看客视角 / 你没有手牌，但四家手牌与底牌都是明的 · 房间 XXXX」）。
+    var mi = $('myInfo'); if (mi) mi.innerHTML = '';
     var h0 = $('hand0'); if (h0) h0.innerHTML = '';
     var hr = $('handRow0'); if (hr) hr.hidden = true;
     var hr2 = $('handRow2'); if (hr2) hr2.hidden = true;
@@ -3300,7 +3299,8 @@
     var box = $('specPanel');
     if (box) {
       box.hidden = false;
-      var rc = $('specRoom'); if (rc) rc.textContent = G.netRoomCode || '--';
+      // 顶部说明行 .spec-head（含 #specRoom「房间 XXXX」）已按需求整体删除 ——
+      // 房间名只由状态条的房间药丸承载，这里不再往面板里重复第二遍。
 
       // 四家手牌全明（带东南西北徽章）
       var hands = $('specHands');
