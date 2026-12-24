@@ -506,11 +506,13 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
   font-style: normal; font-size: 10.5px; font-weight: 700; color: #6d28d9;
   background: #ede9fe; border: 1px solid #c4b5fd; border-radius: 999px; padding: 1px 7px;
 }
-.pev-list { display: flex; flex-wrap: wrap; gap: 6px; }
+/* 出法列表**全端单行、永不折行**：放不下就交给下面的三级缩减往下降，
+   不许靠折行把内容塞进去（策略一条一行，一眼扫完） */
+.pev-list { display: flex; flex-wrap: nowrap; gap: 6px; }
 .pstrat {
   cursor: pointer; text-align: left; font-family: inherit; color: var(--ink);
   background: var(--surface); border: 1px solid var(--line); border-radius: 9px;
-  padding: 4px 8px; min-width: 126px; max-width: 100%; line-height: 1.35;
+  padding: 4px 8px; min-width: 126px; line-height: 1.35; white-space: nowrap;
   transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
 }
 .pstrat b { display: block; font-size: 12.5px; font-weight: 700; }
@@ -525,7 +527,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .pstrat.on { background: #eff6ff; border-color: var(--brand); box-shadow: 0 0 0 2px rgba(37, 99, 235, .22); }
 .pstrat.on b { color: var(--brand); }
 .pstrat:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
-/* 出法按钮一律**不许被压扁**（放不下就折行 / 溢出 → 交给下面的三级缩减去判） */
+/* 出法按钮一律**不许被压扁、不许折行**（放不下就单行溢出 → 交给下面的三级缩减去判） */
 .pstrat { flex: 0 0 auto; }
 
 /* ---------------- 出牌评估 + 操作栏：三级缩减 ----------------
@@ -539,6 +541,9 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
  *             （例：随机动手 → ♦3♦3（评分 51 · 胜率 62%）对子 ×2  →  ♦3♦3·胜62），
  *             「推荐出牌」按钮缩成「推荐」；
  *   3 = 还是放不下 → **整块隐藏出牌评估**（改用「推荐出牌」按钮逐次点、在出法间轮换）。
+ * 出法列表**全端单行、永不折行**（放不下就沿上面的阶梯往下降，不许改成折行）；
+ * 移动端（≤760px，与 CSS `@media (max-width: 760px)` 同一条线）**只许缩减版**：
+ * js 的 layoutPevBar() 在窄屏从第 2 级起量，第 0 / 1 级只在 PC（宽 > 760px）出现。
  * 两套文案（完整 / 缩减）都写进 DOM，靠 body 上的等级类切换 —— 和状态条药丸同一套做法。 */
 .pev-bar { display: flex; flex-direction: column; gap: 4px; }
 .pev-bar > * { min-width: 0; }
@@ -565,16 +570,19 @@ body.pev-l1 .pev-bar .play-eval, body.pev-l2 .pev-bar .play-eval {
 /* 操作栏按内容定宽（flex:0 0 auto）：放不下时**整行溢出**被 layoutPevBar 量到，
    而不是自己偷偷折行 —— 这样「宽度太大」才测得出来、才会降到第 2 级 */
 body.pev-l1 .pev-bar .actionbar, body.pev-l2 .pev-bar .actionbar { flex: 0 0 auto; align-self: stretch; }
+/* 出牌评估没在显示时（[hidden]）同行里只剩操作栏 → 它顶满整行，
+   按钮照旧被 .spacer 顶到右端（否则行里唯一的 flex:0 0 auto 会缩成一小坨贴在左边） */
+body.pev-l1 .pev-bar .play-eval[hidden] + .actionbar,
+body.pev-l2 .pev-bar .play-eval[hidden] + .actionbar { flex: 1 1 auto; }
 /* 第 1 级的出法列表**单行不折** —— 这正是「并成一行」的定义，折了就量不出「宽度太大」 */
 body.pev-l1 .pev-list { flex-wrap: nowrap; overflow: visible; }
 body.pev-l1 .pstrat, body.pev-l2 .pstrat { flex: 0 0 auto; max-width: none; }
 
 /* 第 2 级：缩内容 + 缩按钮。
-   ① 出法列表这时**允许折行**：第 1 级的单行已经证明放不下，再死撑只会整行溢出、
-      连第 2 级都显示不出来（手机 375/390 正是这样被一路顶到第 3 级的）；
+   ① 出法列表这时**仍然单行不折**（全端同一条规则：策略只许一行，
+      放不下就往第 3 级降，绝不改成折行）；
    ② 操作栏按钮同步收紧，把宽度让给出法列表 —— 三颗按钮原本要占 244px，
       不让的话「按钮 + 出法」在手机上永远拼不进一行。 */
-body.pev-l2 .pev-list { flex-wrap: wrap; }
 body.pev-l2 .actionbar { gap: 6px; padding: 4px 6px; }
 body.pev-l2 .actionbar .btn { padding: 4px 7px; font-size: 12px; }
 body.pev-l2 .pstrat b, body.pev-l3 .pstrat b { display: none; }
@@ -1358,7 +1366,7 @@ body.online-mode .dir-badge { cursor: default; }
   /* ④ 出牌评估的策略卡片：**不再**用「一行横滑」兜底了 ——
      那种横滑等于「看不全」，正好由上面的**三级缩减**接管：
      完整版放不下 → 第 1 级去提示并一行 → 第 2 级缩出法内容 → 第 3 级整块隐藏。
-     这里只保留「按钮不被压扁」（放不下就折行 / 溢出，交给 layoutPevBar 实测定级）。 */
+     这里只保留「按钮不被压扁、不折行」（放不下就单行溢出，交给 layoutPevBar 实测定级）。 */
   .pstrat { flex: 0 0 auto; }
 
   /* ⑤ 手牌工具栏里的托管控件：只剩一颗「🤖 托管」按钮，

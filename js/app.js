@@ -3140,7 +3140,9 @@
    *   → 3 整块隐藏出牌评估（改用「推荐出牌」逐次点着轮换出法）。
    * 每一级都必须**先改样式、再按改完的实际高度重算手牌区**（layoutMobilePortrait）
    * 才量得准 —— 所以循环是「定级 → 定高 → 量」，量不过就往下降一级。
-   * jsdom / 不可见时量出来全是 0 → 一律判为放得下，停在第 0 级（完整版）。 */
+   * jsdom（宽 1024）量出来全是 0 → 判为放得下，停在第 0 级（完整版）；
+   * 移动端（≤760px，与 CSS @media 同一条线）**只许缩减版** → 起点直接是第 2 级，
+   * 第 0 / 1 级只在 PC（宽 > 760px）出现。 */
   var PevLevelCls = ['pev-l1', 'pev-l2', 'pev-l3'];
 
   function setPevLevel(lv) {
@@ -3172,6 +3174,15 @@
     return false;
   }
 
+  // 移动端判定：和 CSS 的 `@media (max-width: 760px)` 用**同一条线**。
+  // 移动端上出牌评估 / 操作栏**只许缩减版**（第 2 级：缩内容 + 两块并成一行），
+  // 完整版（第 0 级）只在 PC（宽 > 760px）才有机会出现。
+  // 宽度量不到（0 / jsdom）时按 PC 处理 —— 与「量出来全是 0 就判放得下」同一条兜底。
+  function pevNarrow() {
+    var w = window.innerWidth || 0;
+    return w > 0 && w <= 760;
+  }
+
   // 当前等级下，出牌评估 + 操作栏能不能「完整显示」：不横滚、不折行、手牌区不纵滚
   function pevFits() {
     var dock = $('handDock'), pev = $('playEval'), bar = $('actionbar');
@@ -3189,7 +3200,9 @@
 
   function layoutPevBar() {
     var pev = $('playEval');
-    if (!pev || pev.hidden) { setPevLevel(0); return; }   // 这一回合没在显示 → 回到完整版
+    var narrow = pevNarrow();
+    /* 这一回合没在显示 → PC 回到完整版；移动端**仍停在第 2 级**（操作栏同样只许缩减版） */
+    if (!pev || pev.hidden) { setPevLevel(narrow ? 2 : 0); return; }
     /* 量测期间先把过渡动画关掉：`.btn` 上挂着 `transition: all .15s`，等级一变
        字号 / 内边距就要花 150ms 渐变，而我们**紧接着就量** → 量到的全是中间值
        （实测第 2 级按钮稳态宽 144px，刚切过去那一下量到 240px）。判据忽宽忽窄，
@@ -3198,7 +3211,9 @@
     var has = b && b.classList;
     if (has) b.classList.add('pev-measure');
     try {
-      for (var lv = 0; lv <= 3; lv++) {
+      /* 窄屏从第 2 级起量（0 / 1 两级在 ≤760px 上不许出现）；PC 从第 0 级（完整版）起。
+         出法列表全端单行不折 → 放不下就沿阶梯往下降，最多到第 3 级（隐藏出牌评估）。 */
+      for (var lv = narrow ? 2 : 0; lv <= 3; lv++) {
         setPevLevel(lv);
         layoutMobilePortrait();      // 内容高度变了 → 手牌区高度跟着变，才量得准
         if (pevFits() || lv >= 3) break;

@@ -235,6 +235,9 @@ ok(/\.pev-bar \{ display: flex; flex-direction: column; gap: 4px; \}/.test(css) 
    /body\.pev-l1 \.pev-bar, body\.pev-l2 \.pev-bar \{ flex-direction: row; align-items: stretch; \}/.test(css) &&
    /body\.pev-l1 \.pev-bar \.play-eval, body\.pev-l2 \.pev-bar \.play-eval \{\s*flex: 1 1 auto; justify-content: center;/s.test(css),
   '.pev-bar 默认竖排、第 1 级起把出牌评估与操作栏并成一行，且两块等高（stretch）');
+/* 出牌评估没在显示时同行里只剩操作栏 → 它得顶满整行，否则会缩成一小坨贴在左边 */
+ok(/body\.pev-l1 \.pev-bar \.play-eval\[hidden\] \+ \.actionbar,\s*body\.pev-l2 \.pev-bar \.play-eval\[hidden\] \+ \.actionbar \{ flex: 1 1 auto; \}/.test(css),
+  '出牌评估 [hidden] 时操作栏顶满整行（按钮仍被 .spacer 顶到右端）');
 ok(/body\.pev-l1 \.pev-head, body\.pev-l2 \.pev-head, body\.pev-l3 \.pev-head \{ display: none; \}/.test(css) &&
    /body\.pev-l1 \.actionbar \.hint, body\.pev-l1 \.actionbar \.recommend,/.test(css),
   '第 1 级省掉提示性标识：.pev-head + 操作栏三个按钮之外的 .hint / .recommend');
@@ -242,9 +245,15 @@ ok(/body\.pev-l1 \.pev-list \{ flex-wrap: nowrap; overflow: visible; \}/.test(cs
    /body\.pev-l1 \.pstrat, body\.pev-l2 \.pstrat \{ flex: 0 0 auto; max-width: none; \}/.test(css) &&
    !/body\.pev-l1 \.pev-list, body\.pev-l2 \.pev-list/.test(css),
   '第 1 级出法列表单行不折、按钮不压扁 → 溢出才量得到（不自己横滑）');
-ok(/body\.pev-l2 \.pev-list \{ flex-wrap: wrap; \}/.test(css) &&
-   /body\.pev-l2 \.actionbar \.btn \{ padding: 4px 7px; font-size: 12px; \}/.test(css),
-  '第 2 级：出法列表改折行 + 操作栏按钮收紧（手机上「按钮+出法」才拼得进一行）');
+/* 出法列表 / 出法按钮**全端单行**：列表基础就是 nowrap、按钮自身不折行；
+   第 2 级不再把列表改回折行（放不下就往第 3 级降，绝不折行）。 */
+ok(/\.pev-list \{ display: flex; flex-wrap: nowrap; gap: 6px; \}/.test(css) &&
+   /\.pstrat \{[^}]*white-space: nowrap;[^}]*\}/.test(css) &&
+   !/\.pstrat \{[^}]*max-width: 100%/.test(css) &&
+   !/body\.pev-l2 \.pev-list/.test(css),
+  '出法列表全端单行不折（基础 nowrap + 按钮 white-space:nowrap、无 max-width:100%），第 2 级不改回折行');
+ok(/body\.pev-l2 \.actionbar \.btn \{ padding: 4px 7px; font-size: 12px; \}/.test(css),
+  '第 2 级：操作栏按钮收紧（手机上「按钮 + 出法」才拼得进一行）');
 ok(/body\.pev-l2 \.pstrat small\.pev-full, body\.pev-l3 \.pstrat small\.pev-full \{ display: none; \}/.test(css) &&
    /body\.pev-l2 \.pstrat small\.pev-short, body\.pev-l3 \.pstrat small\.pev-short \{ display: block; \}/.test(css) &&
    /body\.pev-l2 #btnHint \.lbl-full, body\.pev-l3 #btnHint \.lbl-full \{ display: none; \}/.test(css) &&
@@ -256,6 +265,13 @@ ok(/function layoutPevBar\(\)/.test(appSrc0) && /function pevFits\(\)/.test(appS
    /if \(pevFits\(\) \|\| lv >= 3\) break;/.test(appSrc0) &&
    /setPevLevel\(lv\);\s*layoutMobilePortrait\(\);/.test(appSrc0),
   'layoutPevBar：逐级「定级 → 按新高度定手牌区 → 量」，量不过就往下降一级');
+/* 移动端只许缩减版：pevNarrow() 与 CSS `@media (max-width: 760px)` 同一条线，
+   layoutPevBar 在窄屏的量测起点、以及「评估没在显示」时的落点都是第 2 级。 */
+ok(/function pevNarrow\(\)/.test(appSrc0) &&
+   /return w > 0 && w <= 760;/.test(appSrc0) &&
+   /setPevLevel\(narrow \? 2 : 0\)/.test(appSrc0) &&
+   /for \(var lv = narrow \? 2 : 0; lv <= 3; lv\+\+\)/.test(appSrc0),
+  '移动端（≤760px）只许缩减版：量测起点与「评估未显示」都直接停在第 2 级');
 /* 量测必须在「过渡动画关掉」的状态下做：.btn 挂着 transition:all .15s，
    setPevLevel 之后立刻量会量到字号/内边距渐变的中间值（L2 按钮 240 vs 稳态 144）
    → 判据忽宽忽窄，390×844 的等级会随机在 L2 / L3 之间跳。 */
@@ -1360,6 +1376,18 @@ function groupSnapshot(doc) {
     ok(Sv.G.pevLevel === 0 && !win.document.body.classList.contains('pev-l1') &&
       !win.document.body.classList.contains('pev-l2') && !win.document.body.classList.contains('pev-l3'),
       'layoutPevBar 在量不出溢出时停在第 0 级完整版，实际 pevLevel=' + Sv.G.pevLevel);
+    /* 移动端只许缩减版：把窗口改窄（≤760px）→ 起点就是第 2 级、永不回到 0 / 1；
+       改回宽屏 → 又是完整版。innerHeight 一并调小，避免 layoutMobilePortrait
+       误进竖屏模式去写手牌区行内高度（改回去后会清掉，但没必要绕这一圈）。 */
+    const oldIW = win.innerWidth, oldIH = win.innerHeight;
+    win.innerWidth = 400; win.innerHeight = 300;
+    Sv.layoutPevBar();
+    ok(Sv.G.pevLevel === 2 && win.document.body.classList.contains('pev-l2'),
+      '窄屏（innerWidth 400 ≤ 760）layoutPevBar 直接停在第 2 级缩减版，实际 pevLevel=' + Sv.G.pevLevel);
+    win.innerWidth = oldIW; win.innerHeight = oldIH;
+    Sv.layoutPevBar();
+    ok(Sv.G.pevLevel === 0,
+      '改回宽屏后回到第 0 级完整版，实际 pevLevel=' + Sv.G.pevLevel);
   }
 
   // 每次点击后 DOM 会重绘，必须按 id / data-card-id 重新取元素
