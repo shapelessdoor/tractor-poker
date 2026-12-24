@@ -298,6 +298,20 @@ ok(/inner = '<span class="rank">大王<\/span><span class="suit">★<\/span>'/.t
    !/<span class="suit">🃏<\/span>/.test(appSrc0) && appSrc0.indexOf('🂿') < 0 &&
    appSrc0.indexOf('😊') < 0,
   '大王 / 小王牌面标志 = ★ / ☆（rank 仍是 大王 / 小王，旧的 🃏 / 🂿 / 😊 不再出现在牌面）');
+/* 手牌区（手牌 / 双人同屏 / 看客明牌）的王牌字号：与普通牌同一套三档，
+   叠放态不再写死 10/15px（那会压住 body.fs-* 档位规则，三档下王牌永远最小） */
+ok(/\.hand \.card\.joker \.rank \{ font-size: 16px; white-space: nowrap; \}/.test(css) &&
+   /\.hand \.card\.joker \.suit \{ font-size: 20px; \}/.test(css) &&
+   /body\.fs-large \.hand \.card\.joker \.rank \{ font-size: 19px; \}/.test(css) &&
+   /body\.fs-large \.hand \.card\.joker \.suit \{ font-size: 23px; \}/.test(css) &&
+   /body\.fs-xl \.hand \.card\.joker \.rank \{ font-size: 22px; \}/.test(css) &&
+   /body\.fs-xl \.hand \.card\.joker \.suit \{ font-size: 26px; \}/.test(css) &&
+   /\.seat-hand-face \.card\.joker \.rank \{ font-size: 14px; white-space: nowrap; \}/.test(css) &&
+   /\.seat-hand-face \.card\.joker \.suit \{ font-size: 17px; \}/.test(css) &&
+   /body\.fs-large \.seat-hand-face \.card\.joker \.rank \{ font-size: 19px; \}/.test(css) &&
+   /body\.fs-xl \.seat-hand-face \.card\.joker \.rank \{ font-size: 22px; \}/.test(css) &&
+   !/\.hand\.hand-stack \.card\.joker/.test(css),
+  '手牌区王牌（大王/小王 + ★/☆）字号与普通牌同一套三档（手牌 16/19/22 + 星 20/23/26、看客明牌 14/19/22 + 17/23/26），叠放态不再写死 10/15px');
 ok(/\.lobby-wait \{/.test(css),
   '落座大厅兜底面板 .lobby-wait 有样式（不再是一句干等的「正在等待房间状态」）');
 ok(/\.lobby-wait \.modal-foot \{[^}]*justify-content: center/.test(css),
