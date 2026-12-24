@@ -69,9 +69,9 @@ ok(/\.table \{[\s\S]*?display: grid;[\s\S]*?"\.\s+top\s+\."[\s\S]*?"left trick\s
 ok(/\.trick-area \{ position: absolute; inset: 0; \}/.test(css),
   '出牌区铺满中央格（不再是一个限宽限高的小盒子挤在正中心）');
 ok(/\.trick-slot \{ flex-direction: row; \}/.test(css) &&
-   /\.trick-slot \.card \+ \.card \{[^}]*margin-left: calc\(var\(--trick-step-x, calc\(var\(--trick-w\) \* var\(--stack-expose\)\)\) - var\(--trick-w\)\)/.test(css) &&
+   /\.trick-slot \.card \+ \.card \{[^}]*margin-left: calc\(var\(--trick-step-x, calc\(var\(--trick-w\) \* var\(--stack-table\)\)\) - var\(--trick-w\)\)/.test(css) &&
    !/--trick-step-y/.test(css) && !/\.slot-left[^{]*\.card \+ \.card/.test(css),
-  '出牌叠放：**四家统一左右叠放**（flex-direction:row + 负 margin-left；步长默认按叠放档位 --stack-expose，layoutTrickStacks 放不下时写 --trick-step-x 压小）');
+  '出牌叠放：**四家统一左右叠放**（flex-direction:row + 负 margin-left；步长默认按桌面区域档位 --stack-table，layoutTrickStacks 放不下时写 --trick-step-x 压小）');
 ok(/--hand-card-w: 58px;[\s\S]*?--trick-scale: 1;[\s\S]*?--trick-w: calc\(var\(--hand-card-w\) \* var\(--trick-scale\)\)/.test(css),
   '出牌大小 = 手牌大小 × --trick-scale（1 ~ 3 倍，按分辨率分档）');
 ok(/@media \(min-width: 1400px\) and \(min-height: 840px\)\s*\{ :root \{ --trick-scale: 1\.25/.test(css) &&
@@ -106,19 +106,24 @@ ok(/body\.fs-large \.sc-list \{ --sc-w: 38px; \}/.test(css) &&
    /body\.fs-xl \.sc-list \.card \{ height: 58px; \}/.test(css),
   '字号档位下分牌明细小牌 .sc-list 牌框放大（27×38 / 33×46 → 38×52 / 42×58）');
 /* 回顾 / 前几轮出牌：每轮出牌改成叠牌形式（与牌桌出牌同一套读法，负 margin 互相压住） */
-ok(/\.trick-plays \.rp-cards \{[\s\S]*?--rp-step-x: calc\(var\(--rp-card-w\) \* var\(--stack-expose\)\);[\s\S]*?gap: 0; flex-wrap: nowrap;/.test(css) &&
+ok(/\.trick-plays \.rp-cards \{[\s\S]*?--rp-step-x: calc\(var\(--rp-card-w\) \* var\(--stack-replay\)\);[\s\S]*?gap: 0; flex-wrap: nowrap;/.test(css) &&
    /\.trick-plays \.rp-cards \.card \+ \.card \{ margin-left: calc\(var\(--rp-step-x\) - var\(--rp-card-w\)\); \}/.test(css),
   '回顾 / 前几轮出牌的每轮出牌叠牌展示（.trick-plays .rp-cards：gap 0、不折行、步长按叠放档位）');
-/* 叠放三档（设置 →「叠放」）：强 = 露 20% / 中 = 露 50% / 弱 = 露 80% */
-ok(/--stack-expose: 0\.5;/.test(css) && /body\.stack-strong \{ --stack-expose: 0\.20; \}/.test(css) &&
-   /body\.stack-medium \{ --stack-expose: 0\.50; \}/.test(css) &&
-   /body\.stack-weak   \{ --stack-expose: 0\.80; \}/.test(css),
-  '叠放三档比例：强 20% / 中 50% / 弱 80%（--stack-expose + body.stack-strong/medium/weak）');
-ok(/<select id="stackLevel"[\s\S]*?value="strong"[\s\S]*?value="medium"[\s\S]*?value="weak"/.test(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')),
-  '设置弹窗里有「叠放」三档下拉（#stackLevel：强 / 中 / 弱，默认中）');
-ok(/\.sc-list \{[\s\S]{0,160}?--sc-w: 27px;[\s\S]{0,200}?gap: 0; row-gap: 3px;[\s\S]{0,120}?padding-right: calc\(var\(--sc-w\) \* \(1 - var\(--stack-expose\)\)\);/.test(css) &&
-   /\.sc-list \.card \{[\s\S]{0,200}?margin-right: calc\(var\(--sc-w\) \* \(var\(--stack-expose\) - 1\)\);/.test(css),
-  '本局得分 / 回顾分牌明细（.sc-list）也按叠放档位：负右外边距压叠 + 自动折行 + 右侧留位防末张顶出');
+/* 卡牌叠放四档（设置 →「卡牌叠放」）：强 30% / 中 50% / 弱 80% / 不 100%，五个区域各自一档 */
+ok(/--stack-table: 0\.5;[\s\S]{0,200}?--stack-hand: 0\.5;[\s\S]{0,200}?--stack-replay: 0\.5;[\s\S]{0,200}?--stack-recent: 0\.5;[\s\S]{0,200}?--stack-score: 0\.5;/.test(css),
+  '五个区域各有一个叠放比例变量（--stack-table / -hand / -replay / -recent / -score，默认 0.5）');
+ok(/#modalRecent \.trick-plays \.rp-cards \{ --rp-step-x: calc\(var\(--rp-card-w\) \* var\(--stack-recent\)\); \}/.test(css) &&
+   /#modalReplay \.trick-plays \.rp-cards \{ --rp-step-x: calc\(var\(--rp-card-w\) \* var\(--stack-replay\)\); \}/.test(css),
+  '回顾每轮 / 前轮出牌 共用 .trick-plays 但按弹窗分档（#modalReplay → --stack-replay、#modalRecent → --stack-recent）');
+{
+  const idxHtml2 = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  ok(['table', 'hand', 'replay', 'recent', 'score'].every((a) =>
+       new RegExp('data-stack-area="' + a + '"[\\s\\S]{0,600}?value="strong"[\\s\\S]{0,200}?value="medium"[\\s\\S]{0,200}?value="weak"[\\s\\S]{0,200}?value="none"').test(idxHtml2)),
+    '设置弹窗「卡牌叠放」里有五个区域下拉（桌面 / 手牌 / 回顾每轮 / 前轮出牌 / 本局得分），各带强 / 中 / 弱 / 不 四档');
+}
+ok(/\.sc-list \{[\s\S]{0,160}?--sc-w: 27px;[\s\S]{0,200}?gap: 0; row-gap: 3px;[\s\S]{0,120}?padding-right: calc\(var\(--sc-w\) \* \(1 - var\(--stack-score\)\)\);/.test(css) &&
+   /\.sc-list \.card \{[\s\S]{0,200}?margin-right: calc\(var\(--sc-w\) \* \(var\(--stack-score\) - 1\)\);/.test(css),
+  '本局得分 / 回顾分牌明细（.sc-list）也按本局得分档位（--stack-score）：负右外边距压叠 + 自动折行 + 右侧留位防末张顶出');
 /* 右侧栏顶部与牌桌对齐：本房人员卡现在是右栏第一张卡，不再有遗留的 margin-top */
 ok(!/\.member-card \{[^}]*margin-top/.test(css),
   '#memberCard 不再带 margin-top（原在左栏第二张卡时的遗留）→ 联网时右栏顶部与桌面区域对齐');
@@ -180,14 +185,19 @@ ok(/\.hand\.hand-stack \{[\s\S]*?display: grid;/.test(css) &&
 ok(/for \(var k = 0; k < n; k\+\+\) tmpl\.push\(\(k === n - 1 \? cw : step\) \+ 'px'\)/.test(appSrc0) &&
    !/Math\.ceil\(n \/ rows\)/.test(appSrc0),
   'layoutHand 按 n 列排成**一行**（不再按行数折行）');
-ok(/var step = Math\.floor\(cw \* stackExpose\(\)\);[\s\S]{0,200}?if \(step > fit\) step = fit;/.test(appSrc0),
-  '手牌叠放：档位直接定步长（牌宽 × 露出比例：强 20% / 中 50% / 弱 80%），超出可用宽再自动压小');
-ok(/var STACK_EXPOSE = \{ strong: 0\.20, medium: 0\.50, weak: 0\.80 \};/.test(appSrc0) &&
-   /function stackExpose\(\)/.test(appSrc0) && /function applyStackLevel\(v\)/.test(appSrc0) &&
-   /stackLevel: G\.stackLevel/.test(appSrc0) && /if \(s\.stackLevel === 'strong'/.test(appSrc0) &&
-   /applyStackLevel\(G\.stackLevel\)/.test(appSrc0) &&
-   /var stackEl = \$\('stackLevel'\);/.test(appSrc0),
-  '叠放档位：JS 与 CSS 同一套比例（STACK_EXPOSE），localStorage 记住（ss-settings.stackLevel）并启动恢复，下拉一改立刻重排');
+ok(/var step = Math\.floor\(cw \* stackExpose\('hand'\)\);[\s\S]{0,200}?if \(step > fit\) step = fit;/.test(appSrc0),
+  '手牌叠放：档位直接定步长（牌宽 × 露出比例：强 30% / 中 50% / 弱 80% / 不 100%），超出可用宽再自动压小');
+ok(/var STACK_EXPOSE = \{ strong: 0\.30, medium: 0\.50, weak: 0\.80, none: 1\.00 \};/.test(appSrc0) &&
+   /var STACK_AREAS = \['table', 'hand', 'replay', 'recent', 'score'\];/.test(appSrc0) &&
+   /function stackExpose\(area\)/.test(appSrc0) && /function applyStackLevel\(\)/.test(appSrc0) &&
+   /stack: G\.stack/.test(appSrc0) && /if \(s\.stack && typeof s\.stack === 'object'\)/.test(appSrc0) &&
+   /applyStackLevel\(\);/.test(appSrc0) &&
+   /document\.querySelectorAll\('#modalSettings \[data-stack-area\]'\)/.test(appSrc0),
+  '卡牌叠放四档：JS 与 CSS 同一套比例（强 30 / 中 50 / 弱 80 / 不 100），五区各自存取（ss-settings.stack），兼容旧单档存档，下拉一改立刻重排');
+ok(/var desired = Math\.floor\(cw \* stackExpose\('table'\)\);/.test(appSrc0) &&
+   /box\.closest\('#modalRecent'\)\) \? 'recent' : 'replay'/.test(appSrc0) &&
+   /stackExpose\(area\)/.test(appSrc0),
+  '各区重排读自己那一档：桌面 table / 手牌与看客 hand / 回顾 replay / 前轮 recent');
 ok(/function layoutTrickStacks\(\)/.test(appSrc0) && /function layoutRpStacks\(\)/.test(appSrc0) &&
    /layoutTrickStacks\(\);/.test(appSrc0) && /layoutRpStacks\(\);/.test(appSrc0),
   '牌桌出牌区 / 回顾每格出牌有按可用宽自动压小的叠放重排（layoutTrickStacks / layoutRpStacks）')
@@ -264,7 +274,7 @@ ok(/<small class="pev-full">/.test(appSrc0) && /<small class="pev-short">/.test(
 ok(/\.net-chip\.reconnect \{[^}]*cursor: pointer/.test(css),
   'chipRoom 可重连时带 .reconnect 光标样式');
 ok(/function layoutSpecHand\(face\)[\s\S]{0,1800}?Math\.ceil\(n \/ 2\)/.test(appSrc0) &&
-   /function layoutSpecHand\(face\)[\s\S]{0,1500}?var desired = Math\.max\(1, Math\.floor\(cw \* stackExpose\(\)\)\);/.test(appSrc0),
+   /function layoutSpecHand\(face\)[\s\S]{0,1500}?var desired = Math\.max\(1, Math\.floor\(cw \* stackExpose\('hand'\)\)\);/.test(appSrc0),
   '看客一家明牌：档位定步长（desired = 牌宽 × 露出比例），一行放不下才折两行（列数 = ceil(n/2)，最多两行）');
 ok(/function layoutSpecHand\(face\) \{[\s\S]{0,400}?face\.style\.gridTemplateColumns = '';[\s\S]{0,200}?var avail = face\.clientWidth;/.test(appSrc0),
   'layoutSpecHand 量可用宽前先清掉上次写入的列宽（转屏后不会被旧列宽钉住、缩不回来）');

@@ -75,7 +75,9 @@
     declareThinkMs: 15000,   // 每局「定主思考」阶段时长（可配置，0 = 跳过）
     recentTricks: 2,         // 「前几轮出牌」默认回看几轮（0 = 全部）
     fontSize: 'std',         // 字号档位：'std' 标准 | 'large' 大 | 'xl' 特大（适老，顶栏「Aa」切换）
-    stackLevel: 'medium',    // 叠放档位：'strong' 强（露 20%）| 'medium' 中（露 50%）| 'weak' 弱（露 80%）
+    // 叠放档位（设置 →「卡牌叠放」）：五个区域各自一档
+    // 'strong' 强（露 30%）| 'medium' 中（露 50%，默认）| 'weak' 弱（露 80%）| 'none' 不（露 100%，不遮挡）
+    stack: { table: 'medium', hand: 'medium', replay: 'medium', recent: 'medium', score: 'medium' },
     // 托管：on = 玩家1（座位0）；on2 = 玩家2（座位2，**只在双人同屏时用**）。
     // 策略 / 间隔全场共用（顶栏「设置」），只有开关按人分开。
     auto: { on: false, on2: false, intervalMs: 1200, strategy: 'follow' },
@@ -1061,12 +1063,20 @@
         if (typeof s.recentTricks === 'number') G.recentTricks = clampRecent(s.recentTricks);
         if (typeof s.declareThinkMs === 'number') G.declareThinkMs = clampThink(s.declareThinkMs);
         if (s.fontSize === 'large' || s.fontSize === 'xl') G.fontSize = s.fontSize;
-        if (s.stackLevel === 'strong' || s.stackLevel === 'medium' || s.stackLevel === 'weak') G.stackLevel = s.stackLevel;
+        if (s.stack && typeof s.stack === 'object') {
+          for (var sk = 0; sk < STACK_AREAS.length; sk++) {
+            var sv = s.stack[STACK_AREAS[sk]];
+            if (Object.prototype.hasOwnProperty.call(STACK_EXPOSE, sv)) G.stack[STACK_AREAS[sk]] = sv;
+          }
+        } else if (s.stackLevel && Object.prototype.hasOwnProperty.call(STACK_EXPOSE, s.stackLevel)) {
+          // 兼容上一版「单档」存档（stackLevel）→ 五个区域统一沿用
+          for (var sl = 0; sl < STACK_AREAS.length; sl++) G.stack[STACK_AREAS[sl]] = s.stackLevel;
+        }
       }
     } catch (e) {}
 
     applyFontTier(G.fontSize);   // 先把 body 的字号档位类挂上，后面的渲染才按新字号算
-    applyStackLevel(G.stackLevel); // 叠放档位 → body.stack-* 类（--stack-expose）+ 重排
+    applyStackLevel();           // 叠放档位 → body 上的 --stack-<区域> 变量 + 重排
 
     // 托管策略选项（唯一数据源：bots.js 的 AUTO_STRATEGIES）
     var sel = $('autoStrategy');
@@ -1112,7 +1122,7 @@
         trickDisplayMs: G.trickDisplayMs, partnerHuman: G.partnerHuman,
         autoIntervalMs: G.auto.intervalMs, autoStrategy: G.auto.strategy,
         recentTricks: G.recentTricks, declareThinkMs: G.declareThinkMs, fontSize: G.fontSize,
-        stackLevel: G.stackLevel
+        stack: G.stack
       }));
     } catch (e) {}
   }
@@ -1149,27 +1159,34 @@
     layoutStatusbar();      // 药丸字号也跟着字号档变 → 状态条是否要换缩减版要重算
   }
 
-  /* ---------------- 叠放三档（设置 →「叠放」） ----------------
-   * 每张牌露出的比例（露得越少 = 上层牌遮住下层牌越多）：
-   *   强 strong = 露 20% ｜ 中 medium = 露 50%（遮一半）｜ 弱 weak = 露 80%
-   * 作用于：牌桌出牌区 .trick-slot、手牌区（含四方看客明牌、双人同屏两手）、
-   *         回顾每轮 / 前几轮出牌（.trick-plays .rp-cards）、本局得分 / 回顾分牌明细（.sc-list）。
-   * CSS 侧读 body.stack-* 上的 --stack-expose；JS 侧读 stackExpose()（同一套比例）。
+  /* ---------------- 卡牌叠放四档（设置 →「卡牌叠放」） ----------------
+   * 每张牌露出的宽度占牌宽的比例（露得越少 = 上层牌遮住下层牌越多）：
+   *   强 strong = 露 30% ｜ 中 medium = 露 50%（遮一半，默认）｜ 弱 weak = 露 80% ｜ 不 none = 露 100%（不遮挡）
+   * 五个区域**各自一档**（G.stack）：table 桌面区域（.trick-slot）、
+   *   hand 手牌区域（手牌 + 四方看客明牌 + 双人同屏两手）、replay 回顾每轮、recent 前轮出牌
+   *   （两者共用 .trick-plays，按所在弹窗区分）、score 本局得分 / 回顾分牌明细（.sc-list）。
+   * CSS 侧读 body 行内样式上的 --stack-<区域>；JS 侧读 stackExpose(area)（同一套比例）。
    * 放不下时一律自动压小步长（layoutHand / layoutSpecHand / layoutTrickStacks / layoutRpStacks）。 */
-  var STACK_EXPOSE = { strong: 0.20, medium: 0.50, weak: 0.80 };
-  function stackExpose() {
-    return STACK_EXPOSE[G.stackLevel] || STACK_EXPOSE.medium;
+  var STACK_EXPOSE = { strong: 0.30, medium: 0.50, weak: 0.80, none: 1.00 };
+  var STACK_AREAS = ['table', 'hand', 'replay', 'recent', 'score'];
+  var STACK_AREA_NAME = { table: '桌面区域', hand: '手牌区域', replay: '回顾每轮', recent: '前轮出牌', score: '本局得分' };
+  var STACK_LEVEL_NAME = { strong: '强', medium: '中', weak: '弱', none: '不' };
+  function stackExpose(area) {
+    var lv = (G.stack && G.stack[area]) || 'medium';
+    return Object.prototype.hasOwnProperty.call(STACK_EXPOSE, lv) ? STACK_EXPOSE[lv] : STACK_EXPOSE.medium;
   }
-  function applyStackLevel(v) {
-    var lv = (v === 'strong' || v === 'weak') ? v : 'medium';
-    G.stackLevel = lv;
-    if (document.body && document.body.classList) {
-      document.body.classList.toggle('stack-strong', lv === 'strong');
-      document.body.classList.toggle('stack-medium', lv === 'medium');
-      document.body.classList.toggle('stack-weak', lv === 'weak');
+  function applyStackLevel() {
+    if (!G.stack || typeof G.stack !== 'object') G.stack = {};
+    for (var i = 0; i < STACK_AREAS.length; i++) {
+      var a = STACK_AREAS[i];
+      if (!Object.prototype.hasOwnProperty.call(STACK_EXPOSE, G.stack[a])) G.stack[a] = 'medium';
+      if (document.body && document.body.style) {
+        document.body.style.setProperty('--stack-' + a, String(stackExpose(a)));
+      }
+      var el = document.querySelector ? document.querySelector('[data-stack-area="' + a + '"]') : null;
+      if (el) el.value = G.stack[a];
     }
-    var el = $('stackLevel'); if (el) el.value = lv;
-    layoutHands();          // 手牌 / 看客明牌 / 牌桌出牌 / 回顾叠牌按新档位重算
+    layoutHands();          // 手牌 / 看客明牌 / 牌桌出牌 / 回顾叠牌按各区档位重算
   }
 
   /* ---------------- ① 手牌叠放：按档位定步长 ---------------- */
@@ -1226,7 +1243,7 @@
     /* 叠放档位直接定步长：desired = 牌宽 × 露出比例（强 20% / 中 50% / 弱 80%）；
        超出可用宽再自动压小到刚好放下 —— 任何时候都不横向溢出。
        仍是一行、不折行（一方的手牌永远只排一行）。 */
-    var step = Math.floor(cw * stackExpose());
+    var step = Math.floor(cw * stackExpose('hand'));
     var fit = Math.floor((avail - cw) / (n - 1));
     if (step > fit) step = fit;
     if (step > cw) step = cw;                        // 叠放态里不留缝（最多贴边）
@@ -1266,7 +1283,7 @@
     var cw = cards[0].getBoundingClientRect().width;
     if (!(cw > 0)) return;
 
-    var desired = Math.max(1, Math.floor(cw * stackExpose()));
+    var desired = Math.max(1, Math.floor(cw * stackExpose('hand')));
     var cols, step;
     var fit1 = n > 1 ? Math.floor((avail - cw) / (n - 1)) : cw;
     if (n <= 1 || fit1 >= desired) {                 // 一行就给得出 desired → 一行
@@ -1313,7 +1330,7 @@
       if (!(cw > 0)) { slot.style.removeProperty('--trick-step-x'); continue; }
       var side = slot.classList.contains('slot-left') || slot.classList.contains('slot-right');
       var cap = side ? Math.max(cw, (avail - 24) / 2) : avail;
-      var desired = Math.floor(cw * stackExpose());
+      var desired = Math.floor(cw * stackExpose('table'));
       var fit = Math.floor((cap - cw) / (n - 1));
       var step = Math.min(desired, fit);
       if (step > cw) step = cw;
@@ -1335,7 +1352,9 @@
       var cw = cards[0].getBoundingClientRect().width;
       var avail = box.clientWidth;
       if (!(cw > 0) || !(avail > 0)) continue;
-      var desired = Math.floor(cw * stackExpose());
+      // 回顾每轮 / 前轮出牌共用 .trick-plays，按所在弹窗分档（默认回顾）
+      var area = (box.closest && box.closest('#modalRecent')) ? 'recent' : 'replay';
+      var desired = Math.floor(cw * stackExpose(area));
       var fit = Math.floor((avail - cw) / (n - 1));
       var step = Math.min(desired, fit);
       if (step > cw) step = cw;
@@ -1591,13 +1610,16 @@
       toast('发牌牌风：' + info.name + ' · ' + info.desc + '（下一局生效）');
     });
 
-    // 叠放档位（强 / 中 / 弱）：立刻重排 + 记住
-    var stackEl = $('stackLevel');
-    if (stackEl) stackEl.addEventListener('change', function () {
-      applyStackLevel(stackEl.value);
-      persistSettings();
-      toast('卡牌叠放：' + (G.stackLevel === 'strong' ? '强（遮挡多）'
-        : G.stackLevel === 'weak' ? '弱（遮挡少）' : '中（遮挡一半）'));
+    // 卡牌叠放：五个区域（桌面 / 手牌 / 回顾每轮 / 前轮出牌 / 本局得分）各一档，一改立刻重排 + 记住
+    document.querySelectorAll('#modalSettings [data-stack-area]').forEach(function (el) {
+      el.addEventListener('change', function () {
+        var area = el.getAttribute('data-stack-area');
+        if (!G.stack) G.stack = {};
+        G.stack[area] = el.value;
+        applyStackLevel();
+        persistSettings();
+        toast('卡牌叠放 · ' + (STACK_AREA_NAME[area] || area) + '：' + (STACK_LEVEL_NAME[G.stack[area]] || '中'));
+      });
     });
 
     // 每轮展示时长（可配置）

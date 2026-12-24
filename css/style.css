@@ -32,9 +32,16 @@
   --trick-w: calc(var(--hand-card-w) * var(--trick-scale));
   --trick-h: calc(var(--hand-card-h) * var(--trick-scale));
   /* 叠放步长：同一方打出的多张牌互相压住（四家统一**左右叠放**），只露出左上角的点数/花色。
-     步长 = 牌宽 × 露出比例 --stack-expose（设置 →「叠放」三档：强 20% / 中 50% / 弱 80%，
-     见文末 body.stack-*；layoutTrickStacks() 放不下时会写 --trick-step-x 把步长压小）。 */
-  --stack-expose: 0.5;
+     步长 = 牌宽 × 露出比例。设置 →「卡牌叠放」五个区域各选一档：
+     强 30%（遮挡多）/ 中 50%（遮一半，默认）/ 弱 80%（遮挡少）/ 不 100%（不遮挡）。
+     --stack-table / --stack-hand / --stack-replay / --stack-recent / --stack-score 由
+     js/app.js 的 applyStackLevel() 写到 body 行内样式上（这里只是默认值）；
+     layoutTrickStacks() / layoutRpStacks() 放不下时会写行内 --trick-step-x / --rp-step-x 压小。 */
+  --stack-table: 0.5;
+  --stack-hand: 0.5;
+  --stack-replay: 0.5;
+  --stack-recent: 0.5;
+  --stack-score: 0.5;
   /* ---- 三栏布局的栏宽（左状态/记牌 · 右设置/回顾）----
    * 全站只在这里定义一次，.board 的三列、牌桌可用宽度都由它们推导，
    * 于是「两侧栏 + 间隙 + 内边距 + 牌桌」永远刚好填满视口，不会互相压盖。 */
@@ -259,7 +266,7 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .trick-slot { flex-direction: row; }
 .trick-slot .card + .card {
   /* 没写 --trick-step-x 时按档位（牌宽 × 露出比例）；layoutTrickStacks() 写的话用它的 px 值 */
-  margin-left: calc(var(--trick-step-x, calc(var(--trick-w) * var(--stack-expose))) - var(--trick-w));
+  margin-left: calc(var(--trick-step-x, calc(var(--trick-w) * var(--stack-table))) - var(--trick-w));
 }
 
 .trick-center-info {
@@ -597,12 +604,12 @@ body.pev-l3 .play-eval { display: none; }
 .sc-list {
   --sc-w: 27px;
   display: flex; flex-wrap: wrap; gap: 0; row-gap: 3px;
-  padding-right: calc(var(--sc-w) * (1 - var(--stack-expose)));
+  padding-right: calc(var(--sc-w) * (1 - var(--stack-score)));
 }
 .sc-list .card {
   width: var(--sc-w); height: 38px; padding: 2px; border-radius: 5px;
   align-items: center; justify-content: center;
-  margin-right: calc(var(--sc-w) * (var(--stack-expose) - 1));
+  margin-right: calc(var(--sc-w) * (var(--stack-score) - 1));
 }
 .sc-list .card .rank { font-size: 11px; line-height: 1.1; }
 .sc-list .card .suit { font-size: 12px; line-height: 1; margin-top: 1px; }
@@ -872,12 +879,15 @@ table.score-table th { color: var(--ink-soft); font-weight: 600; }
    一格里 8 张连对也不再折行 / 撑爆两列网格。底牌（.replay-kitty）的 .rp-cards 仍平铺。 */
 .trick-plays .rp-cards {
   --rp-card-w: 38px;
-  --rp-step-x: calc(var(--rp-card-w) * var(--stack-expose));
+  --rp-step-x: calc(var(--rp-card-w) * var(--stack-replay));
   gap: 0; flex-wrap: nowrap;
   /* 占满格子里剩下的宽 → layoutRpStacks() 量得到可用宽、放不下时自动压小步长 */
   flex: 1 1 0; min-width: 0;
 }
 .trick-plays .rp-cards .card + .card { margin-left: calc(var(--rp-step-x) - var(--rp-card-w)); }
+/* 「前几轮出牌」弹窗与「回顾」共用 .trick-plays，但叠放档位分开设：前轮出牌弹窗走 --stack-recent */
+#modalRecent .trick-plays .rp-cards { --rp-step-x: calc(var(--rp-card-w) * var(--stack-recent)); }
+#modalReplay .trick-plays .rp-cards { --rp-step-x: calc(var(--rp-card-w) * var(--stack-replay)); }
 .replay-kitty { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 10px; }
 
 /* ---------------- 前几轮出牌 ---------------- */
@@ -1565,14 +1575,6 @@ body.online-mode .dir-badge { cursor: default; }
 /* ---- 字号三档：标准 / 大 / 特大（顶栏「Aa」切换，localStorage 记住）----
  * 只做加法：在既有 px 字号上按选择器特异性再抬一档，**不改动基础样式表里的
  * 任何一条规则**，所以桌面版观感与 CSS 契约测试完全不受影响。 */
-/* ---- 叠放三档（设置 →「叠放」）----
- * 强 = 露 20%（遮挡最多）/ 中 = 露 50%（遮一半）/ 弱 = 露 80%（遮挡少）。
- * 只是把比例挂成一个变量 --stack-expose：牌桌出牌区 / 回顾每格 / 本局得分 的 CSS 步长直接用它，
- * 手牌 / 看客明牌 / 牌桌出牌 / 回顾叠牌 的步长由 JS（layoutHands 等）读同一个比例算。 */
-body.stack-strong { --stack-expose: 0.20; }
-body.stack-medium { --stack-expose: 0.50; }
-body.stack-weak   { --stack-expose: 0.80; }
-
 body.fs-large { font-size: 16px; }
 body.fs-large .btn, body.fs-large .chip, body.fs-large .ctl { font-size: 15px; }
 body.fs-large .actionbar, body.fs-large .actionbar .hint { font-size: 16px; }

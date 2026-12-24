@@ -339,16 +339,61 @@
             </select>
           </label>
           <div class="settings-tip">手牌固定分为 <b>常主组 → 花色主组 → 各花色辅牌组</b>；<b>用鼠标拖动手牌</b>即可调换组的先后，这里只决定<b>组内</b>牌的大小方向。</div>
+        </div>
+
+        <div class="settings-card">
+          <div class="score-title">卡牌叠放</div>
 
           <label class="ctl-row">
-            <span>叠放</span>
-            <select id="stackLevel" title="上层牌压住下层牌的程度：强 = 遮挡多（只露 20%）、中 = 遮挡一半（露 50%）、弱 = 遮挡少（露 80%）">
-              <option value="strong">强（遮挡多 · 露 20%）</option>
+            <span>桌面区域</span>
+            <select id="stackTable" class="stack-sel" data-stack-area="table" title="牌桌中央出牌区：同一方多张牌互相压住的程度">
+              <option value="strong">强（遮挡多 · 露 30%）</option>
               <option value="medium" selected>中（遮挡一半 · 露 50%）</option>
               <option value="weak">弱（遮挡少 · 露 80%）</option>
+              <option value="none">不（不遮挡 · 露 100%）</option>
             </select>
           </label>
-          <div class="settings-tip" id="stackLevelTip">作用于<b>牌桌出牌区、手牌区（含四方看客明牌、双人同屏两手）、回顾每轮 / 前几轮出牌、本局得分与回顾里的分牌明细</b>；放不下时自动压小步长，不会横向溢出。</div>
+
+          <label class="ctl-row">
+            <span>手牌区域</span>
+            <select id="stackHand" class="stack-sel" data-stack-area="hand" title="手牌 + 四方看客明牌 + 双人同屏两手">
+              <option value="strong">强（遮挡多 · 露 30%）</option>
+              <option value="medium" selected>中（遮挡一半 · 露 50%）</option>
+              <option value="weak">弱（遮挡少 · 露 80%）</option>
+              <option value="none">不（不遮挡 · 露 100%）</option>
+            </select>
+          </label>
+
+          <label class="ctl-row">
+            <span>回顾每轮</span>
+            <select id="stackReplay" class="stack-sel" data-stack-area="replay" title="「本局回顾」里每轮四家出的牌（含分牌明细的步长）">
+              <option value="strong">强（遮挡多 · 露 30%）</option>
+              <option value="medium" selected>中（遮挡一半 · 露 50%）</option>
+              <option value="weak">弱（遮挡少 · 露 80%）</option>
+              <option value="none">不（不遮挡 · 露 100%）</option>
+            </select>
+          </label>
+
+          <label class="ctl-row">
+            <span>前轮出牌</span>
+            <select id="stackRecent" class="stack-sel" data-stack-area="recent" title="「前几轮出牌」弹窗里每轮四家出的牌">
+              <option value="strong">强（遮挡多 · 露 30%）</option>
+              <option value="medium" selected>中（遮挡一半 · 露 50%）</option>
+              <option value="weak">弱（遮挡少 · 露 80%）</option>
+              <option value="none">不（不遮挡 · 露 100%）</option>
+            </select>
+          </label>
+
+          <label class="ctl-row">
+            <span>本局得分</span>
+            <select id="stackScore" class="stack-sel" data-stack-area="score" title="左栏「本局得分」与回顾里的分牌明细小牌">
+              <option value="strong">强（遮挡多 · 露 30%）</option>
+              <option value="medium" selected>中（遮挡一半 · 露 50%）</option>
+              <option value="weak">弱（遮挡少 · 露 80%）</option>
+              <option value="none">不（不遮挡 · 露 100%）</option>
+            </select>
+          </label>
+          <div class="settings-tip" id="stackLevelTip">每档 = 每张牌<b>露出的宽度占牌宽的比例</b>：<b>强 30% / 中 50%（默认）/ 弱 80% / 不 100%（不遮挡）</b>；每个区域可单独设置，放不下时自动压小步长，不会横向溢出。</div>
         </div>
 
         <div class="settings-card">
