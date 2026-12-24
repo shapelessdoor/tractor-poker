@@ -105,6 +105,14 @@ ok(/body\.fs-large \.sc-list \{ --sc-w: 38px; \}/.test(css) &&
    /body\.fs-large \.sc-list \.card \{ height: 52px; \}/.test(css) &&
    /body\.fs-xl \.sc-list \.card \{ height: 58px; \}/.test(css),
   '字号档位下分牌明细小牌 .sc-list 牌框放大（27×38 / 33×46 → 38×52 / 42×58）');
+/* 回顾弹窗里的分牌明细（.rs-body .sc-list）：牌框放大的同时**点数 / 花色字号也必须跟着放大** ——
+   它的固定字号（0,4,0）压得住 body.fs-large .card .rank（0,3,1），不显式补档位规则就会「框变大字没变」 */
+ok(/body\.fs-large \.rs-body \.sc-list \.card \.rank \{ font-size: 19px; \}/.test(css) &&
+   /body\.fs-large \.rs-body \.sc-list \.card \.suit \{ font-size: 23px; \}/.test(css) &&
+   /body\.fs-xl \.rs-body \.sc-list \.card \.rank \{ font-size: 22px; \}/.test(css) &&
+   /body\.fs-xl \.rs-body \.sc-list \.card \.suit \{ font-size: 26px; \}/.test(css) &&
+   /body\.fs-xl \.rs-body \.sc-list \.card\.joker \.rank \{ font-size: 15px; \}/.test(css),
+  '回顾分牌明细（.rs-body .sc-list）点数 / 花色字号跟着字号三档走（12/14 → 19/23 → 22/26），王牌单独封顶 15px 不撑破牌框');
 /* 回顾 / 前几轮出牌：每轮出牌改成叠牌形式（与牌桌出牌同一套读法，负 margin 互相压住） */
 ok(/\.trick-plays \.rp-cards \{[\s\S]*?--rp-step-x: calc\(var\(--rp-card-w\) \* var\(--stack-replay\)\);[\s\S]*?gap: 0; flex-wrap: nowrap;/.test(css) &&
    /\.trick-plays \.rp-cards \.card \+ \.card \{ margin-left: calc\(var\(--rp-step-x\) - var\(--rp-card-w\)\); \}/.test(css),
