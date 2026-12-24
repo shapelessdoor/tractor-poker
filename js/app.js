@@ -75,6 +75,7 @@
     declareThinkMs: 15000,   // 每局「定主思考」阶段时长（可配置，0 = 跳过）
     recentTricks: 2,         // 「前几轮出牌」默认回看几轮（0 = 全部）
     fontSize: 'std',         // 字号档位：'std' 标准 | 'large' 大 | 'xl' 特大（适老，顶栏「Aa」切换）
+    stackLevel: 'medium',    // 叠放档位：'strong' 强（露 20%）| 'medium' 中（露 50%）| 'weak' 弱（露 80%）
     // 托管：on = 玩家1（座位0）；on2 = 玩家2（座位2，**只在双人同屏时用**）。
     // 策略 / 间隔全场共用（顶栏「设置」），只有开关按人分开。
     auto: { on: false, on2: false, intervalMs: 1200, strategy: 'follow' },
@@ -1060,10 +1061,12 @@
         if (typeof s.recentTricks === 'number') G.recentTricks = clampRecent(s.recentTricks);
         if (typeof s.declareThinkMs === 'number') G.declareThinkMs = clampThink(s.declareThinkMs);
         if (s.fontSize === 'large' || s.fontSize === 'xl') G.fontSize = s.fontSize;
+        if (s.stackLevel === 'strong' || s.stackLevel === 'medium' || s.stackLevel === 'weak') G.stackLevel = s.stackLevel;
       }
     } catch (e) {}
 
     applyFontTier(G.fontSize);   // 先把 body 的字号档位类挂上，后面的渲染才按新字号算
+    applyStackLevel(G.stackLevel); // 叠放档位 → body.stack-* 类（--stack-expose）+ 重排
 
     // 托管策略选项（唯一数据源：bots.js 的 AUTO_STRATEGIES）
     var sel = $('autoStrategy');
@@ -1108,7 +1111,8 @@
         groupOrder2: G.groupOrder2, dealStyle: G.dealStyle,
         trickDisplayMs: G.trickDisplayMs, partnerHuman: G.partnerHuman,
         autoIntervalMs: G.auto.intervalMs, autoStrategy: G.auto.strategy,
-        recentTricks: G.recentTricks, declareThinkMs: G.declareThinkMs, fontSize: G.fontSize
+        recentTricks: G.recentTricks, declareThinkMs: G.declareThinkMs, fontSize: G.fontSize,
+        stackLevel: G.stackLevel
       }));
     } catch (e) {}
   }
@@ -1145,9 +1149,30 @@
     layoutStatusbar();      // 药丸字号也跟着字号档变 → 状态条是否要换缩减版要重算
   }
 
-  /* ---------------- ① 手牌叠放：自适应重叠量 ---------------- */
-  var HAND_FLAT_GAP = 4;           // 平铺时的牌间距，必须和 style.css 里 .hand 的 gap 一致
-  var SPEC_HAND_MIN_EXPOSE = 22;   // 看客明牌「一行」时每张至少露出 22px（约 = 点数 + 花色那一列）
+  /* ---------------- 叠放三档（设置 →「叠放」） ----------------
+   * 每张牌露出的比例（露得越少 = 上层牌遮住下层牌越多）：
+   *   强 strong = 露 20% ｜ 中 medium = 露 50%（遮一半）｜ 弱 weak = 露 80%
+   * 作用于：牌桌出牌区 .trick-slot、手牌区（含四方看客明牌、双人同屏两手）、
+   *         回顾每轮 / 前几轮出牌（.trick-plays .rp-cards）、本局得分 / 回顾分牌明细（.sc-list）。
+   * CSS 侧读 body.stack-* 上的 --stack-expose；JS 侧读 stackExpose()（同一套比例）。
+   * 放不下时一律自动压小步长（layoutHand / layoutSpecHand / layoutTrickStacks / layoutRpStacks）。 */
+  var STACK_EXPOSE = { strong: 0.20, medium: 0.50, weak: 0.80 };
+  function stackExpose() {
+    return STACK_EXPOSE[G.stackLevel] || STACK_EXPOSE.medium;
+  }
+  function applyStackLevel(v) {
+    var lv = (v === 'strong' || v === 'weak') ? v : 'medium';
+    G.stackLevel = lv;
+    if (document.body && document.body.classList) {
+      document.body.classList.toggle('stack-strong', lv === 'strong');
+      document.body.classList.toggle('stack-medium', lv === 'medium');
+      document.body.classList.toggle('stack-weak', lv === 'weak');
+    }
+    var el = $('stackLevel'); if (el) el.value = lv;
+    layoutHands();          // 手牌 / 看客明牌 / 牌桌出牌 / 回顾叠牌按新档位重算
+  }
+
+  /* ---------------- ① 手牌叠放：按档位定步长 ---------------- */
 
   function unstackHand(handEl, cards) {
     handEl.classList.remove('hand-stack');
@@ -1196,12 +1221,14 @@
     var cw = cards[0].getBoundingClientRect().width;
     if (!(cw > 0)) { unstackHand(handEl, cards); return; }
 
-    // 平铺（gap 4px）一行放得下 → 平铺（仍是一行、不折行）
-    if (n * cw + (n - 1) * HAND_FLAT_GAP <= avail) { unstackHand(handEl, cards); return; }
+    if (n <= 1) { unstackHand(handEl, cards); return; }   // 只有一张牌 → 不用叠
 
-    // 平铺放不下 → 仍是一行：步长 = (可用宽 − 牌宽) / (张数 − 1)
-    // （上面的牌多遮盖一部分下面的牌；遮挡比例完全跟着可用宽走）
-    var step = n > 1 ? Math.floor((avail - cw) / (n - 1)) : cw;
+    /* 叠放档位直接定步长：desired = 牌宽 × 露出比例（强 20% / 中 50% / 弱 80%）；
+       超出可用宽再自动压小到刚好放下 —— 任何时候都不横向溢出。
+       仍是一行、不折行（一方的手牌永远只排一行）。 */
+    var step = Math.floor(cw * stackExpose());
+    var fit = Math.floor((avail - cw) / (n - 1));
+    if (step > fit) step = fit;
     if (step > cw) step = cw;                        // 叠放态里不留缝（最多贴边）
     if (step < 1) step = 1;                          // 极窄兜底：不出现 0 / 负列宽
 
@@ -1218,9 +1245,10 @@
 
   /**
    * 看客面板里**一家**的明牌（.seat-hand-face）：同样叠放，**最多折成两行**。
-   *   · 先试一行：步长 = (可用宽 − 牌宽) / (张数 − 1)，≥ SPEC_HAND_MIN_EXPOSE 就一行；
-   *   · 一行太挤 → 折成两行（列数 = ceil(张数/2)，两行尽量等长），步长按两行重算；
-   *   · 最多两行，绝不继续往下折。
+   *   · 叠放档位直接定步长 desired = 牌宽 × 露出比例（强 20% / 中 50% / 弱 80%）；
+   *   · 一行就能给出 desired → 一行（列数 = 张数）；
+   *   · 一行不够宽（放不下 desired）→ 折两行（列数 = ceil(张数/2)），两行仍按 desired 排，
+   *     还是放不下再自动压小到刚好放下（最多两行，绝不折第三行）。
    * 列数 / 步长写进 grid-template-columns（列宽 = 步长，最后一列 = 牌宽）。
    */
   function layoutSpecHand(face) {
@@ -1238,15 +1266,18 @@
     var cw = cards[0].getBoundingClientRect().width;
     if (!(cw > 0)) return;
 
+    var desired = Math.max(1, Math.floor(cw * stackExpose()));
     var cols, step;
-    var oneStep = n > 1 ? Math.floor((avail - cw) / (n - 1)) : cw;
-    if (oneStep >= SPEC_HAND_MIN_EXPOSE) {           // 一行就够清楚 → 一行
-      cols = n; step = Math.min(cw, oneStep);
-    } else {                                         // 一行太挤 → 折两行（最多两行）
+    var fit1 = n > 1 ? Math.floor((avail - cw) / (n - 1)) : cw;
+    if (n <= 1 || fit1 >= desired) {                 // 一行就给得出 desired → 一行
+      cols = n; step = n > 1 ? desired : cw;
+    } else {                                         // 一行放不下 desired → 折两行（最多两行）
       cols = Math.ceil(n / 2);
-      step = cols > 1 ? Math.floor((avail - cw) / (cols - 1)) : cw;
-      step = Math.min(cw, Math.max(1, step));
+      var fit2 = cols > 1 ? Math.floor((avail - cw) / (cols - 1)) : cw;
+      step = Math.min(desired, fit2);
+      if (step < 1) step = 1;
     }
+    if (step > cw) step = cw;
     var tmpl = [];
     for (var k = 0; k < cols; k++) tmpl.push((k === cols - 1 ? cw : step) + 'px');
     face.style.gridTemplateColumns = tmpl.join(' ');
@@ -1262,6 +1293,55 @@
     layoutHand($('hand0'));
     layoutHand($('hand2'));
     layoutSpecHands();      // 看客的四家明牌也随视口重排（叠放，1~2 行）
+    layoutTrickStacks();    // 牌桌出牌区（.trick-slot）：档位步长 + 超出中央格自动压小
+    layoutRpStacks();       // 回顾 / 前几轮出牌每格出牌：同上
+  }
+
+  /* 牌桌出牌区（.trick-slot）：同一方多张牌按叠放档位排步长；每格再按可用宽自动压小 ——
+     「弱」档 8 张连对也不顶出中央格。左右两家各占一边 → 上限取半宽（留 24px 免得两家相碰），
+     上下两家可占满中央格。写的是行内 --trick-step-x（CSS 没写时按牌宽 × 露出比例兜底）。 */
+  function layoutTrickStacks() {
+    var area = $('trickArea'); if (!area) return;
+    var avail = area.clientWidth; if (!(avail > 0)) return;   // jsdom / 未布局
+    var slots = area.querySelectorAll ? area.querySelectorAll('.trick-slot') : [];
+    for (var i = 0; i < slots.length; i++) {
+      var slot = slots[i];
+      var cards = slot.querySelectorAll('.card');
+      var n = cards.length;
+      if (n < 2) { slot.style.removeProperty('--trick-step-x'); continue; }
+      var cw = cards[0].getBoundingClientRect().width;
+      if (!(cw > 0)) { slot.style.removeProperty('--trick-step-x'); continue; }
+      var side = slot.classList.contains('slot-left') || slot.classList.contains('slot-right');
+      var cap = side ? Math.max(cw, (avail - 24) / 2) : avail;
+      var desired = Math.floor(cw * stackExpose());
+      var fit = Math.floor((cap - cw) / (n - 1));
+      var step = Math.min(desired, fit);
+      if (step > cw) step = cw;
+      if (step < 1) step = 1;
+      slot.style.setProperty('--trick-step-x', step + 'px');
+    }
+  }
+
+  /* 回顾 / 前几轮出牌里每格出牌（.trick-plays .rp-cards）：按档位排步长，超出格子剩下的宽
+     自动压小（.rp-cards 设了 flex:1 1 0; min-width:0 才量得到可用宽；弹窗没开时量不到 → 跳过，
+     CSS 默认仍按档位比例排）。 */
+  function layoutRpStacks() {
+    var boxes = document.querySelectorAll ? document.querySelectorAll('.trick-plays .rp-cards') : [];
+    for (var i = 0; i < boxes.length; i++) {
+      var box = boxes[i];
+      var cards = box.querySelectorAll('.card');
+      var n = cards.length;
+      if (n < 2) { box.style.removeProperty('--rp-step-x'); continue; }
+      var cw = cards[0].getBoundingClientRect().width;
+      var avail = box.clientWidth;
+      if (!(cw > 0) || !(avail > 0)) continue;
+      var desired = Math.floor(cw * stackExpose());
+      var fit = Math.floor((avail - cw) / (n - 1));
+      var step = Math.min(desired, fit);
+      if (step > cw) step = cw;
+      if (step < 1) step = 1;
+      box.style.setProperty('--rp-step-x', step + 'px');
+    }
   }
 
   /* ---------------- ③ 全屏 ----------------
@@ -1469,7 +1549,7 @@
     // 记牌 / 前几轮出牌：右栏那两颗（#btnCounter / #chipRecent）已随右栏清空删除，
     // 状态条上的同名药丸是**唯一**入口，打开的仍是原来那两个弹窗。
     $('chipCounter').addEventListener('click', function () { buildCounter(); openModal('modalCounter'); });
-    $('chipRecentTop').addEventListener('click', function () { buildRecent(); openModal('modalRecent'); });
+    $('chipRecentTop').addEventListener('click', function () { buildRecent(); openModal('modalRecent'); layoutRpStacks(); });
     // 状态条「得分」药丸：点开与左栏「本局得分」同款的明细弹窗
     $('chipScore').addEventListener('click', function () { buildLiveScore(); openModal('modalLiveScore'); });
     // 状态条「房间」药丸：自动重连失败（或断线重连中）时点它 → 按原房间立刻重连
@@ -1509,6 +1589,15 @@
       var info = E.dealStyleInfo(G.dealStyle);
       if (G.online) { act({ type: 'settings', dealStyle: G.dealStyle }); return; }
       toast('发牌牌风：' + info.name + ' · ' + info.desc + '（下一局生效）');
+    });
+
+    // 叠放档位（强 / 中 / 弱）：立刻重排 + 记住
+    var stackEl = $('stackLevel');
+    if (stackEl) stackEl.addEventListener('change', function () {
+      applyStackLevel(stackEl.value);
+      persistSettings();
+      toast('卡牌叠放：' + (G.stackLevel === 'strong' ? '强（遮挡多）'
+        : G.stackLevel === 'weak' ? '弱（遮挡少）' : '中（遮挡一半）'));
     });
 
     // 每轮展示时长（可配置）
@@ -2636,6 +2725,7 @@
     if (!rec) return;
     buildReplay(rec);
     openModal('modalReplay');
+    layoutRpStacks();     // 弹窗显示后才有宽度：按每格可用宽压小叠牌步长
   }
 
   // 一轮出牌的展示块（回顾 / 前几轮出牌 共用）
@@ -2774,6 +2864,7 @@
         buildRecent();
       });
     });
+    layoutRpStacks();     // 弹窗已开（切轮数重画）→ 立刻按格子可用宽排步长
   }
 
   function showGameOver(winnerTeam, rec) {
@@ -3610,6 +3701,7 @@
     }
     $('trickInfo').innerHTML = info;
     $('centerMsg').textContent = G.centerMsg;
+    layoutTrickStacks();     // 出牌区刚换过牌 → 按叠放档位 / 中央格可用宽排步长
   }
 
   // ------------------------------------------------------------------
