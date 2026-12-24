@@ -301,26 +301,27 @@ ok(/inner = '<span class="rank">大王<\/span><span class="suit">★<\/span>'/.t
 /* 手牌区（手牌 / 双人同屏 / 看客明牌）的王牌字号：按**墨迹高度**与普通牌对齐 ——
    汉字 / 星形几乎占满字身框（≈0.96 / 0.74em），数字与花色符号只有 ≈0.71 / 0.60em，
    同 font-size 会比普通牌大一圈、行也对不齐。系数：王点数 = 档位 ×0.75、
-   ★ = 档位 ×0.8125（对齐 ♠♥♦♣ 四符号均值）；行高写普通牌行高（花色行位置不变），
-   position 微调墨迹顶 / 左缘（0.03em、0.21em、−0.03em 为实测回归值）；
-   手机档普通牌 13/15 → 王 9.75 / 12.1875（@media 内特异性 (0,4,0) 高于基础规则、
+   ★ = 档位 ×0.875（墨迹高先按 ♠♥♦♣ 四符号均值对齐 —— 但 ★ 是五角星、同高下墨迹
+   面积只有花色均值的 76%、显得偏小，再整体放大 7.7% 补到约 88%）；行高写普通牌行高（花色行位置不变），
+   position 微调（rank 0.03em、left −0.03em 不变；星 top 按档写死 px：手牌 3.1 / 看客 2.15 /\n   手机 2 / fs-large 2.3 / fs-xl 3.25 —— 行盒基线差随字号非线性，em 跟不住，逐档解析求解）；
+   手机档普通牌 13/15 → 王 9.75 / 13.125（@media 内特异性 (0,4,0) 高于基础规则、
    低于文末 body.fs-* 的 (0,5,1)，大 / 特大档不受影响）。 */
 ok(/\.hand \.card\.joker \.rank \{\s*font-size: 12px; line-height: 16px; white-space: nowrap;\s*position: relative; top: 0\.03em;\s*\}/.test(css) &&
-   /\.hand \.card\.joker \.suit \{\s*font-size: 16\.25px;\s*position: relative; top: 0\.21em; left: -0\.03em;\s*\}/.test(css) &&
+   /\.hand \.card\.joker \.suit \{\s*font-size: 17\.5px;\s*position: relative; top: 3\.1px; left: -0\.03em;\s*\}/.test(css) &&
    /body\.fs-large \.hand \.card\.joker \.rank \{ font-size: 14\.25px; line-height: 19px; \}/.test(css) &&
    /body\.fs-xl \.hand \.card\.joker \.rank \{ font-size: 16\.5px; line-height: 22px; \}/.test(css) &&
-   /body\.fs-large \.hand \.card\.joker \.suit \{ font-size: 18\.6875px; \}/.test(css) &&
-   /body\.fs-xl \.hand \.card\.joker \.suit \{ font-size: 21\.125px; \}/.test(css) &&
+   /body\.fs-large \.hand \.card\.joker \.suit \{ font-size: 20\.125px; top: 2\.3px; \}/.test(css) &&
+   /body\.fs-xl \.hand \.card\.joker \.suit \{ font-size: 22\.75px; top: 3\.25px; \}/.test(css) &&
    /\.seat-hand-face \.card\.joker \.rank \{\s*font-size: 10\.5px; line-height: 14px; white-space: nowrap;\s*position: relative; top: 0\.03em;\s*\}/.test(css) &&
-   /\.seat-hand-face \.card\.joker \.suit \{\s*font-size: 13\.8125px;\s*position: relative; top: 0\.21em; left: -0\.03em;\s*\}/.test(css) &&
+   /\.seat-hand-face \.card\.joker \.suit \{\s*font-size: 14\.875px;\s*position: relative; top: 2\.15px; left: -0\.03em;\s*\}/.test(css) &&
    /body\.fs-large \.seat-hand-face \.card\.joker \.rank \{ font-size: 14\.25px; line-height: 19px; \}/.test(css) &&
    /body\.fs-xl \.seat-hand-face \.card\.joker \.rank \{ font-size: 16\.5px; line-height: 22px; \}/.test(css) &&
-   /body\.fs-large \.seat-hand-face \.card\.joker \.suit \{ font-size: 18\.6875px; \}/.test(css) &&
-   /body\.fs-xl \.seat-hand-face \.card\.joker \.suit \{ font-size: 21\.125px; \}/.test(css) &&
+   /body\.fs-large \.seat-hand-face \.card\.joker \.suit \{ font-size: 20\.125px; top: 2\.3px; \}/.test(css) &&
+   /body\.fs-xl \.seat-hand-face \.card\.joker \.suit \{ font-size: 22\.75px; top: 3\.25px; \}/.test(css) &&
    /\.hand \.card\.joker \.rank \{ font-size: 9\.75px; line-height: 13px; \}/.test(css) &&
-   /\.hand \.card\.joker \.suit \{ font-size: 12\.1875px; \}/.test(css) &&
+   /\.hand \.card\.joker \.suit \{ font-size: 13\.125px; top: 2px; }/.test(css) &&
    !/\.hand\.hand-stack \.card\.joker/.test(css),
-  '手牌区王牌按墨迹高度对齐三档（王点数=档位×0.75、★=档位×0.8125、行高=普通牌行高、position 微调；手机档 9.75/12.1875），叠放态不写死字号');
+  '手牌区王牌按墨迹高度对齐三档（王点数=档位×0.75、★=档位×0.875（面积 76%→88%）、行高=普通牌行高、position 微调；手机档 9.75/13.125），叠放态不写死字号');
 ok(/\.lobby-wait \{/.test(css),
   '落座大厅兜底面板 .lobby-wait 有样式（不再是一句干等的「正在等待房间状态」）');
 ok(/\.lobby-wait \.modal-foot \{[^}]*justify-content: center/.test(css),

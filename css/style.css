@@ -375,19 +375,22 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
    量测口径：canvas actualBoundingBox 按 4× 字号量再 ÷4（Chrome 把它取整到整数，
    直接量有 ±1px 噪声）。三个系数：
      · 王点数 = 档位字号 × 0.75（墨迹高与普通点数相当：16/19/22 → 12/14.25/16.5）；
-     · ★ = 档位花色 × 0.8125（对齐 ♠♥♦♣ 四个符号墨迹高的均值：
-       20/23/26 → 16.25/18.69/21.13，单看某个符号残差 ≤1px）；
-     · 行高仍写普通牌的行高（花色行位置不变），position:top/left 再把墨迹顶、左缘
-       微调到与邻牌重合 —— 按 em 写、三档自动跟随；数值是实测回归值（rank 0.03em、
-       星 top 0.21em / left −0.03em：字体度量按整数取基线，随字号跳 ±1px，只能实测收敛）。
+     · ★ = 档位花色 × 0.875（墨迹高先按 ♠♥♦♣ 四符号均值对齐过 —— 但 ★ 是五角星、
+       字形比实心♥♠「空」，同高下墨迹面积只有花色均值的 76%、显得偏小，于是整体再放大
+       7.7% 补到约 88%：20/23/26 → 17.5/20.13/22.75，墨迹高与 ♥♦ 齐平、比 ♠♣ 高 1px）；
+     · 行高仍写普通牌的行高（花色行位置不变），position:top/left 再把星的墨迹盒对到
+       四花色均值盒上 —— 第 26 轮起星 top **按档写死 px**（手牌 3.1 / 看客 2.15 / 手机 2 /
+       fs-large 2.3 / fs-xl 3.25）：王牌行与普通行的行盒基线差随字号非线性跳动
+       （−3/−2/−3px），em 跟不住，逐档解析求解后取「均值盒居中 −0.25px」的平衡值；
+       rank 0.03em、left −0.03em 不变（仍是实测回归值）。
    nowrap 兜底：任何档位下两字都不折行（现在字号更小，牌面更放得下）。 */
 .hand .card.joker .rank {
   font-size: 12px; line-height: 16px; white-space: nowrap;
   position: relative; top: 0.03em;
 }
 .hand .card.joker .suit {
-  font-size: 16.25px;
-  position: relative; top: 0.21em; left: -0.03em;
+  font-size: 17.5px;
+  position: relative; top: 3.1px; left: -0.03em;
 }
 .hand .card:hover { transform: translateY(-6px); }
 .hand .card.selected { transform: translateY(-14px); box-shadow: 0 8px 18px rgba(37,99,235,0.4); border-color: var(--brand); outline: 2px solid var(--brand); }
@@ -1224,15 +1227,15 @@ body.spec-mode .hand-dock {
 .seat-hand-face .card .rank { font-size: 14px; }
 .seat-hand-face .card .suit { font-size: 17px; margin-top: 0; }
 /* 看客明牌里的王牌：同样按**墨迹高度对齐**该处普通牌（标准 14/17 → 王 10.5、星 13.81），
-   行高、位移算法与 .hand 里的王完全一致（见那里注释里的比值 0.75 / 0.8125）。
+   行高、位移思路与 .hand 里的王一致（比值 0.75 / 0.875；top 的 px 值按本处行盒单独求解 = 2.15）。
    原来走 body.fs-* .card.joker 的 15/28px 封顶，比普通牌的 19/23、22/26 大一圈。 */
 .seat-hand-face .card.joker .rank {
   font-size: 10.5px; line-height: 14px; white-space: nowrap;
   position: relative; top: 0.03em;
 }
 .seat-hand-face .card.joker .suit {
-  font-size: 13.8125px;
-  position: relative; top: 0.21em; left: -0.03em;
+  font-size: 14.875px;
+  position: relative; top: 2.15px; left: -0.03em;
 }
 .seat-hand-face .card .corner { display: none; }
 .seat-hand-face .card.is-trump::after { box-shadow: inset 0 0 0 1px var(--red); border-radius: 5px; }
@@ -1322,11 +1325,11 @@ body.online-mode .dir-badge { cursor: default; }
   #handRow0 .card, #handRow2 .card { width: 46px; height: 66px; }
   .card .rank { font-size: 13px; }
   .card .suit { font-size: 15px; }
-  /* 手机档普通牌 13/15 → 王牌同样按墨迹对齐：点数 13×0.75 = 9.75、星 15×0.8125 = 12.1875，
+  /* 手机档普通牌 13/15 → 王牌同样按墨迹对齐：点数 13×0.75 = 9.75、星 15×0.875 = 13.125，
      行高写普通牌行高（花色行位置不变）。特异性 (0,4,0) 高于基础规则、低于文末
      body.fs-* 档位规则（(0,5,1)，.fs-large 也算一个类），所以大 / 特大档不受影响。 */
   .hand .card.joker .rank { font-size: 9.75px; line-height: 13px; }
-  .hand .card.joker .suit { font-size: 12.1875px; }
+  .hand .card.joker .suit { font-size: 13.125px; top: 2px; }
   /* 手机上两侧名牌收窄到 90px（名字 + 徽章会自动折行）；
      字号 / 内边距再收一档 —— 名牌矮一点，中央出牌区才装得下 1× 手牌大小的牌 */
   .seat-info { max-width: 90px; font-size: 10px; padding: 2px 4px; gap: 3px; }
@@ -1574,7 +1577,7 @@ body.online-mode .dir-badge { cursor: default; }
 /* 叠放时右半张被下一张盖住 → 右下角那个重复点数的角标没有意义，藏掉省地方 */
 .hand.hand-stack .card .corner { display: none; }
 /* 叠放态不再把王牌字号单独压小（原为 10/15px，且压得三档字号全不生效）——
-   王牌按墨迹高度与普通牌对齐（点数 ×0.75、星 ×0.8125），规则见上面的 .hand .card.joker。
+   王牌按墨迹高度与普通牌对齐（点数 ×0.75、星 ×0.875），规则见上面的 .hand .card.joker。
    代价：窄露出条（手机步长 13px / 强档 17px / 特大档 29px）下「大王」两字
    （墨迹宽 = 2×字号）右侧会被下一张盖住一部分 —— 两字在 13px 宽的缝里物理上放不下，
    想要看全就把「设置 → 卡牌叠放 → 手牌区域」调到 弱 / 不。 */
@@ -1658,20 +1661,21 @@ body.fs-xl .center-msg, body.fs-xl .trick-center-info { font-size: 16.5px; }
 
 /* 王牌的「大王 / 小王」两个汉字比普通点数宽得多，字号档位一上去就会撑破**小牌面**，
    所以**小牌框里的王**（回顾 / 前几轮 / 底牌 .rp-cards、分牌明细 .sc-list 等）单独封顶 15px；
-   **手牌与看客明牌的王按墨迹对齐普通牌**（点数 ×0.75、星 ×0.8125 —— 汉字占满字身框，
+   **手牌与看客明牌的王按墨迹对齐普通牌**（点数 ×0.75、星 ×0.875 —— 汉字占满字身框，
    同 font-size 会比数字大一圈；三档 12/14.25/16.5 与 10.5/14.25/16.5，见上面 .hand 的注释）。 */
 body.fs-large .card.joker .rank, body.fs-xl .card.joker .rank { font-size: 15px; }
 body.fs-large .card.joker .suit, body.fs-xl .card.joker .suit { font-size: 28px; }
-/* 手牌 / 看客明牌的王：字号按墨迹对齐（点数 ×0.75、星 ×0.8125，见上面 .hand .card.joker 的注释），
-   行高写普通牌的行高（花色行位置不变）；墨迹顶/左位移 top/left 写在基础规则里按 em 走，这里只给字号+行高 */
+/* 手牌 / 看客明牌的王：字号按墨迹对齐（点数 ×0.75、星 ×0.875，见上面 .hand .card.joker 的注释），
+   行高写普通牌的行高（花色行位置不变）；星的 top 位移按档写死 px（行盒基线差随字号非线性，
+   em 跟不住）—— std 在基础规则，这里补 large/xl：行盒基线差两档相同（−2/−3px），故手牌与看客同值 */
 body.fs-large .hand .card.joker .rank { font-size: 14.25px; line-height: 19px; }
 body.fs-xl .hand .card.joker .rank { font-size: 16.5px; line-height: 22px; }
-body.fs-large .hand .card.joker .suit { font-size: 18.6875px; }
-body.fs-xl .hand .card.joker .suit { font-size: 21.125px; }
+body.fs-large .hand .card.joker .suit { font-size: 20.125px; top: 2.3px; }
+body.fs-xl .hand .card.joker .suit { font-size: 22.75px; top: 3.25px; }
 body.fs-large .seat-hand-face .card.joker .rank { font-size: 14.25px; line-height: 19px; }
 body.fs-xl .seat-hand-face .card.joker .rank { font-size: 16.5px; line-height: 22px; }
-body.fs-large .seat-hand-face .card.joker .suit { font-size: 18.6875px; }
-body.fs-xl .seat-hand-face .card.joker .suit { font-size: 21.125px; }
+body.fs-large .seat-hand-face .card.joker .suit { font-size: 20.125px; top: 2.3px; }
+body.fs-xl .seat-hand-face .card.joker .suit { font-size: 22.75px; top: 3.25px; }
 /* 字号档位下，**牌框也跟着放大一档**（牌桌出牌区 .trick-slot 除外 —— 那边宽高字号都由
    --trick-scale 自己算）。只放大原来装不下放大后字号的**小牌框**，能包住就行：
      · 回顾 / 前几轮出牌 / 底牌的小牌 .rp-cards：38×54 → 大 42×56 / 特大 42×60
