@@ -73,7 +73,11 @@ body {
   display: flex;
   flex-direction: column;
   height: 100dvh;
-  overflow: hidden;
+  /* 单屏装不下时的**唯一兜底 = 整页滚动**（320×568 特大字号、桌面双人 720p 等
+     物理放不下的场景）。装得下时内容恰好 = 100dvh，这条不会出滚动条；
+     手牌区 / 牌桌自身永不内滚 —— 只有左右两栏 .side-panel 可以滚。 */
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 button { font-family: inherit; cursor: pointer; border: none; background: none; }
@@ -324,15 +328,19 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 
 /* ---------------- Hand dock ---------------- */
 .hand-dock {
-  /* flex-shrink:1 + min-height:0 + 内部滚动：内容放不下时**手牌区自己让位 / 滚动**，
-     而不是把上面的牌桌 .board 压到比它还矮（旧版 flex:0 0 auto 会把牌桌挤扁，
-     看客模式 62vh 的手牌区甚至直接盖住牌桌下半截）。 */
-  flex: 0 1 auto; min-height: 0; overflow-y: auto;
+  /* 高度协同契约（README「table ↔ handDock 高度协同」）：
+     **手牌区永远 = 它的内容高，绝不内部滚动** —— 全站唯一允许纵向滚的只有
+     左右两栏 .side-panel。所以：
+     · flex:0 0 auto —— 空间不够时手牌区不被压扁（压扁 = 内部滚轮 / 按钮被裁），
+       让上面的 .board 去收缩吸收（.board 有 min-height:300 保底，收缩不到内容之下）；
+     · 不设 max-height —— 旧版 46vh 上限在调大字号 / 双人同屏时必然触发内滚；
+     · overflow:visible —— 万一某条路径给了行内矮高度，内容溢出页面交给
+       **整页滚动**（body overflow-y:auto 是唯一合法兜底），而不是在手牌区里滚。 */
+  flex: 0 0 auto;
   background: var(--surface); border-top: 1px solid var(--line);
   box-shadow: 0 -6px 24px rgba(17,24,39,0.05);
   padding: 6px 14px 8px;
   display: flex; flex-direction: column; gap: 4px;
-  max-height: 46vh;
 }
 .hand-dock > * { flex-shrink: 0; }
 .hand-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -1198,14 +1206,13 @@ body.spec-mode .hand-dock .hand-toolbar,
 body.spec-mode .hand-dock .play-eval { display: none; }
 body.spec-mode .actionbar { display: none; }
 /* 看客没有自己的手牌，手牌区整块让给「四家明牌 + 底牌」：
- * 放高到 62vh 并允许内部滚动 —— 牌放大之后四家明牌要占不少高度，
- * 旧版 46vh 会把最后几家的手牌直接裁掉。
+ * 高度 =四家明牌的自然内容高（**不设上限、不内部滚动** —— 与玩家模式同一条
+ * 「只有左右两栏可滚」契约；放不下由 .board 收缩 / 整页滚动兜底）。
  * 四周留白参照「四周」对齐：容器 padding 用 --board-pad、块与块之间用 --board-gap
  * （与 .board 的 padding / gap 同一套变量）—— 原来沿用 .hand-dock 的 6px 14px 8px
  * （手机竖屏更是 0 8px 8px，上沿几乎贴着边框），四家明牌块挤在容器边上、显得局促；
  * 看客模式下 .pev-bar 是空壳，gap 归零免得底部多出 4px 不对称。 */
 body.spec-mode .hand-dock {
-  max-height: 62vh; overflow-y: auto;
   padding: var(--board-pad);
   gap: 0;
 }
@@ -1308,14 +1315,18 @@ body.online-mode .dir-badge { cursor: default; }
     padding: 10px; overflow: visible;
     min-height: 0;                 /* 本档整页滚动，不再需要单屏壳的牌桌保底高 */
   }
-  .table-wrap { order: -1; overflow: visible; }
-  .table { height: 52vh; min-height: 280px; }
+  /* 牌桌吃掉本档的**全部剩余高度**：body 是 min-height:100dvh 的纵向弹性容器，
+     .board flex-grow 后内容（写死 52vh 的牌桌 + 隐藏后不占位的两栏）填不满时，
+     空档会落在牌桌与手牌区之间 —— 实测 768×1024 间隙 100px、820×1180 间隙 174px。
+     让 .table-wrap 参与伸展、.table 改 height:auto（min-height 保底不变），
+     剩余高度全部长进牌桌中央出牌格，两个区域永远严丝合缝。 */
+  .table-wrap { order: -1; overflow: visible; flex: 1 1 auto; }
+  .table { height: auto; min-height: max(52vh, 280px); }
   .side-panel { overflow: visible; }
   .side-left, .side-right {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(232px, 1fr));
     gap: 10px; align-items: start;
   }
-  .hand-dock { max-height: none; }
   /* 本档左右列名牌收窄到 150px → 中央出牌区更宽（768 时 304 → 418）：
      四家统一左右叠放后，左右两家各叠 8 张（连对）仍能在中央格里错开、不与上下两家相压 */
   .seat-info { max-width: 150px; }
@@ -1328,8 +1339,7 @@ body.online-mode .dir-badge { cursor: default; }
     --card-w: 44px; --card-h: 63px;
     --hand-card-w: 46px; --hand-card-h: 66px;
   }
-  .table { height: 52vh; min-height: 260px; }
-  .hand-dock { max-height: none; }
+  .table { height: auto; min-height: max(52vh, 260px); }
   #handRow0 .card, #handRow2 .card { width: 46px; height: 66px; }
   .card .rank { font-size: 13px; }
   .card .suit { font-size: 15px; }
@@ -1385,12 +1395,14 @@ body.online-mode .dir-badge { cursor: default; }
  * 手机 / 触屏适配（≤760px）——「适老」单屏应用壳
  *
  * 结构一个字不改，只重新分配空间：
- *   顶栏（固定） → 状态条（固定） → 内容区 .board（**只有它滚**：牌桌 + 两侧卡片）
- *                → 手牌区 .hand-dock（固定在底部，内部可滚，操作栏 sticky 常驻）
+ *   顶栏 → 状态条 → 内容区 .board（牌桌 + 两侧卡片，自身不滚）
+ *                → 手牌区 .hand-dock（贴底、**永不内滚**，操作栏 sticky 常驻）
  *
- * 与上面③（≤1200px 上下堆叠）的关系：③已经把三栏改成纵向堆叠，这里只是
- * 把「整页滚」换成「中间滚、上下固定」—— 手机上**手牌和出牌按钮必须永远
- * 在拇指够得到的地方**，绝不能滚着滚着就没影了。
+ * 与上面③（≤1200px 上下堆叠）的关系：③已经把三栏改成纵向堆叠，这里再按可视高
+ * 把牌桌 / 手牌区精确分掉 —— 手机上**手牌和出牌按钮必须永远在拇指够得到的地方**，
+ * 绝不能在手牌区里滚着滚着就没影了。物理上一屏装不下时（320×568 特大字号、
+ * 双人同屏）按「高度协同」契约交给**整页滚动**兜底（body overflow-y:auto），
+ * 全站唯一允许纵向内滚的仍是左右两栏 .side-panel。
  *
  * 另外两件适老的事：
  *   · 手牌叠放（.hand-stack，由 js/app.js 的 layoutHands() 算好列数与步长）；
@@ -1445,6 +1457,16 @@ body.online-mode .dir-badge { cursor: default; }
   /* 320~350px：「双升扑克」四个字会把顶栏挤成两行（55→83px，牌桌白少 28px）。
      标题是纯装饰，让位给「设置」这颗功能按钮 —— 只藏文字，保留 🃏 logo。 */
   .brand .title { display: none; }
+
+  /* ---- 极小屏「压缩内容硬塞一屏」（README 高度协同）----
+     320×568 的高度预算：568 − 顶栏 55 − 状态条 74 = 439，牌桌保底 240 + 内边距 16
+     之后手牌区只剩 ~183px，而手牌区自然内容高 ~230（工具栏 2 行 + 手牌 + 操作栏）。
+     藏掉**信息行**（.my-info：内容在牌桌「我」的名牌与状态条得分药丸里都有）
+     与低频的**重置分组**按钮后，工具栏由 2 行收成 1 行（约 −40px），
+     单人才塞得下；托管按钮与分组提示同排、不占额外高度，原地保留。
+     双人同屏 / 物理上仍装不下的组合交给整页滚动兜底（body overflow-y:auto）。 */
+  .hand-toolbar .my-info { display: none; }
+  #btnSortHand, #btnSortHand2 { display: none; }
 }
 
 /* ---- 状态条：稍微加高 ----
@@ -1456,22 +1478,29 @@ body.online-mode .dir-badge { cursor: default; }
   .chip { font-size: 13px; padding: 7px 11px; }
 }
 
-/* ---- 单屏应用壳：只有中间的 .board 滚 ---- */
+/* ---- 单屏应用壳：手牌区 / 牌桌都不滚，装不下整页滚 ---- */
 @media (max-width: 760px) and (min-height: 500px) {
-  body { height: 100dvh; overflow: hidden; }
+  /* overflow-y:auto =兜底阀：本档内容恰好一屏时不出滚动条，物理放不下时整页滚
+     （顶栏 / 状态条随页走，与堆叠档③一致），手牌区 / 牌桌自身永不内滚。 */
+  body { height: 100dvh; overflow-y: auto; overflow-x: hidden; }
   .board {
     /* 牌桌保底高：296 = 牌桌 280（含牌桌上下 padding 16）+ 上下 padding 16。
-       手牌区 flex-shrink:1 → 放不下时自己缩 / 内部滚，绝不把牌桌压扁或盖住它。 */
-    flex: 1 1 auto; min-height: 296px;
-    overflow-y: auto; -webkit-overflow-scrolling: touch;
+       flex-shrink:0 → 空间不够时牌桌不被压扁裁切（压扁 = 名牌 / 出牌被切），
+       多出来的高度差交给整页滚动兜底。 */
+    flex: 1 0 auto; min-height: 296px;
+    overflow: hidden;
+    -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
   }
-  .hand-dock { max-height: 58vh; overflow-y: auto; padding: 0 8px 8px; }
-  /* .hand-dock 是 flex 纵向容器又带 max-height → 内容一超高，flexbox 默认会
-     把子项**压扁**而不是让容器滚动：操作栏被压到 min-height:42px，可它的内容
-     有 85px，于是「推荐出牌 / 清空 / 出牌」整排被挤到盒子外面、顶到屏幕底下
-     被裁掉；更糟的是点这颗按钮时浏览器会把它滚进视野，连带把手牌区滚走、
-     手牌第一行被切。关掉收缩 → 内容保持原尺寸，交给 overflow-y 滚动。 */
+  /* 不设 max-height / overflow —— 手牌区永远 = 内容高（基础规则 flex:0 0 auto 同源），
+     旧版 58vh 上限在字号调大 / 双人同屏时必然冒出内部滚轮。 */
+  .hand-dock { padding: 0 8px 8px; }
+  /* .hand-dock 是 flex 纵向容器 → 内容一超高，flexbox 默认会把子项**压扁**而不是
+     让容器滚动：操作栏被压到 min-height:42px，可它的内容有 85px，于是「推荐出牌 /
+     清空 / 出牌」整排被挤到盒子外面、顶到屏幕底下被裁掉；更糟的是点这颗按钮时
+     浏览器会把它滚进视野，连带把手牌区滚走、手牌第一行被切。
+     关掉收缩（基础规则 flex:0 0 auto + 这里的 > * { flex-shrink:0 }）→ 内容保持
+     原尺寸，装不下交给整页滚动。 */
   .hand-dock > * { flex-shrink: 0; }
   /* 分组提示是**随牌变长的**（"成对 4 · 拖拉机 1（最长 2 连对）" 有 230px 宽）。
      .grp-hint 带 white-space:nowrap → 它的最小宽度 = 整句宽度，而 .hand-tools 是
@@ -1505,12 +1534,11 @@ body.online-mode .dir-badge { cursor: default; }
 }
 
 /* ---- 矮屏（≤700px 高：360×640、320×568 这类老机器）----
- * 这种高度下「顶栏 + 状态条 + 牌桌 + 手牌区」本来就挤不下。
- * 现在牌桌由 .board 的 min-height:320 兜底（手牌区 flex-shrink:1 自己让位 / 内部滚），
- * 手牌区上限仍是老预算的像素式：calc(100dvh − 307px)（307 = 顶栏 55 + 状态条 74 +
- * 牌桌 178 含 padding 20，保持旧屏高预算不变）；状态条药丸缩一号，能少折一行是一行。 */
+ * 这种高度下「顶栏 + 状态条 + 牌桌 + 手牌区」本来就挤：牌桌压到保底
+ * （layoutMobilePortrait 的 PORTRAIT_MIN_TABLE，≤360 再让一档）、状态条药丸
+ * 缩一号能少折一行是一行；手牌区不再设像素上限 —— 高度协同统一走
+ * 「手牌区 = 内容高、装不下整页滚」这一条契约（见基础规则 .hand-dock 注释）。 */
 @media (max-width: 760px) and (min-height: 500px) and (max-height: 700px) {
-  .hand-dock { max-height: calc(100dvh - 307px); }
   .statusbar { padding: 5px 8px; gap: 5px; }
   .chip { font-size: 12px; padding: 5px 9px; }
 }
@@ -1521,21 +1549,24 @@ body.online-mode .dir-badge { cursor: default; }
 /* ---- 手机竖屏（≤760 宽且高 ≥ 宽）—— 只留牌桌 + 手牌区 ----
  * 竖屏时左右两栏（当前定主 / 本局得分、本房人员 / 欢迎来玩）**整块不显示**；
  * 牌桌与手牌区的高度由 js 的 layoutMobilePortrait() 按可视高度精确分配：
- *   牌桌保底 280（1× 出牌不遮挡），剩下的都给手牌区 ——
- *   放得下就整块露出不滚，放不下才在 handDock 内部纵向滚动；
- * 整个屏幕（顶栏 + 状态条 + 牌桌 + 手牌区）= 一屏，不需要整页垂直滚动。
+ *   手牌区永远拿满它的内容高（绝不内部滚动），牌桌拿剩余空间、压到保底
+ *   （PORTRAIT_MIN_TABLE，≤360 极小屏再让一档）为止；连保底都凑不够的
+ *   物理装不下场景交给**整页滚动**兜底（body overflow-y:auto）。
+ * 整个屏幕（顶栏 + 状态条 + 牌桌 + 手牌区）= 一屏，正常情况零滚动。
  * 横屏（orientation: landscape）不套这组规则：布局回到 ③ / ≤760 档；
  * 但**横屏宽度 ≤1000 时左右栏仍由下面的「低宽档」藏掉**（只藏栏，不做单屏壳）。 */
 @media (max-width: 760px) and (orientation: portrait) {
   .side-panel, .side-left, .side-right { display: none; }
-  body { height: 100dvh; overflow: hidden; }
+  body { height: 100dvh; overflow-y: auto; overflow-x: hidden; }
   .board {
-    flex: 1 1 auto; min-height: 0;
+    /* flex-shrink:0 —— 牌桌保底不可被压扁裁切；高度差（物理装不下时）交整页滚 */
+    flex: 1 0 auto; min-height: 0;
     overflow: hidden;
   }
   .table-wrap { flex: 0 0 auto; height: 100%; }
   .table { height: 100%; min-height: 140px; }
-  .hand-dock { max-height: none; overflow-y: auto; padding: 0 8px 8px; }
+  /* 不设 max-height / overflow —— 手牌区 = 内容高，永不内滚（基础规则同源） */
+  .hand-dock { padding: 0 8px 8px; }
   .hand-dock > * { flex-shrink: 0; }
   .pev-bar { position: sticky; bottom: 0; z-index: 50; }
 }

@@ -3087,14 +3087,16 @@
 
   /* ---------------- ④ 手机竖屏：牌桌 + 手牌区 精确铺满一屏 ----------------
    * 竖屏（≤760 宽且高 ≥ 宽）时：左右两栏整块隐藏（CSS），这里按
-   * 「可视高 − 顶栏 − 状态条」把剩余高度分给牌桌和手牌区：
-   *   · 牌桌保底 PORTRAIT_MIN_TABLE = 280（四个名牌 + 1× 出牌不遮挡）；
-   *   · 手牌区最多给到它的自然内容高度 —— 放得下就整块露出、不用内部纵向滚；
-   *   · 放不下时手牌区先让位 / 内部滚动，牌桌仍守住保底高；
+   * 「可视高 − 顶栏 − 状态条」把剩余高度分给牌桌和手牌区（README「高度协同」）：
+   *   · 手牌区**永远拿满它的内容高** —— 绝不内部滚动（全站只有左右两栏可滚）；
+   *   · 牌桌拿剩余空间，压到保底 PORTRAIT_MIN_TABLE（≤360 极小屏再让一档）为止；
+   *   · 连保底都凑不够（320×568 特大字号 / 双人同屏等物理装不下）→ 两块各按
+   *     内容 / 保底摆，多出的高度交给**整页滚动**兜底（body overflow-y:auto）；
    *   · 每次重排后按手牌区最新宽度再叠放一次手牌 → 永不横向滚动。
    * 横屏 / 非手机 → 清掉行内高度，回到原 CSS 布局（③ / ≤760 档）。
    * 每次 render / resize / 转屏 / 字号切换 / 状态条换行后都会重算。 */
-  var PORTRAIT_MIN_TABLE = 280;
+  var PORTRAIT_MIN_TABLE = 260;        // 与 css @media(max-width:760) 的 .table min-height 260 同源
+  var PORTRAIT_MIN_TABLE_TINY = 240;   // ≤360 极小屏再让 20px（配合工具栏压缩，见 style.css）
 
   function layoutMobilePortrait() {
     var w = window.innerWidth || 0, h = window.innerHeight || 0;
@@ -3104,13 +3106,16 @@
     if (!on) {
       if (board) { board.style.height = ''; board.style.minHeight = ''; }
       if (dock) { dock.style.height = ''; dock.style.maxHeight = ''; }
-      layoutHands();          // 清掉行内高度后手牌区宽度可能变（滚动条消失）
+      layoutHands();          // 清掉行内高度后手牌区宽度可能变
       return;
     }
     if (!board || !dock || !(h > 0)) return;
     var tb = document.querySelector('.topbar');
     var sb = $('statusbar');
-    var avail = h - (tb ? tb.offsetHeight : 0) - (sb ? sb.offsetHeight : 0);
+    /* 量高用 getBoundingClientRect（浮点）而不是 offsetHeight（取整）：
+       各段浮点高度相加正好 = 视口高，不会因取整多出 1px 的整页滚动条。 */
+    var avail = h - (tb ? tb.getBoundingClientRect().height : 0)
+                  - (sb ? sb.getBoundingClientRect().height : 0);
     if (!(avail > 0)) return;
     var cs = window.getComputedStyle ? window.getComputedStyle(board) : null;
     var padV = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 0;
@@ -3120,18 +3125,43 @@
     dock.style.maxHeight = '';
     board.style.height = '';
     board.style.minHeight = '';
-    // scrollHeight = 内容 + padding；再加边框（offsetHeight − clientHeight）才是「整块露出不滚」要的高度
+    // scrollHeight = 内容 + padding；再加边框（offsetHeight − clientHeight）才是整块露出要的高度
     var dockContent = dock.scrollHeight + Math.max(0, dock.offsetHeight - dock.clientHeight);
+    var floor = w <= 360 ? PORTRAIT_MIN_TABLE_TINY : PORTRAIT_MIN_TABLE;
 
-    var maxDock = avail - padV - PORTRAIT_MIN_TABLE;
-    var dockH = maxDock > 0 ? Math.min(dockContent, maxDock) : 0;
-    if (dockH < 0) dockH = 0;
+    // 手牌区 = 内容高（**不夹断** → 永不内滚）；牌桌 = 剩余空间，最矮 padV + floor。
+    // 凑不够时 board 停在保底、dock 拿满内容 → 总高 > 视口，由整页滚动兜底。
+    var dockH = Math.max(0, dockContent);
+    var boardH = Math.max(padV + floor, avail - dockH);
     dock.style.height = dockH + 'px';
-    dock.style.maxHeight = dockH + 'px';
-    board.style.height = (avail - dockH) + 'px';
+    board.style.height = boardH + 'px';
     board.style.minHeight = '0';
-    // 手牌区高度定了（可能出现纵向滚动条 → 可用宽变窄）→ 手牌按最新宽度再叠放一次
+    // 手牌区高度定了 → 手牌按最新宽度再叠放一次（没有滚动条吃宽度，一遍就收敛）
     layoutHands();
+  }
+
+  /* 单屏预算：手牌区（含出牌评估）在一屏里最多能占多高 —— pevFits() 靠它定级
+     （放不下就降一级，而不是先给手牌区夹断高度让它内部滚）：
+     · 竖屏单屏壳（≤760 且高 ≥ 宽）：可视高 − 顶栏 − 状态条 − 牌桌内边距 − 牌桌保底；
+     · 桌面单屏（>1200 宽且 >700 高）：可视高 − 顶栏 − 状态条 − .board 保底 300；
+     · 堆叠档③（窄 / 矮屏，整页滚动是该档设计）与量不到时（jsdom / 不可见）：
+       不设限（Infinity）—— 与「量出来全是 0 就判放得下」同一条兜底。 */
+  function dockBudget() {
+    var w = window.innerWidth || 0, h = window.innerHeight || 0;
+    if (!(w > 0) || !(h > 0)) return Infinity;
+    var tb = document.querySelector('.topbar'), sb = $('statusbar');
+    var avail = h - (tb ? tb.getBoundingClientRect().height : 0)
+                  - (sb ? sb.getBoundingClientRect().height : 0);
+    if (!(avail > 0)) return Infinity;
+    if (w <= 760 && h >= w) {
+      var board = document.querySelector('.board');
+      var cs = board && window.getComputedStyle ? window.getComputedStyle(board) : null;
+      var padV = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 0;
+      var floor = w <= 360 ? PORTRAIT_MIN_TABLE_TINY : PORTRAIT_MIN_TABLE;
+      return Math.max(0, avail - padV - floor);
+    }
+    if (w > 1200 && h > 700) return Math.max(0, avail - 300);   // .board min-height:300（含内边距）
+    return Infinity;
   }
 
   /* ---------------- ⑤ 出牌评估 + 操作栏：三级缩减 ----------------
@@ -3183,7 +3213,7 @@
     return w > 0 && w <= 760;
   }
 
-  // 当前等级下，出牌评估 + 操作栏能不能「完整显示」：不横滚、不折行、手牌区不纵滚
+  // 当前等级下，出牌评估 + 操作栏能不能「完整显示」：不横滚、不折行、不超一屏预算
   function pevFits() {
     var dock = $('handDock'), pev = $('playEval'), bar = $('actionbar');
     if (!dock || !pev || !bar || pev.hidden) return true;
@@ -3193,7 +3223,11 @@
     // list.scrollWidth 316 > clientWidth 93，却因 dock 没被撑宽而误判为放得下）。
     var list = pev.querySelector('.pev-list');
     if (list && list.scrollWidth > list.clientWidth + 1) return false;
-    if (dock.scrollHeight > dock.clientHeight + 1) return false;   // 纵向溢出：得靠手牌区内部滚动才看得到
+    /* 纵向：内容超过**一屏预算**（dockBudget）就得降级 —— 以前是拿
+       dock.scrollHeight > dock.clientHeight 判（clientHeight 被 max-height /
+       flex 收缩夹断过），但手牌区现在永不夹断、永不内滚，预算才是「一屏装不装得下」
+       的真实判据；堆叠档③预算 = Infinity，这条自动放行（该档整页滚动是设计）。 */
+    if (dock.scrollHeight > dockBudget() + 1) return false;
     if (G.pevLevel >= 1 && rowWraps(bar)) return false;           // 并成一行后操作栏还折行
     return true;
   }
@@ -3201,8 +3235,10 @@
   function layoutPevBar() {
     var pev = $('playEval');
     var narrow = pevNarrow();
-    /* 这一回合没在显示 → PC 回到完整版；移动端**仍停在第 2 级**（操作栏同样只许缩减版） */
-    if (!pev || pev.hidden) { setPevLevel(narrow ? 2 : 0); return; }
+    /* 这一回合没在显示 → PC 回到完整版；移动端**仍停在第 2 级**（操作栏同样只许缩减版）。
+       再补一遍 layoutMobilePortrait：pev 显隐可能刚变过（内容高度跟着变），
+       不重算的话牌桌 / 手牌区还停在上一次的高度 → 两区之间出空档。 */
+    if (!pev || pev.hidden) { setPevLevel(narrow ? 2 : 0); layoutMobilePortrait(); return; }
     /* 量测期间先把过渡动画关掉：`.btn` 上挂着 `transition: all .15s`，等级一变
        字号 / 内边距就要花 150ms 渐变，而我们**紧接着就量** → 量到的全是中间值
        （实测第 2 级按钮稳态宽 144px，刚切过去那一下量到 240px）。判据忽宽忽窄，
@@ -4165,6 +4201,7 @@
     setStatusCompact: function (v) { G.sbCompact = !!v; applyStatusChips(); },
     layoutStatusbar: layoutStatusbar,
     layoutMobilePortrait: layoutMobilePortrait,
+    dockBudget: dockBudget,
     // 出牌评估 / 操作栏三级缩减：强制定级 + 实测量（测试 / 调试用；正常由 layoutPevBar 自动定）
     setPevLevel: setPevLevel,
     layoutPevBar: layoutPevBar,

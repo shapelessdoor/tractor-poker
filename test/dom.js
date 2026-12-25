@@ -145,15 +145,29 @@ ok(/@media \(max-width: 760px\)[\s\S]*?\.seat-info \{[^}]*max-width: 90px/.test(
   '手机上名牌收窄到 90px');
 ok(!/\.card-back|\.seat-hand-back/.test(css),
   '牌桌不再画「手牌牌背」：.card-back / .seat-hand-back 样式已移除');
-ok(/\.hand-dock \{[\s\S]*?flex: 0 1 auto; min-height: 0; overflow-y: auto;/.test(css) &&
-   /\.board \{[\s\S]*?flex: 1 1 auto; min-height: 300px;/.test(css),
-  '手牌区会让位（flex-shrink:1 + 内部滚动），牌桌有保底高度 → 桌面区不被手牌区盖住');
+/* 手牌区 / 牌桌 高度协同（README「table ↔ handDock 高度协同」）：
+   手牌区永远 = 内容高、全档不设 max-height（flex:0 0 auto 不收缩），
+   牌桌保底收缩吸收；装不下时整页滚动兜底 —— 唯一允许纵向内滚的只有左右两栏 */
+const cssNC = css.replace(/\/\*[\s\S]*?\*\//g, '');   // 去注释再断言（注释里会提到旧值）
+ok(/\.hand-dock \{[\s\S]*?flex: 0 0 auto;/.test(cssNC) &&
+   !/\.hand-dock \{[^}]*max-height:/.test(cssNC) &&
+   /\.board \{[\s\S]*?flex: 1 1 auto; min-height: 300px;/.test(cssNC),
+  '高度协同：手牌区 flex:0 0 auto 不收缩、全档无 max-height（永不内滚），牌桌保底 300 收缩吸收');
+ok(/body \{[\s\S]{0,160}?overflow-y: auto;\s*overflow-x: hidden;/.test(cssNC),
+  '装不下的唯一兜底 = 整页滚动（基础 body overflow-y:auto；装得下时不出滚动条）');
+ok(/\.table-wrap \{ order: -1; overflow: visible; flex: 1 1 auto; \}/.test(cssNC) &&
+   /\.table \{ height: auto; min-height: max\(52vh, 280px\); \}/.test(cssNC) &&
+   /\.table \{ height: auto; min-height: max\(52vh, 260px\); \}/.test(cssNC),
+  '③ / ≤760 档牌桌吃掉全部剩余高度（.table-wrap flex-grow + .table height:auto）→ 两区之间无空档');
+ok(/@media \(max-width: 360px\)[\s\S]*?\.hand-toolbar \.my-info \{ display: none; \}/.test(cssNC) &&
+   /#btnSortHand, #btnSortHand2 \{ display: none; \}/.test(cssNC),
+  '极小屏「压缩内容硬塞一屏」：≤360 藏信息行与重置分组（手牌工具栏 2 行收 1 行）');
 ok(/\.trick-plays \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/.test(css),
   '回顾里每轮出牌改成「两行 × 每行两家」的两列网格');
 ok(/\.seat-hand-face \{[^}]*max-width: none/.test(css),
   '看客明牌整行铺开（去掉旧的 190px 限宽）');
-ok(/body\.spec-mode \.hand-dock \{[^}]*62vh/.test(css),
-  '看客手牌区放高到 62vh 并可内部滚动');
+ok(!/body\.spec-mode \.hand-dock \{[^}]*(max-height|overflow)/.test(cssNC),
+  '看客手牌区 = 四家明牌自然内容高（62vh 上限与内部滚动已移除，同「只有侧栏可滚」契约）');
 ok(/body\.spec-mode \.hand-dock \{[\s\S]{0,200}?padding: var\(--board-pad\);[\s\S]{0,40}?gap: 0;/.test(css) &&
    /#specHands \{[^}]*gap: var\(--board-gap\);/.test(css),
   '看客模式四周留白 / 块间距与 .board 同源（.hand-dock padding = --board-pad、#specHands gap = --board-gap）：不再贴着容器边');
@@ -214,9 +228,10 @@ ok(/\.seat-hand-face \{[\s\S]*?display: grid;[\s\S]*?column-gap: 0;/.test(css) &
   '看客明牌改成叠放网格（不再 flex-wrap 折行）');
 /* 手机竖屏（orientation: portrait）：隐藏左右两栏 + 单屏不滚；横屏清行内高度回原布局 */
 ok(/@media \(max-width: 760px\) and \(orientation: portrait\)[\s\S]*?\.side-panel, \.side-left, \.side-right \{ display: none; \}/.test(css) &&
-   /@media \(max-width: 760px\) and \(orientation: portrait\)[\s\S]*?body \{ height: 100dvh; overflow: hidden; \}/.test(css) &&
-   /@media \(max-width: 760px\) and \(orientation: portrait\)[\s\S]*?\.hand-dock \{ max-height: none; overflow-y: auto/.test(css),
-  '手机竖屏（≤760 宽 + orientation:portrait）隐藏左右两栏、整页单屏不滚');
+   /@media \(max-width: 760px\) and \(orientation: portrait\)[\s\S]*?body \{ height: 100dvh; overflow-y: auto; overflow-x: hidden; \}/.test(css) &&
+   /@media \(max-width: 760px\) and \(orientation: portrait\)[\s\S]*?flex: 1 0 auto; min-height: 0;/.test(css) &&
+   /@media \(max-width: 760px\) and \(orientation: portrait\)[\s\S]*?\.hand-dock \{ padding: 0 8px 8px; \}/.test(css),
+  '手机竖屏（≤760 宽 + orientation:portrait）隐藏左右两栏、单屏壳 body 整页滚兜底、手牌区不设上限不内滚');
 /* 低宽档（≤1000，**不分横竖屏**）：左右两栏整块隐藏 —— 横屏手机 568/667/844/932 与
    1000×700 小窗口宽度不够，两栏只会挤小牌桌；信息由状态条「主牌」药丸 + 顶栏「得分」
    药丸（点开同款明细）接住。1024 起恢复三栏。 */
@@ -225,8 +240,15 @@ ok(/@media \(max-width: 1000px\) \{\s*\.side-panel, \.side-left, \.side-right \{
 ok(/function layoutMobilePortrait\(\)/.test(appSrc0) &&
    /var on = w > 0 && w <= 760 && h >= w;/.test(appSrc0) &&
    /board\.style\.height = ''; board\.style\.minHeight = '';/.test(appSrc0) &&
-   /PORTRAIT_MIN_TABLE = 280/.test(appSrc0),
-  'layoutMobilePortrait：竖屏按可视高分牌桌（保底 280）/ 手牌区，横屏清行内高度回原布局');
+   /PORTRAIT_MIN_TABLE = 260;/.test(appSrc0) &&
+   /PORTRAIT_MIN_TABLE_TINY = 240;/.test(appSrc0) &&
+   /var floor = w <= 360 \? PORTRAIT_MIN_TABLE_TINY : PORTRAIT_MIN_TABLE;/.test(appSrc0),
+  'layoutMobilePortrait：竖屏牌桌保底 260（≤360 极小屏再让到 240），横屏清行内高度回原布局');
+ok(/var dockH = Math\.max\(0, dockContent\);/.test(appSrc0) &&
+   /var boardH = Math\.max\(padV \+ floor, avail - dockH\);/.test(appSrc0) &&
+   /function dockBudget\(\)/.test(appSrc0) &&
+   /if \(dock\.scrollHeight > dockBudget\(\) \+ 1\) return false;/.test(appSrc0),
+  '手牌区拿满内容高不夹断（永不内滚）、牌桌压到保底；pevFits 按 dockBudget 一屏预算定级（堆叠档 Infinity）');
 ok(/dock\.style\.height = dockH \+ 'px'/.test(appSrc0) && /手牌区高度定了[\s\S]{0,140}?layoutHands\(\);/.test(appSrc0),
   '竖屏重排后按手牌区最新宽度再叠放一次手牌 → 永不横向滚动');
 

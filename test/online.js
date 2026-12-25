@@ -470,8 +470,9 @@ const DIRS = ['E', 'N', 'W', 'S'];
       '看客明牌整行铺开（去掉旧的 190px 限宽）');
     ok(/\.seat-hand-face \.card \{[^}]*width: 46px; height: 66px/.test(specCss),
       '看客手牌牌面放大到 46×66（旧版 22×32 的小牌）');
-    ok(/body\.spec-mode \.hand-dock \{[^}]*max-height: 62vh/.test(specCss),
-      '看客手牌区放高到 62vh（旧版 46vh）并允许内部滚动');
+    ok(!/body\.spec-mode \.hand-dock \{[^}]*(max-height|overflow)/
+      .test(specCss.replace(/\/\*[\s\S]*?\*\//g, '')),
+      '看客手牌区 = 自然内容高（62vh 上限与内部滚动已移除，同「只有侧栏可滚」契约）');
     ok(/body\.spec-mode \.hand-dock \.hand-toolbar[^{]*\{[^}]*display: none/.test(specCss),
       '看客模式 #handToolbar1 整条不显示（原规则只藏里面的 .hand-tools）');
     ok(!/\.spec-head\s*\{/.test(specCss),
