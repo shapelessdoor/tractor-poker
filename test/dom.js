@@ -1641,7 +1641,8 @@ function groupSnapshot(doc) {
    '亮主', '推荐定主', '所有可以定主的组合', '置灰',
    '定主只有两种形式', '形式一 = 王 + 2 + 一张级数牌', '形式二 = 王 + 2 + 同花色两张级数牌',
    '形式二可以压过形式一', '他人无法再改定主', '不再有“用王定无主”',
-   '定主思考（定主前阶段）', '默认 15 秒', '立即开始定主', '定主顺序与定主逻辑完全不变',
+   '定主思考（定主前阶段）', '默认 15 秒', '立即开始定主', '房间设置',
+   '机器人 / 托管优先行动', '改定主', '每家每局只决定一次',
    '定主评估（定主评分 0~100）', '≥62 适合定主', '简要定主优势分析', '机器人评分 ≥50 才定主',
    '出牌评估（出牌策略评分 0~100 + 胜率估计）',
    '跟牌省牌 / 抢分激进 / 避分防守 / 配合队友 / 控主稳打 / 随机动手',
@@ -1847,13 +1848,14 @@ function groupSnapshot(doc) {
     }
     ok(clickId('btnNextRound'), '点“下一局”');
 
-    let thinkSeen = false, thinkSkipBtn = false;
+    let thinkSeen = false, thinkSkipBtn = false, thinkAutoModal = false;
     const thD = Date.now() + 4000;
     while (Date.now() < thD && !thinkSeen) {
       const barT = $('actionbar').textContent;
       if (/定主思考/.test(barT)) {
         thinkSeen = true;
         thinkSkipBtn = !!$('btnThinkSkip');
+        thinkAutoModal = visible('modalDeclare');
         ok(/\d+\s*秒/.test(barT), '定主思考阶段显示倒计时秒数');
         ok(/你的定主评分\s*\d+/.test(barT), '定主思考阶段给出你自己的定主评分');
         break;
@@ -1862,14 +1864,9 @@ function groupSnapshot(doc) {
       await sleep(30);
     }
     ok(thinkSeen, '点“下一局”后先进入「定主思考」阶段');
-    ok(thinkSkipBtn, '定主思考阶段提供「立即开始定主」跳过按钮');
-    if (thinkSkipBtn) {
-      $('btnThinkSkip').click();
-      const skD = Date.now() + 2000;
-      while (Date.now() < skD && /定主思考/.test($('actionbar').textContent)) await sleep(30);
-      ok(!/定主思考/.test($('actionbar').textContent), '点「立即开始定主」后结束思考阶段');
-    }
-    if (dkEl) { dkEl.value = '0'; dkEl.dispatchEvent(new win.Event('change')); await sleep(20); }
+    ok(thinkSkipBtn, '定主思考阶段提供「立即开始定主」按钮');
+    ok(!thinkAutoModal, '定主思考期间不自动弹窗，等待倒计时结束');
+    // 不点「立即开始定主」：走满 1200ms 思考 → 机器人优先行动 → 未行动真人自动弹窗
 
     let declareSeen2 = false;
     const rdD = Date.now() + 30000;
@@ -1883,6 +1880,7 @@ function groupSnapshot(doc) {
       await sleep(60);
     }
     ok(declareSeen2, '第 2 局弹出定主弹窗（坐庄人不是你，轮到你定主）');
+    if (dkEl) { dkEl.value = '0'; dkEl.dispatchEvent(new win.Event('change')); await sleep(20); }
     if (declareSeen2) {
       ok(/坐庄人不能定主/.test(declareText), '弹窗写明「坐庄人不能定主」');
       ok(/你可以定主/.test(declareText), '弹窗写明其余三人可以定主');
@@ -2198,6 +2196,70 @@ function groupSnapshot(doc) {
       '单人模式下玩家1 的工具栏四件套仍在（托管 / 重置分组）');
     ok(!!$('btnAuto2') && $('btnAuto2').closest('#handToolbar2').hidden,
       '玩家2 的托管按钮随第二条工具栏一起被藏起来（不是单独露着）');
+  }
+
+  /* ---------- 本地定主思考：立即开始定主 / 双人同屏 / 机器人优先 / 不二次弹窗 ---------- */
+  section('本地定主思考 · 立即开始定主只影响本人，思考走满后机器人优先');
+  {
+    const d2 = createDom(321, { partnerHuman: true, declareThinkMs: 4000 });
+    const w2 = d2.window, doc2 = w2.document;
+    const $2 = (id) => doc2.getElementById(id);
+    const vis2 = (id) => { const e = $2(id); return !!e && !e.classList.contains('hidden'); };
+    const wait2 = async (fn, ms) => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < (ms || 5000)) { if (fn()) return true; await sleep(20); }
+      return !!fn();
+    };
+    await wait2(() => w2.ShuangShengApp && w2.ShuangShengApp.G.round, 5000);
+    const G2 = w2.ShuangShengApp.G;
+    ok(await wait2(() => G2.thinking && G2.phaseName === '定主思考', 3000),
+      '本地牌局发牌后先进入「定主思考」阶段');
+    ok(G2.declareThinkMs === 4000, '本地定主思考时长按设置生效（4000 毫秒）');
+    ok(!vis2('modalDeclare'), '定主思考期间不会自动弹出定主窗口');
+    const b1 = $2('btnThinkSkip'), b2Init = $2('btnThinkSkip2');
+    ok(!!b1 && !!b2Init, '双人同屏：思考期为两位真人各提供一颗「立即开始定主」按钮');
+    ok(b1 && b1.getAttribute('data-early-seat') === '0' &&
+       b2Init && b2Init.getAttribute('data-early-seat') === '2',
+      '两颗按钮各自绑定 data-early-seat=0 / 2');
+    b1.click();
+    ok(await wait2(() => vis2('modalDeclare'), 1000),
+      '玩家1 点「立即开始定主」→ 立刻弹出自己的定主窗');
+    ok(G2.thinking && G2.declareModalSeat === 0,
+      '弹窗打开后定主思考倒计时仍继续（不提前结束思考）');
+    ok(G2.round.bestDeclaration === null &&
+       G2.declareActed[1] === false && G2.declareActed[3] === false,
+      '思考期机器人尚未行动，当前没有最强定主');
+    $2('btnPassDeclare').click();
+    ok(await wait2(() => !vis2('modalDeclare') && G2.declareActed[0] === true, 1000),
+      '玩家1 点「过」立即生效并关闭弹窗');
+    ok(G2.thinking && /定主思考/.test($2('actionbar').textContent),
+      '玩家1 行动后倒计时继续进行');
+    ok(/你已完成定主 \/ 过/.test($2('actionbar').textContent),
+      '操作栏提示玩家1 已完成定主/过，等待倒计时');
+    const b2 = $2('btnThinkSkip');
+    ok(!!b2 && b2.getAttribute('data-early-seat') === '2',
+      '玩家1 已行动后，仅剩玩家2 的「立即开始定主」按钮');
+    if (b2) b2.click();
+    ok(await wait2(() => vis2('modalDeclare') && G2.declareModalSeat === 2, 1000),
+      '玩家2 点自己的「立即开始定主」→ 弹出玩家2 的定主窗');
+    $2('btnPassDeclare').click();
+    ok(await wait2(() => !vis2('modalDeclare') && G2.declareActed[2] === true, 1000),
+      '玩家2 点「过」立即生效并关闭弹窗');
+    ok(G2.thinking, '两位真人都提前行动后，思考阶段仍走满配置的倒计时');
+
+    let reopened = false;
+    const tWait = Date.now();
+    while (Date.now() - tWait < 12000 && G2.round && G2.round.phase === 'declaring') {
+      if (vis2('modalDeclare')) reopened = true;
+      await sleep(20);
+    }
+    ok(G2.round && G2.round.phase !== 'declaring',
+      '倒计时结束 → 机器人优先行动 → 定主阶段正常结束');
+    ok(!reopened, '已提前定主/过的真人在定主中不会二次弹窗');
+    ok(G2.declareActed.every(Boolean), '四家本局都已行动一次（机器人优先走完）');
+    ok(!G2.thinking, '进入后续阶段后思考状态已复位');
+    ok(w2.__errs.length === 0, '本地定主思考测试页无未捕获错误：' + JSON.stringify(w2.__errs));
+    try { w2.close(); } catch (e) {}
   }
 
   /* ---------- 结算弹窗（抠底翻倍 / 升级文案）---------- */

@@ -191,11 +191,17 @@ Server → EnvInt        （读 SS_* 环境变量）
 | | 单机模式 | 在线模式 |
 | --- | --- | --- |
 | 阶段机在哪 | **浏览器内**（`app.js` 的 `startRound` / `declaringPhase` / `kittyPhase` / `playingPhase` / `scoringPhase`） | **服务端**（`js/table.js`） |
+| 定主阶段 | `startRound` → `await declaringPhase(token)`，内部包含**定主思考 → 定主中**两子阶段（本地 `declareThinkMs`） | `_startRound` 进入 `declare` → `_advanceDeclare` 驱动**定主思考 → 定主中**两子阶段（`declareThinkMs` 房间设置；0 跳过思考） |
 | 机器人在哪 | 浏览器（`js/bots.js`） | 服务端（同一份 `bots.js`） |
 | 数据来源 | 本地 `Round` 对象 | 服务端脱敏快照 → `Net.buildFacade()` 伪装成 Round |
 | 切换 | `body.online-mode` 类名 + `G.online` 标志 | 同左 |
 
 **决策**：刻意**不重构 `app.js` 的本地驱动**，而是另起 `js/table.js`。代价是阶段机逻辑存在两份实现（需靠测试保持行为一致），收益是单机模式 0 回归风险、400+ 测试持续绿灯。
+
+**定主两阶段（本地 / 在线同语义）**：
+- **定主思考**：倒计时固定走满 `declareThinkMs`；不自动弹窗、机器人不动；合规真人可按「立即开始定主」提前定主/过（本地打开本人弹窗，`G.declareQueue` 串行；在线随时可提交 `declare` / `declarePass`，每家每局一次，仅影响本人）。在线倒计时由客户端按快照 `declareRemainingMs` 本地重锚递减，服务端不逐秒广播。
+- **定主中**：机器人 / 托管优先行动（可用更强组合「改定主」压过真人形式一，形式二锁主除外）；走完后按固定顺序给未行动真人自动弹窗；`declareActed[4]` 标记每家已行动，已提前行动者不再二次弹窗。在线仅 `pendingSeat` 本人可提交 `declare` / `declarePass`，重复行动 / 坐庄人 / 非 pending 一律拒绝。
+- **房间设置**：在线 `Table._setSettings` 接受 `declareThinkMs`（0–60000，仅东家可改），快照顶层广播 `declareThinkMs`，客户端同步设置输入框与本地倒计时。
 
 ### 4.3 服务端权威 + 按观看者脱敏
 
@@ -268,6 +274,8 @@ sequenceDiagram
 | `round` | **按观看者裁剪的对局** | `hands[]`：坐定者只有自己那手，其余 `null`；**看客拿全部 4 手 + `kitty` + `kittyOriginal`** |
 | `roundLog` / `lastTrick` / `played` | 全部轮次、上一轮、已出牌 | **体积随局长增长** |
 | `absent` / `auto` / `difficulty` | 掉线接管、托管、难度 | |
+| `declareThinkMs` | 房间定主思考时长（0–60000，0 跳过） | 东家通过 `settings` 动作修改，快照广播 |
+| `round.declareThinking` / `declareEndsAt` / `declareRemainingMs` / `declareActed` | 定主子阶段状态、倒计时锚点/剩余毫秒、各座位是否已行动 | 客户端据此重锚本地倒计时、决定是否可提前行动/自动弹窗 |
 | `lobby` | **任何阶段都带** | `seats[]`（`dir/label/empty/isBot/name/connected/absent/auto/isMe`）+ `spectators[]`（`name/isMe/connected/left`）+ `hostSeat/isHost/canStart/ready/running` |
 
 **实测体积**：坐定者 4.9–10.3 KB，中位 **5.9 KB**；含看客时中位 **8.9 KB**、最大 **11.4 KB**。
@@ -275,7 +283,8 @@ sequenceDiagram
 ### 5.3 主要执行流入口（GitNexus）
 
 - **UI 驱动**：`init` → `renderSidePanel` → `renderDock` → `renderSeats` / `handCardsHTML`
-- **对局驱动**：`startRound` → `declaringPhase` → `kittyPhase` → `playingPhase` → `scoringPhase`
+- **对局驱动**：`startRound` → `declaringPhase`（定主思考 → 定主中）→ `kittyPhase` → `playingPhase` → `scoringPhase`
+- **在线定主驱动**：`_startRound` → `_advanceDeclare`（思考倒计时 → 机器人优先 → 未行动真人 pending）→ `_doDeclare` / `_finishDeclare` → `kitty`
 - **推荐/评估**：`hintPlay`、`recommendKitty`、`confirmHumanPlay`（均为 5–8 步跨社区流）
 - **在线驱动**：`openOnlineModal` → `wireOnline` → `Net.connect` → `onNetState` → `render`
 

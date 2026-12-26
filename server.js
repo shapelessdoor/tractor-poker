@@ -116,7 +116,8 @@ function getOrCreateRoom(code) {
     botDelayMs: envInt('SS_BOT_DELAY_MS', undefined),
     playDelayMs: envInt('SS_PLAY_DELAY_MS', undefined),
     absentGraceMs: envInt('SS_ABSENT_GRACE_MS', undefined),
-    trickDisplayMs: envInt('SS_TRICK_MS', undefined)
+    trickDisplayMs: envInt('SS_TRICK_MS', undefined),
+    declareThinkMs: envInt('SS_DECLARE_THINK_MS', undefined)
   });
   rooms.set(code, t);
   t.onStateChange(() => broadcastSoon(code));

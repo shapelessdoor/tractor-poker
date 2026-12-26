@@ -318,6 +318,11 @@
       kitty: rd.kitty,
       discarded: rd.discarded,
       determineZhuang: false,
+      // 定主状态（服务端权威）：本局各座位是否已定主 / 过、是否仍处定主思考
+      declareActed: rd.declareActed || [false, false, false, false],
+      declareThinking: !!rd.declareThinking,
+      declareEndsAt: rd.declareEndsAt || 0,
+      declareRemainingMs: rd.declareRemainingMs || 0,
 
       /* ---- 只读方法 ---- */
       ctx: function () {
@@ -327,6 +332,7 @@
       kittySeat: function () { return rd.kittySeat; },
       canDeclare: function (seat) {
         if (rd.enginePhase !== 'declaring') return false;
+        if (rd.declareActed && rd.declareActed[seat]) return false;
         if (seat === mySeat) return !!(mine && mine.canDeclare);
         return seat !== rd.zhuangSeat;
       },

@@ -85,9 +85,15 @@
     lastTrick: null,          // { plays, winner, points }
     recommendText: '',
     recommendCards: null,     // 推荐出牌的具体牌（用于显示牌型标签）
-    thinking: false,          // 是否处于「定主思考」阶段
+    thinking: false,          // 是否处于「定主思考」阶段（本地 / 在线）
     thinkingSec: 0,           // 定主思考剩余秒数
-    thinkingSkip: false,      // 点了「立即开始定主」
+    thinkingSkip: false,      // 兼容旧状态：提前结束思考（新流程不再使用）
+    // 定主：每家本局只决定一次；本地读 G.declareActed，在线读快照门面
+    declareActed: [false, false, false, false],
+    declareQueue: [],         // 本地：思考期点了「立即开始定主」待弹窗的座位
+    declareModalSeat: null,   // 本地：当前定主弹窗对应的座位
+    earlyDeclareOpen: false,  // 在线：本机在思考期主动点按钮打开的定主弹窗
+    declareDeadline: 0,       // 在线：定主思考本地截止时间（按快照剩余毫秒重锚）
 
     // ---- 状态条药丸：完整版 / 缩减版 ----
     sbCompact: false,         // true = 用缩减版文案（由 layoutStatusbar() 实测是否折行自动切换）
@@ -184,6 +190,71 @@
     if (!G.round || !G.pendingType || G.pendingSeat == null) return false;
     if (!isHuman(G.pendingSeat)) return false;
     return !autoOn(G.pendingSeat);
+  }
+
+  // 定主状态：该座位本局是否已经定主 / 过。
+  // 本地读 G.declareActed；在线读服务端快照门面 declareActed（权威）。
+  function declareActed(seat) {
+    if (seat == null) return false;
+    if (G.online) return !!(G.round && G.round.declareActed && G.round.declareActed[seat]);
+    return !!(G.declareActed && G.declareActed[seat]);
+  }
+
+  // 该座位现在还能不能在本局行动定主（未行动、能定主、非托管、是本机真人座位）
+  function declareSeatEligible(seat) {
+    if (seat == null || G.isSpectator) return false;
+    var r = G.round;
+    if (!r || r.phase !== 'declaring') return false;
+    if (!r.canDeclare(seat)) return false;
+    if (declareActed(seat)) return false;
+    if (autoOn(seat)) return false;
+    if (!isHuman(seat)) return false;
+    return true;
+  }
+
+  // 思考阶段真人优先级高：可随时点「立即开始定主」立刻弹窗（其他玩家继续倒计时）
+  function canEarlyDeclare(seat) {
+    if (!G.thinking) return false;
+    return declareSeatEligible(seat);
+  }
+
+  function earlyDeclareSeats() {
+    if (!G.round || G.isSpectator || !G.thinking) return [];
+    if (G.online) return canEarlyDeclare(G.mySeat) ? [G.mySeat] : [];
+    return humanSeats().filter(function (s) { return canEarlyDeclare(s); });
+  }
+
+  // 当前是否有「我正在定主」的弹窗（在线：服务端 pending 或思考期自己主动打开；
+  // 本地：openLocalDeclareModal 记录的座位）
+  function declareModalSeatNow() {
+    if (!G.round || G.isSpectator) return null;
+    if (G.online) {
+      if (G.pendingType === 'declare' && G.pendingSeat === G.mySeat) return G.mySeat;
+      if (G.earlyDeclareOpen) return G.mySeat;
+      return null;
+    }
+    return G.declareModalSeat;
+  }
+
+  // 在线定主思考倒计时：用快照里的剩余毫秒重锚到本地时钟，每秒刷新文案
+  var thinkTickTimer = null;
+  function stopThinkTick() {
+    if (thinkTickTimer) { clearTimeout(thinkTickTimer); thinkTickTimer = null; }
+  }
+  function scheduleThinkTick() {
+    stopThinkTick();
+    if (!G.online || !G.thinking || !G.declareDeadline) return;
+    thinkTickTimer = setTimeout(function tick() {
+      thinkTickTimer = null;
+      if (!G.online || !G.thinking) return;
+      var left = G.declareDeadline - Date.now();
+      var sec = Math.max(0, Math.ceil(left / 1000));
+      if (sec !== G.thinkingSec) {
+        G.thinkingSec = sec;
+        render();
+      }
+      if (left > 0) scheduleThinkTick();
+    }, 250);
   }
   function groupOrderOf(seat) { return isSeat2(seat) ? G.groupOrder2 : G.groupOrder; }
   function setGroupOrder(seat, order) {
@@ -365,8 +436,13 @@
     if (type === 'declare') {
       closeModal('modalDeclare');
       G.pendingType = null; G.pendingSeat = null; G.pendingResolve = null;
+      var prevBest = r.bestDeclaration;
       var decl = Bots.botDeclare(r.hands[seat], r.trumpRank, r.bestDeclaration, G.difficulty, seat, r.defendingTeam);
-      if (decl && r.declare(seat, decl)) flashDeclare(seat, decl);
+      if (decl && r.declare(seat, decl)) flashDeclare(seat, decl, prevBest);
+      else G.centerMsg = seatName(seat) + ' 过';
+      if (!G.declareActed) G.declareActed = [false, false, false, false];
+      G.declareActed[seat] = true;
+      if (G.declareModalSeat === seat) G.declareModalSeat = null;
       render();
       if (resolve) resolve(null);
       return;
@@ -444,6 +520,11 @@
     // 本地「定主思考」被掐断时，thinkingPhase 会在换令牌后提前返回，
     // 不在这里清就会永远卡在 true → 在线操作栏一直显示「立即开始定主」。
     G.thinking = false; G.thinkingSkip = false; G.thinkingSec = 0;
+    stopThinkTick();
+    G.declareDeadline = 0;
+    G.declareActed = [false, false, false, false];
+    G.declareQueue = []; G.declareModalSeat = null; G.earlyDeclareOpen = false;
+    G._declareModalPromise = null;
     cancelPending();
     closeAllModals();
     G.online = true;
@@ -509,6 +590,11 @@
     G.isSpectator = false;
     G.mySeat = 0;
     G.thinking = false; G.thinkingSkip = false; G.thinkingSec = 0;
+    stopThinkTick();
+    G.declareDeadline = 0;
+    G.declareActed = [false, false, false, false];
+    G.declareQueue = []; G.declareModalSeat = null; G.earlyDeclareOpen = false;
+    G._declareModalPromise = null;
     G.room = null;
     G.round = null;
     G.netNames = null; G.netLobby = null; G.netSpectators = null; G.netRoomCode = '';
@@ -544,6 +630,10 @@
     if (snap.dealStyle) {
       G.dealStyle = snap.dealStyle;
       var ds = $('dealStyle'); if (ds) ds.value = snap.dealStyle;
+    }
+    if (typeof snap.declareThinkMs === 'number') {
+      G.declareThinkMs = clampThink(snap.declareThinkMs);
+      var dk = $('declareThink'); if (dk) dk.value = G.declareThinkMs;
     }
 
     // ---- 我是谁 ----
@@ -591,6 +681,10 @@
       G.showingTrick = false; G.lastTrick = null; G.centerMsg = '';
       G.roundLog = []; G.memory = { played: [] };
       G.playInitSeat = null; G.declareSig = '';
+      G.thinking = false; G.thinkingSec = 0; G.declareDeadline = 0;
+      G.declareActed = [false, false, false, false];
+      G.earlyDeclareOpen = false;
+      stopThinkTick();
       G.phaseName = netPhaseLabel(snap.phase);
       closeModal('modalDeclare'); closeModal('modalKitty');
     } else {
@@ -608,7 +702,24 @@
       G.roundLog = rd.roundLog || [];
       G.memory = { played: rd.played || [] };
       G.kittySeat = rd.kittySeat;
-      G.phaseName = netPhaseLabel(snap.phase);
+      // 定主状态以服务端快照为准：思考子阶段、已行动座位、本机倒计时
+      G.declareActed = rd.declareActed
+        ? [!!rd.declareActed[0], !!rd.declareActed[1], !!rd.declareActed[2], !!rd.declareActed[3]]
+        : [false, false, false, false];
+      G.thinking = !!rd.declareThinking;
+      if (G.thinking) {
+        var remMs = typeof rd.declareRemainingMs === 'number' ? Math.max(0, rd.declareRemainingMs) : 0;
+        G.declareDeadline = Date.now() + remMs;
+        G.thinkingSec = Math.max(0, Math.ceil(remMs / 1000));
+        scheduleThinkTick();
+      } else {
+        G.declareDeadline = 0;
+        G.thinkingSec = 0;
+        stopThinkTick();
+      }
+      G.phaseName = snap.phase === 'declare'
+        ? (rd.declareThinking ? '定主思考' : '定主')
+        : netPhaseLabel(snap.phase);
 
       // 托管状态以服务端为准
       if (!G.isSpectator && snap.auto) {
@@ -622,11 +733,18 @@
         }
       }
 
-      // ---- 弹窗：轮到我就开，不轮到我就关 ----
-      var wantDeclare = G.pendingType === 'declare' && G.pendingSeat === G.mySeat && !G.isSpectator;
+      // ---- 定主弹窗 ----
+      // 思考期不自动弹窗；只有本人点了「立即开始定主」才提前打开。
+      // 定主中机器人走完后服务端下发 pendingType='declare' 才自动弹窗。
+      if (G.earlyDeclareOpen && !canEarlyDeclare(G.mySeat)) G.earlyDeclareOpen = false;
+      var wantDeclare = !G.isSpectator && G.round.phase === 'declaring' && (
+        (G.pendingType === 'declare' && G.pendingSeat === G.mySeat) ||
+        (G.earlyDeclareOpen && canEarlyDeclare(G.mySeat))
+      );
       if (!wantDeclare) {
         if (!$('modalDeclare').classList.contains('hidden')) closeModal('modalDeclare');
         G.declareSig = '';
+        G.pendingResolve = null;
       } else {
         maybeOpenDeclare();
       }
@@ -1631,12 +1749,25 @@
       persistSettings();
     });
 
-    // 定主思考阶段时长（可配置，默认 15 秒，0 = 跳过）
+    // 定主思考阶段时长（可配置，默认 15 秒，0 = 跳过；在线由房间设置统一广播）
     var dkEl = $('declareThink');
     if (dkEl) dkEl.addEventListener('change', function () {
       var v = clampThink(dkEl.value);
+      var prev = G.declareThinkMs;
       G.declareThinkMs = v;
       dkEl.value = v;
+      if (G.online) {
+        act({ type: 'settings', declareThinkMs: v }).then(function (res) {
+          if (res && res.ok === false) {
+            G.declareThinkMs = prev;
+            dkEl.value = prev;
+            return;
+          }
+          persistSettings();
+          toast(v === 0 ? '已关闭「定主思考」阶段' : '定主思考：每局 ' + (v / 1000) + ' 秒');
+        });
+        return;
+      }
       persistSettings();
       toast(v === 0 ? '已关闭「定主思考」阶段' : '定主思考：每局 ' + (v / 1000) + ' 秒');
     });
@@ -1816,19 +1947,15 @@
     G.lastTrick = null;
     G.recommendText = ''; G.recommendCards = null;
     G.thinking = false; G.thinkingSkip = false; G.thinkingSec = 0;
+    G.declareActed = [false, false, false, false];
+    G.declareQueue = [];
+    G.declareModalSeat = null;
+    G.earlyDeclareOpen = false;
+    G.declareDeadline = 0;
+    G._declareModalPromise = null;
 
-    // ---- 定主思考：定主前的独立阶段（时长可在设置里改，0 = 跳过）----
-    if (G.declareThinkMs > 0) {
-      setPhase('定主思考');
-      render();
-      await thinkingPhase(token);
-      if (token !== G.token) return;
-    }
-
-    setPhase('定主中…');
-    render();
-
-    await declaringPhase();
+    // ---- 定主：先「定主思考」（0 = 跳过），再「定主中」----
+    await declaringPhase(token);
     if (token !== G.token) return;
     G.round.endDeclaring();
     setPhase('扣底牌');
@@ -1854,68 +1981,165 @@
 
   function setPhase(name) { G.phaseName = name; }
 
-  // --- 定主思考：每局定主前的独立思考阶段 ---
-  // 时长 G.declareThinkMs（默认 15 秒，可在「设置」里改，0 由 startRound 直接跳过）。
-  // 这里**只等待**：定主顺序与逻辑完全不变，倒计时结束才进入 declaringPhase()。
-  async function thinkingPhase(token) {
-    var ms = G.declareThinkMs;
-    if (!ms || ms <= 0) return;
+  // --- 本地定主：思考期点按钮排队的弹窗 ---
+  function openLocalDeclareModal(seat) {
+    if (G.online || !G.round || G.pendingType === 'declare') return null;
+    var roundRef = G.round;
+    G.declareModalSeat = seat;
+    var p;
+    p = humanDeclare(seat).then(function () {
+      if (G.declareModalSeat === seat) G.declareModalSeat = null;
+      if (!G.online && G.round === roundRef && roundRef.phase === 'declaring') {
+        if (!G.declareActed) G.declareActed = [false, false, false, false];
+        G.declareActed[seat] = true;
+      }
+      if (G._declareModalPromise === p) G._declareModalPromise = null;
+      render();
+    });
+    G._declareModalPromise = p;
+    return p;
+  }
 
-    G.thinking = true;
+  function drainLocalEarlyQueue() {
+    if (G.online || !G.round || G.pendingType === 'declare' || G._declareModalPromise) return false;
+    while (G.declareQueue && G.declareQueue.length) {
+      var s = G.declareQueue.shift();
+      if (!declareSeatEligible(s)) continue;
+      openLocalDeclareModal(s);
+      return true;
+    }
+    return false;
+  }
+
+  function requestEarlyDeclare(seat) {
+    if (!canEarlyDeclare(seat)) return;
+    if (G.online) {
+      if (seat !== G.mySeat || G.earlyDeclareOpen) return;
+      G.earlyDeclareOpen = true;
+      maybeOpenDeclare();
+      render();
+      return;
+    }
+    if (G.declareModalSeat === seat) return;
+    if (!G.declareQueue) G.declareQueue = [];
+    if (G.declareQueue.indexOf(seat) < 0) G.declareQueue.push(seat);
+    drainLocalEarlyQueue();
+    render();
+  }
+
+  // --- 定主：定主思考 + 定主中 ---
+  // 思考期：始终走满配置时长（不因提前定主提前结束）；点「立即开始定主」只让
+  // 该真人立刻弹窗定主/过，已行动者算最终确定，本局不再二次行动。
+  // 思考结束：先完成思考期已点/排队的真人，再机器人/托管优先（可改定主），
+  // 最后给未行动真人依次自动弹窗；每家本局只行动一次。
+  async function declaringPhase(token) {
+    var r = G.round;
+    if (!r) return;
+    var order = [];
+    for (var i = 1; i <= 4; i++) order.push((r.dealer + i) % 4);
+    G.declareActed = [false, false, false, false];
+    G.declareQueue = [];
+    G.declareModalSeat = null;
+    G.earlyDeclareOpen = false;
+    G._declareModalPromise = null;
+
+    var ms = G.declareThinkMs;
+    var thinking = ms > 0;
+    var thinkEnd = thinking ? Date.now() + ms : 0;
+    G.thinking = thinking;
     G.thinkingSkip = false;
-    G.thinkingSec = Math.ceil(ms / 1000);
+    G.thinkingSec = thinking ? Math.ceil(ms / 1000) : 0;
+    setPhase(thinking ? '定主思考' : '定主');
     render();
 
-    var end = Date.now() + ms;
     var lastSec = G.thinkingSec;
-    while (G.token === token && !G.thinkingSkip) {
-      var left = end - Date.now();
+    while (thinking && G.token === token && G.round === r && r.phase === 'declaring') {
+      if (!G._declareModalPromise && G.declareQueue.length) {
+        drainLocalEarlyQueue();
+        if (G._declareModalPromise) render();
+      }
+      var left = thinkEnd - Date.now();
       if (left <= 0) break;
       var sec = Math.ceil(left / 1000);
-      // 只在整秒变化时重绘，避免每 200 毫秒刷一次 DOM
       if (sec !== lastSec) { lastSec = sec; G.thinkingSec = sec; render(); }
-      await delay(Math.min(200, left));
+      await delay(Math.min(100, left));
     }
-    // 被「重开 / 下一局」打断时不要动共享状态，新一轮自己会初始化
-    if (G.token !== token) return;
+    if (G.token !== token || G.round !== r) return;
 
     G.thinking = false;
     G.thinkingSec = 0;
     G.thinkingSkip = false;
+    setPhase('定主');
+    render();
+
+    // 思考期已点了「立即开始定主」的（含排队中的）先完成，再轮到机器人
+    while (G.token === token && G.round === r && r.phase === 'declaring') {
+      if (!G._declareModalPromise && G.declareQueue.length) drainLocalEarlyQueue();
+      if (!G._declareModalPromise) {
+        if (!G.declareQueue.length) break;
+        G.declareQueue = [];
+        break;
+      }
+      await G._declareModalPromise;
+      if (G.token !== token || G.round !== r) return;
+    }
+    if (G.token !== token || G.round !== r || r.phase !== 'declaring') return;
+
+    // 定主中：机器人 / 托管席位优先（可用更强组合改定主；形式二锁主由引擎拦截）
+    for (var bi = 0; bi < order.length; bi++) {
+      if (G.token !== token || G.round !== r || r.phase !== 'declaring') return;
+      var bs = order[bi];
+      if (G.declareActed[bs] || !r.canDeclare(bs)) continue;
+      var bsHuman = isHuman(bs);
+      if (bsHuman && !autoOn(bs)) continue;
+      await delay(bsHuman ? G.auto.intervalMs : 420);
+      if (G.token !== token || G.round !== r || r.phase !== 'declaring') return;
+      if (G.declareActed[bs] || !r.canDeclare(bs)) continue;
+      if (bsHuman && !autoOn(bs)) continue; // 等待期间关掉托管 → 留给真人
+      var prevBest = r.bestDeclaration;
+      var bdecl = Bots.botDeclare(r.hands[bs], r.trumpRank, r.bestDeclaration,
+        G.difficulty, bs, r.defendingTeam);
+      if (bdecl && r.declare(bs, bdecl)) flashDeclare(bs, bdecl, prevBest);
+      G.declareActed[bs] = true;
+      render();
+    }
+    if (G.token !== token || G.round !== r || r.phase !== 'declaring') return;
+
+    // 机器人走完 → 未行动真人按固定次序自动弹窗（每家只行动一次）
+    for (var hi = 0; hi < order.length; hi++) {
+      if (G.token !== token || G.round !== r || r.phase !== 'declaring') return;
+      var hs = order[hi];
+      if (G.declareActed[hs] || !r.canDeclare(hs)) continue;
+      if (isHuman(hs) && !autoOn(hs)) {
+        var hp = openLocalDeclareModal(hs);
+        if (hp) { render(); await hp; }
+        if (G.token !== token || G.round !== r) return;
+        if (!G.declareActed[hs]) { G.declareActed[hs] = true; render(); }
+      } else {
+        // 兜底：机器人阶段结束后才打开托管的真人 / 残余机器人
+        await delay(isHuman(hs) ? G.auto.intervalMs : 420);
+        if (G.token !== token || G.round !== r || r.phase !== 'declaring') return;
+        if (G.declareActed[hs] || !r.canDeclare(hs)) continue;
+        if (isHuman(hs) && !autoOn(hs)) { hi--; continue; }
+        var prevBest2 = r.bestDeclaration;
+        var decl2 = Bots.botDeclare(r.hands[hs], r.trumpRank, r.bestDeclaration,
+          G.difficulty, hs, r.defendingTeam);
+        if (decl2 && r.declare(hs, decl2)) flashDeclare(hs, decl2, prevBest2);
+        G.declareActed[hs] = true;
+        render();
+      }
+    }
+    if (G.token !== token || G.round !== r) return;
+    G.thinking = false;
+    G.thinkingSec = 0;
+    G.thinkingSkip = false;
+    G.declareModalSeat = null;
+    setPhase('定主');
     render();
   }
 
-  // --- 定主 ---
-  async function declaringPhase() {
-    var r = G.round;
-    var order = [];
-    for (var i = 1; i <= 4; i++) order.push((r.dealer + i) % 4);
-    setPhase('定主');
-
-    for (var idx = 0; idx < order.length; idx++) {
-      // 牌局被换掉了（重新开始 / 进入在线房间）→ 立刻收手，别再碰新牌局
-      if (!G.round || G.round !== r) return;
-      var seat = order[idx];
-      if (!r.canDeclare(seat)) continue; // 坐庄人不能定主
-      if (isHuman(seat) && !autoOn(seat)) {
-        await humanDeclare(seat);
-        if (!G.round || G.round !== r) return;
-      } else {
-        // 机器人不覆盖“玩家”已做的定主（避免玩家定主被莫名改回无主/别的花色）
-        var bestSeat = r.bestDeclaration && r.bestDeclaration.seat;
-        var bestIsHuman = bestSeat != null && isHuman(bestSeat);
-        if (!bestIsHuman) {
-          var decl = Bots.botDeclare(r.hands[seat], r.trumpRank, r.bestDeclaration, G.difficulty, seat, r.defendingTeam);
-          if (decl) { r.declare(seat, decl); flashDeclare(seat, decl); }
-        }
-        render();
-        await delay(isHuman(seat) ? G.auto.intervalMs : 420);
-      }
-    }
-  }
-
-  function flashDeclare(seat, decl) {
-    G.centerMsg = seatName(seat) + ' 定主 ' + declUseLabel(decl);
+  function flashDeclare(seat, decl, prevBest) {
+    G.centerMsg = seatName(seat) + (prevBest ? ' 改定主 ' : ' 定主 ') + declUseLabel(decl);
   }
 
   // 「推荐定主」：从所有能压过当前定主的组合里，挑**定主评分**最高的一个
@@ -1974,6 +2198,7 @@
   function thinkScoreText(r) {
     var s = G.mySeat;
     if (!r || !r.canDeclare(s)) return '';
+    if (declareActed(s)) return '';
     var opts = r.declarationOptions(s);
     if (!opts.length) return '';
     var top = null;
@@ -2054,7 +2279,11 @@
           if (!o) return;
           // 在线：只把「第几号组合」发给服务端，弹窗保持打开直到快照推进
           if (G.online) { onlineDeclare(idx); return; }
+          var prevBest = r.bestDeclaration;
           r.declare(seat, o);
+          flashDeclare(seat, o, prevBest);
+          if (!G.declareActed) G.declareActed = [false, false, false, false];
+          G.declareActed[seat] = true;
           closeModal('modalDeclare');
           G.pendingType = null; G.pendingSeat = null; G.pendingResolve = null;
           render(); resolve();
@@ -2070,13 +2299,21 @@
           if (oi >= 0) onlineDeclare(oi);
           return;
         }
+        var prevRecBest = r.bestDeclaration;
         r.declare(seat, o);
+        flashDeclare(seat, o, prevRecBest);
+        if (!G.declareActed) G.declareActed = [false, false, false, false];
+        G.declareActed[seat] = true;
         closeModal('modalDeclare');
         G.pendingType = null; G.pendingSeat = null; G.pendingResolve = null;
         render(); resolve();
       });
       $('btnPassDeclare').addEventListener('click', function () {
         if (G.online) { onlineDeclare(-1); return; }
+        r.declare(seat, null);
+        G.centerMsg = seatName(seat) + ' 过';
+        if (!G.declareActed) G.declareActed = [false, false, false, false];
+        G.declareActed[seat] = true;
         closeModal('modalDeclare');
         G.pendingType = null; G.pendingSeat = null; G.pendingResolve = null;
         render(); resolve();
@@ -2086,7 +2323,19 @@
 
   // 在线：把定主选择交给服务端（index < 0 = 不定主 / 过）
   function onlineDeclare(index) {
-    act(index < 0 ? { type: 'declarePass' } : { type: 'declare', index: index });
+    var p = act(index < 0 ? { type: 'declarePass' } : { type: 'declare', index: index });
+    if (p && typeof p.then === 'function') {
+      p.then(function (res) {
+        if (res && res.ok === false && G.online && Net && typeof Net.fetchState === 'function') {
+          // 被拒绝（如思考已结束 / 已被更强定主压过）：拉一次权威快照清理陈旧弹窗
+          Net.fetchState().then(function (snap) {
+            if (!G.online || !snap) return;
+            G.snapSeq = 0;
+            onNetState(snap);
+          }).catch(function () {});
+        }
+      });
+    }
   }
 
   // --- 底牌 ---
@@ -3950,24 +4199,42 @@
     });
   }
 
+  // 当前最强定主提示：「✅ <b>名字</b> 已定主 <牌组>」
+  function bestDeclareNoticeHTML(r) {
+    if (!r || !r.bestDeclaration) return '';
+    var b = r.bestDeclaration;
+    var bs = b.seat != null ? b.seat : r.declarerSeat;
+    if (bs == null) return '';
+    return '✅ <b>' + seatName(bs) + '</b> 已定主 ' + declUseLabel(b);
+  }
+
   function renderActionbar() {
     var bar = $('actionbar'); var r = G.round;
     var html = '';
 
     if (G.isSpectator) {
       html += '<span class="hint">👁 看客视角 · 你正在观战，四家手牌与底牌都是明的</span>';
-    } else if (G.thinking && !G.online && G.phaseName === '定主思考') {
-      /*
-       * 「定主思考」是**单机专有**的定主前阶段：只在真处于该阶段、且没进在线房间时
-       * 才显示「立即开始定主」。否则本地循环被掐断后 G.thinking 会卡在 true，
-       * 在线出牌阶段就会一直顶着这个按钮、反而不出「出牌」。
-       */
+    } else if (G.thinking && G.phaseName === '定主思考') {
+      // 定主思考（本地 / 在线同一套操作栏）：真人可点「立即开始定主」提前弹窗；
+      // 只影响该真人，其他玩家继续倒计时到结束。
       var thinkTxt = thinkScoreText(r);
+      var actedMe = declareActed(G.mySeat);
+      var tbest = bestDeclareNoticeHTML(r);
       html += '<span class="hint">🧠 <b>定主思考</b> · 还剩 <b class="think-num">' +
-        G.thinkingSec + '</b> 秒' + (thinkTxt || ' · 四家正在评估手牌…') + '</span>';
+        G.thinkingSec + '</b> 秒';
+      if (actedMe) html += ' · 你已完成定主 / 过，等倒计时结束';
+      else html += (thinkTxt || ' · 四家正在评估手牌…');
+      if (G.centerMsg) html += '　·　' + G.centerMsg;
+      if (tbest) html += '　·　' + tbest;
+      html += '</span>';
       html += '<div class="spacer"></div>';
       if (autoSeatsOn().length) html += '<button class="btn btn-ghost" id="btnAutoOff">关闭托管</button>';
-      html += '<button class="btn btn-accent" id="btnThinkSkip">立即开始定主</button>';
+      var eSeats = earlyDeclareSeats();
+      eSeats.forEach(function (s, i) {
+        var label = (G.partnerHuman && eSeats.length > 1 ? seatName(s) + ' · ' : '') + '立即开始定主';
+        html += '<button class="btn btn-accent" id="' + (i === 0 ? 'btnThinkSkip' : 'btnThinkSkip' + (i + 1)) +
+          '" data-early-seat="' + s + '">' + label + '</button>';
+      });
     } else if (autoSeatsOn().length && !manualPending()) {
       /*
        * 只有「没有任何一位真人在等人工决策」时才整段显示托管提示。
@@ -4000,17 +4267,43 @@
       html += '<button class="btn btn-primary" id="btnPlay"' + (legal ? '' : ' disabled') + '>出牌</button>';
     } else if (G.pendingType === 'kitty') {
       html += '<span class="hint">选择 8 张扣底牌，或点“推荐扣牌”…</span>';
-    } else if (G.pendingType === 'declare') {
-      html += '<span class="hint">请在弹窗中选择定主…（坐庄人不能定主）</span>';
+    } else if (declareModalSeatNow() != null) {
+      var modalBest = bestDeclareNoticeHTML(r);
+      html += '<span class="hint">请在弹窗中选择定主…（坐庄人不能定主）' +
+        (G.thinking ? '　·　定主思考还剩 <b class="think-num">' + G.thinkingSec + '</b> 秒' : '') +
+        (modalBest ? '　·　' + modalBest : '') + '</span>';
     } else if (r && r.phase === 'declaring') {
       /*
-       * 正在定主、但**轮不到你**（你是坐庄人 / 还没排到你）：
+       * 正在定主、但**轮不到你**（你是坐庄人 / 机器人优先中 / 已行动）：
        * 必须把原因写清楚 —— 否则状态条只显示「定主」，看起来就像「定主功能坏了、窗口不弹」。
        */
-      var declWhy = r.canDeclare(G.mySeat)
-        ? '定主进行中 · 排到你时会自动弹窗'
-        : '你是<b>坐庄人</b>，本局<b>不能定主</b> · 等其余三家定主…';
-      html += '<span class="hint">' + (G.centerMsg ? G.centerMsg + '　' : '') + declWhy + '</span>';
+      var dbest = bestDeclareNoticeHTML(r);
+      var declWhy;
+      if (G.online) {
+        if (declareActed(G.mySeat)) {
+          declWhy = '你已定主 / 过 · 等其余玩家定主…';
+        } else if (!r.canDeclare(G.mySeat)) {
+          declWhy = '你是<b>坐庄人</b>，本局<b>不能定主</b> · 等其余三家定主…';
+        } else {
+          declWhy = '定主进行中 · 机器人优先行动，排到你时会自动弹窗';
+        }
+      } else {
+        var waitingHuman = null;
+        var mySeats = humanSeats();
+        for (var mi = 0; mi < mySeats.length; mi++) {
+          var hs = mySeats[mi];
+          if (!declareActed(hs) && r.canDeclare(hs) && !autoOn(hs)) { waitingHuman = hs; break; }
+        }
+        if (!r.canDeclare(G.mySeat) && waitingHuman == null) {
+          declWhy = '你是<b>坐庄人</b>，本局<b>不能定主</b> · 等其余三家定主…';
+        } else if (declareActed(G.mySeat) && waitingHuman == null) {
+          declWhy = '你已定主 / 过 · 等其余玩家定主…';
+        } else {
+          declWhy = '定主进行中 · 机器人优先行动，排到你时会自动弹窗';
+        }
+      }
+      html += '<span class="hint">' + (G.centerMsg ? G.centerMsg + '　' : '') +
+        (dbest ? dbest + '　' : '') + declWhy + '</span>';
     } else {
       html += '<span class="hint">' + (G.centerMsg || G.phaseName) + '</span>';
     }
@@ -4020,8 +4313,12 @@
     var btnHint = $('btnHint'); if (btnHint) btnHint.addEventListener('click', hintPlay);
     var btnClear = $('btnClear'); if (btnClear) btnClear.addEventListener('click', function () { G.recommendText = ''; G.recommendCards = null; G.playEvalSel = -1; clearSelection(); render(); });
     var btnAutoOff = $('btnAutoOff'); if (btnAutoOff) btnAutoOff.addEventListener('click', turnOffAllAuto);
-    var btnThinkSkip = $('btnThinkSkip');
-    if (btnThinkSkip) btnThinkSkip.addEventListener('click', function () { G.thinkingSkip = true; });
+    bar.querySelectorAll('[data-early-seat]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var s = parseInt(b.getAttribute('data-early-seat'), 10);
+        requestEarlyDeclare(s);
+      });
+    });
   }
 
   // ------------------------------------------------------------------
@@ -4054,9 +4351,14 @@
       '你是坐庄人 →「你是坐庄人，本局不能定主 · 等其余三家定主…」' +
       '（<b>坐庄连庄</b>时可能连续几局都是后一种状态，属正常）。</li>' +
       '<li><b>定主思考（定主前阶段）</b>：每局发完牌后<b>先走一段「定主思考」</b>，' +
-      '<b>默认 15 秒</b>，在右侧「设置 → 定主思考」里可改（0 ~ 60000 毫秒，<b>填 0 直接跳过</b>）。' +
-      '期间状态条会<b>倒计时</b>并显示<b>你自己的定主评分</b>，还有<b>「立即开始定主」</b>按钮可随时跳过；' +
-      '<b>倒计时结束后才进入定主阶段，定主顺序与定主逻辑完全不变</b>。</li>' +
+      '<b>默认 15 秒</b>，在右侧「设置 → 定主思考」里可改（0 ~ 60000 毫秒，<b>填 0 直接跳过</b>）；' +
+      '在线模式由<b>房间设置</b>统一决定并同步给所有玩家（东家可改，0 = 跳过）。' +
+      '期间状态条会<b>倒计时</b>并显示<b>你自己的定主评分</b>；机器人<b>不动</b>、也不会自动弹窗。' +
+      '合规真人可点<b>「立即开始定主」</b><b>立刻弹窗</b>定主或过，<b>只影响自己</b>，其他玩家继续倒计时到结束；' +
+      '思考期已定主 / 过算<b>本局最终确定</b>，进入定主中后不再二次行动。' +
+      '<b>倒计时结束后进入「定主中」</b>：<b>机器人 / 托管优先行动</b>（可用更强组合<b>改定主</b>压过真人，' +
+      '形式二锁主仍除外），机器人走完后<b>未行动的真人按次序自动弹窗</b>；' +
+      '<b>每家每局只决定一次</b>，不再有额外的抢先定主按钮。</li>' +
       '<li><b>定主评估（定主评分 0~100）</b>：对<b>每一个可定主组合</b>打分，<b>四位玩家共用</b>。' +
       '加分项 = <b>主花色张数 / 主花色大牌 A/K/Q/J / 主花色级牌对 / 王 / 常主2 / 缺门 / 形式二锁主</b>；' +
       '扣分项 = <b>无大牌的长副牌里窝着的分牌敞口</b>。' +
@@ -4146,7 +4448,7 @@
       '<li><b>结束</b>：某队达到 <b>A</b> 级并获胜即夺冠。</li>' +
       '</ul>' +
       '<div class="rules-note"><b>说明（简化变体）</b>：本实现为“简化但忠实”的双升。相对严格赛事规则，简化了：' +
-      '<b>定主</b>须同时持有王/2/级数牌、且坐庄人不能定主，机器人不会覆盖玩家已做的定主；不做“甩牌/丢牌”(throwing)；跟牌只强制“跟花色+跟张数+（有对跟对）”，' +
+      '<b>定主</b>须同时持有王/2/级数牌、且坐庄人不能定主；定主思考结束后机器人优先且可用更强组合改定主（形式二锁主除外）；不做“甩牌/丢牌”(throwing)；跟牌只强制“跟花色+跟张数+（有对跟对）”，' +
       '未完整实现严格的“全截/全墩”；底牌分按弃掉的 8 张计。' +
       '核心（双副、级牌、常主2、主牌梯队、单/对/拖拉机、成对与拖拉机提示、抠底按末轮张数计分、分牌、升级分档、双上）完整保留。</div>';
   }

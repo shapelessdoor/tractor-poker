@@ -25,6 +25,7 @@ process.env.SS_TRICK_MS = '0';
 process.env.SS_HEARTBEAT_MS = '500';
 
 var Table = require('../js/table.js');
+var E = require('../js/engine.js');
 var srv = require('../server.js');
 
 var passed = 0;
@@ -49,6 +50,7 @@ function newTable(code) {
     trickDisplayMs: 0,
     botDelayMs: 1,
     playDelayMs: 1,
+    declareThinkMs: 0,
     rng: seeded(code.charCodeAt(0) * 7 + code.charCodeAt(1))
   });
 }
@@ -143,6 +145,217 @@ async function tableTests() {
   ok(t.act(a.token, { type: 'play', ids: ['x'] }).ok === false, '定主阶段不能出牌');
   ok(t.act(b.token, { type: 'declarePass' }).ok === false, '看客不能定主');
   ok(t.act(a.token, { type: 'declarePass' }).ok === false, '还没轮到东家，不能定主');
+
+  /* ============================================================
+   * 定主两阶段：房间设置 / 定主思考 / 提前行动 / 机器人优先改定主
+   * ============================================================ */
+  section('定主思考 · 在线房间设置');
+  var ts = new Table({
+    code: 'TS', dataDir: path.join(TMP, 'TS'), trickDisplayMs: 0,
+    botDelayMs: 1, playDelayMs: 1, rng: seeded(4242)
+  });
+  var sa = ts.join('甲S'), sb = ts.join('乙S');
+  ok(ts.snapshot(sa.token).declareThinkMs === 15000,
+    '新房间默认定主思考 15000 毫秒（并随快照广播）');
+  ok(ts.act(sa.token, { type: 'settings', declareThinkMs: 1234 }).ok,
+    '东家可在房间设置里修改定主思考时长');
+  ok(ts.snapshot(sb.token).declareThinkMs === 1234,
+    '所有玩家的快照同步到新的定主思考时长');
+  var setGuest = ts.act(sb.token, { type: 'settings', declareThinkMs: 500 });
+  ok(setGuest.ok === false && /东家|坐「东」方/.test(setGuest.error),
+    '非东家不能改房间的定主思考设置');
+  ok(ts.act(sa.token, { type: 'settings', declareThinkMs: 999999 }).ok &&
+    ts.snapshot(sa.token).declareThinkMs === 60000,
+    '定主思考时长上限夹到 60000 毫秒');
+  ok(ts.act(sa.token, { type: 'settings', declareThinkMs: -1 }).ok &&
+    ts.snapshot(sa.token).declareThinkMs === 0,
+    '定主思考时长下限夹到 0（跳过思考阶段）');
+
+  section('定主思考 · 任意真人可提前行动 / 重复与非 pending 拒绝');
+  var th = new Table({
+    code: 'TH', dataDir: path.join(TMP, 'TH'), trickDisplayMs: 0,
+    botDelayMs: 1, playDelayMs: 1, declareThinkMs: 140, rng: seeded(2026)
+  });
+  var h0 = th.join('东H'), h1 = th.join('北H'), h2 = th.join('西H'), h3 = th.join('南H');
+  ok(th.act(h0.token, { type: 'start' }).ok, '四位真人开局（定主思考 140 毫秒）');
+  var hs = th.snapshot(h0.token);
+  ok(hs.round.declareThinking === true, '开局先进入「定主思考」子阶段');
+  ok(hs.round.declareRemainingMs > 0 && hs.round.declareRemainingMs <= 140,
+    '快照带剩余思考毫秒数：' + hs.round.declareRemainingMs);
+  ok(hs.round.pendingType === null && hs.round.pendingSeat === null,
+    '思考阶段不设置 pending（不会自动弹窗）');
+  ok(Array.isArray(hs.round.mine.declareOptions) && hs.round.mine.declareOptions !== null,
+    '思考阶段向真人下发可定主组合（mine.declareOptions）');
+  ok(hs.round.declareActed.join(',') === 'false,false,false,false',
+    '开局四家定主 acted 都是 false');
+  ok(hs.round.mine.canDeclare === true, '第一局无庄，四位真人都可以定主');
+
+  // 思考期任意合规真人都能提前过，不必等第一个座位
+  var earlyPass = th.act(h2.token, { type: 'declarePass' });
+  ok(earlyPass.ok, '思考期非首个座位（西家）也能提前「过」');
+  var dup = th.act(h2.token, { type: 'declarePass' });
+  ok(dup.ok === false && /重复|已经/.test(dup.error),
+    '同一座位本局重复行动被服务端拒绝：' + dup.error);
+  hs = th.snapshot(h0.token);
+  ok(hs.round.declareActed[2] === true && hs.round.declareActed[0] === false,
+    '提前行动只标记该座位 acted，不结束思考阶段');
+  ok(hs.round.declareThinking === true && hs.round.pendingType === null && hs.round.pendingSeat === null,
+    '提前行动后思考继续倒计时，且仍不产生 pending');
+
+  await waitUntil(function () {
+    var s = th.snapshot(h0.token);
+    return s.round && s.round.declareThinking === false && s.round.pendingType === 'declare';
+  }, 3000);
+  var sAfter = th.snapshot(h0.token);
+  ok(sAfter.round.pendingType === 'declare' && sAfter.round.pendingSeat === 1,
+    '思考结束进入定主中：先轮到未行动的首个顺序座位（北家 1），已行动的西家不二次弹窗');
+  var earlyOut = th.act(h3.token, { type: 'declarePass' });
+  ok(earlyOut.ok === false && /还没轮到你/.test(earlyOut.error),
+    '定主中非 pending 座位提交被拒绝：' + earlyOut.error);
+  ok(th.act(h1.token, { type: 'declarePass' }).ok, 'pending 位北家提交「过」成功');
+  await waitUntil(function () {
+    var s = th.snapshot(h0.token);
+    return s.round.pendingType === 'declare' && s.round.pendingSeat === 3;
+  }, 2000);
+  ok(th.act(h3.token, { type: 'declarePass' }).ok, '轮到南家 3 提交「过」成功');
+  await waitUntil(function () {
+    var s = th.snapshot(h0.token);
+    return s.round.pendingType === 'declare' && s.round.pendingSeat === 0;
+  }, 2000);
+  ok(th.act(h0.token, { type: 'declarePass' }).ok, '最后轮到东家 0 提交「过」成功');
+  await waitUntil(function () { return th.phase === 'kitty'; }, 2000);
+  var sEnd = th.snapshot(h0.token);
+  ok(sEnd.round && sEnd.round.declareActed.every(Boolean),
+    '四家每家只行动一次，全部行动完进入扣底阶段');
+  ok(sEnd.phase === 'kitty', '定主中结束后阶段推进到 kitty');
+
+  section('定主 · 坐庄人服务端拒绝');
+  var tz = new Table({
+    code: 'TZ', dataDir: path.join(TMP, 'TZ'), trickDisplayMs: 0,
+    botDelayMs: 1, playDelayMs: 1, declareThinkMs: 200, rng: seeded(77)
+  });
+  var z0 = tz.join('东Z'), z1 = tz.join('北Z'), z2 = tz.join('西Z'), z3 = tz.join('南Z');
+  ok(tz.act(z0.token, { type: 'start' }).ok, '坐庄人测试开局');
+  tz.round.determineZhuang = false;
+  tz.round._zhuangSeat = null;
+  var sz = tz.snapshot(z0.token);
+  ok(sz.round.zhuangSeat === 0 && sz.round.mine.canDeclare === false,
+    '坐庄人（东家 0）的 mine.canDeclare=false');
+  var rz = tz.act(z0.token, { type: 'declarePass' });
+  ok(rz.ok === false && /坐庄人/.test(rz.error),
+    '坐庄人定主在服务端被拒绝（思考期也不能提交）：' + rz.error);
+  ok(tz.snapshot(z0.token).round.declareActed[0] === false,
+    '被拒绝的坐庄人没有被标记为已行动');
+
+  section('定主中 · 机器人优先且可用形式二改定主人定主');
+  var tr = new Table({
+    code: 'TR', dataDir: path.join(TMP, 'TR'), trickDisplayMs: 0,
+    botDelayMs: 1, playDelayMs: 1, declareThinkMs: 320, rng: seeded(999),
+    difficulty: 'medium'
+  });
+  var r0 = tr.join('东R');
+  tr.act(r0.token, { type: 'bot', dir: 'N', on: true });
+  tr.act(r0.token, { type: 'bot', dir: 'W', on: true });
+  tr.act(r0.token, { type: 'bot', dir: 'S', on: true });
+  ok(tr.act(r0.token, { type: 'start' }).ok, '1 真人 + 3 机器人开局（定主思考 320 毫秒）');
+  var rr = tr.round;
+  ok(!!rr && rr.trumpRank >= 3, '牌局已发牌');
+  // 从整副已发牌（含底牌）重新分配手牌，构造可确定验证的牌型：
+  // 真人只拿形式一（单张级牌），北家机器人拿同花色对级牌的形式二 + 主花色大牌。
+  var allCards = [];
+  rr.hands.forEach(function (hand) { allCards = allCards.concat(hand); });
+  allCards = allCards.concat(rr.kitty || []);
+  function takeCard(pred) {
+    for (var k = 0; k < allCards.length; k++) {
+      if (pred(allCards[k])) return allCards.splice(k, 1)[0];
+    }
+    return null;
+  }
+  var rank = rr.trumpRank;
+  var S = 'S', H = 'H';
+  var bJoker = takeCard(function (c) { return c.joker === 'BJ'; });
+  var bTwo = takeCard(function (c) { return !c.joker && c.rank === 2; });
+  var bLv1 = takeCard(function (c) { return !c.joker && c.rank === rank && c.suit === S; });
+  var bLv2 = takeCard(function (c) { return !c.joker && c.rank === rank && c.suit === S; });
+  var hJoker = takeCard(function (c) { return c.joker === 'SJ'; });
+  var hTwo = takeCard(function (c) { return !c.joker && c.rank === 2; });
+  var hLv = takeCard(function (c) { return !c.joker && c.rank === rank && c.suit === H; });
+  ok(!!(bJoker && bTwo && bLv1 && bLv2 && hJoker && hTwo && hLv),
+    '成功构造形式一（真人）与形式二（机器人）的定主牌');
+  var botHand = [bJoker, bTwo, bLv1, bLv2];
+  while (botHand.length < 25) {
+    var sCard = takeCard(function (c) {
+      return !c.joker && c.suit === S && c.rank !== 2 && c.rank !== rank;
+    });
+    if (sCard) botHand.push(sCard);
+    else break;
+  }
+  var humanHand = [hJoker, hTwo, hLv];
+  while (humanHand.length < 25) {
+    var fCard = takeCard(function (c) {
+      return !c.joker && c.rank !== 2 && c.rank !== rank;
+    });
+    if (fCard) humanHand.push(fCard);
+    else break;
+  }
+  ok(botHand.length === 25 && humanHand.length === 25,
+    '构造手牌均为 25 张（机器人 ' + botHand.length + ' / 真人 ' + humanHand.length + '）');
+  var rest = allCards.slice();
+  var remainingHands = [[], [], [], []];
+  remainingHands[0] = humanHand;
+  remainingHands[1] = botHand;
+  for (var rseat = 2; rseat < 4; rseat++) {
+    remainingHands[rseat] = rest.splice(0, 25);
+  }
+  rr.hands = remainingHands;
+  rr.kitty = rest.slice();
+  rr.kittyOriginal = rest.slice();
+  var hOpts = rr.declarationOptions(0);
+  var bOpts = rr.declarationOptions(1);
+  ok(hOpts.length === 1 && hOpts[0].strength === 1 && hOpts[0].trumpSuit === H,
+    '真人只拿到形式一（单张 ♥' + rank + '）');
+  var bPair = bOpts.filter(function (o) { return o.strength === 2 && o.trumpSuit === S; })[0];
+  ok(!!bPair, '北家机器人拿到形式二（对 ♠' + rank + '）');
+  ok(!!bPair && E.declarationScore(botHand, rank, bPair).score >= 50,
+    '机器人形式二手牌评分达到定主门槛：' + (bPair ? E.declarationScore(botHand, rank, bPair).score : '无'));
+
+  var humanEarly = tr.act(r0.token, { type: 'declare', index: 0 });
+  ok(humanEarly.ok, '真人在定主思考期提前用形式一定主成功');
+  var rs1 = tr.snapshot(r0.token);
+  ok(rs1.round.declareThinking === true, '真人提前定主后思考倒计时继续');
+  ok(rs1.round.declareActed[0] === true && rs1.round.declareActed[1] === false,
+    '真人已 acted，机器人思考期尚未行动');
+  ok(rs1.round.bestDeclaration && rs1.round.bestDeclaration.seat === 0 &&
+    rs1.round.bestDeclaration.strength === 1,
+    '当前最强定主是真人东家的形式一');
+  var dupR = tr.act(r0.token, { type: 'declarePass' });
+  ok(dupR.ok === false && /重复|已经/.test(dupR.error),
+    '真人提前定主后不能再提交第二次：' + dupR.error);
+  ok(rs1.round.pendingType === null, '思考阶段不设置 pending，等倒计时结束');
+
+  var overrideSnap = null;
+  await waitUntil(function () {
+    var s = tr.snapshot(r0.token);
+    overrideSnap = s;
+    return s.round && s.round.bestDeclaration && s.round.bestDeclaration.seat === 1;
+  }, 4000).catch(function () { return null; });
+  ok(overrideSnap && overrideSnap.round.bestDeclaration &&
+    overrideSnap.round.bestDeclaration.seat === 1 &&
+    overrideSnap.round.bestDeclaration.strength === 2,
+    '定主中机器人优先行动，用形式二压过真人的形式一（改定主）');
+  ok(overrideSnap && /改定主/.test(overrideSnap.round.centerMsg || ''),
+    '中心提示写明「改定主」：' + (overrideSnap && overrideSnap.round.centerMsg));
+  ok(overrideSnap && overrideSnap.round.declareActed[0] === true &&
+    overrideSnap.round.declareActed[1] === true,
+    '机器人改定主后真人 acted 保持 true（不会二次行动）');
+  await waitUntil(function () {
+    var s = tr.snapshot(r0.token);
+    return s.phase === 'kitty' || s.phase === 'playing' || s.phase === 'roundEnd';
+  }, 4000);
+  ok(tr.phase !== 'declare', '机器人全部走完并跳过已行动真人，定主结束进入扣底');
+  ok(tr.declareActed[0] === true && tr.declareActed[1] === true &&
+    tr.declareActed[2] === true && tr.declareActed[3] === true,
+    '四家都已行动一次');
 
   section('完整一局 + 回顾持久化');
   ok(t.act(a.token, { type: 'auto', on: true, strategy: 'team', intervalMs: 50 }).ok, '真人开托管');

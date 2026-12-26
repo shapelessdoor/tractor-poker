@@ -1267,8 +1267,7 @@ body.spec-mode .hand-dock {
    面板高度直接砍半，看客不用再上下滚四屏去看四家。 */
 #specHands { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--board-gap); }
 body.online-mode #ctlPartner,
-body.online-mode #ctlTrick, body.online-mode #tipTrick,
-body.online-mode #ctlThink, body.online-mode #tipThink { display: none; }
+body.online-mode #ctlTrick, body.online-mode #tipTrick { display: none; }
 body.online-mode #handRow0.active,
 body.online-mode #handRow2.active { box-shadow: inset 0 0 0 2px var(--brand); }
 body.online-mode .dir-badge { cursor: default; }

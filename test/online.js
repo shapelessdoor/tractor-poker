@@ -35,6 +35,8 @@ process.env.SS_BOT_DELAY_MS = '1';
 process.env.SS_PLAY_DELAY_MS = '30';
 process.env.SS_TRICK_MS = '1';
 process.env.SS_ABSENT_GRACE_MS = '500';   // 真人退出房间后 0.5 秒就由机器人接管
+// 旧流程用例不等 15 秒思考；新的在线定主思考流程在后面的独立房间设置 4 秒验证。
+process.env.SS_DECLARE_THINK_MS = '0';
 
 const srv = require('../server.js');
 
@@ -302,12 +304,12 @@ const DIRS = ['E', 'N', 'W', 'S'];
        /🤖/.test((dA.getElementById('seat3') || {}).textContent || ''),
       '牌桌上两台机器人的名牌都挂 🤖 徽章');
 
-    // 「立即开始定主」是**单机「定主思考」阶段专有**的按钮。
-    // 进在线房间会掐断本地思考循环，G.thinking 必须复位 —— 否则它会一直顶着，
-    // 把「出牌」按钮盖掉（真实 bug：已进入第一轮出牌还显示此按钮）。
+    // 进在线房间会掐断本地思考循环，G.thinking 必须复位；本房间
+    // SS_DECLARE_THINK_MS=0（跳过思考），所以定主阶段也没有「立即开始定主」。
+    // 在线思考期的按钮/弹窗行为在后面的独立房间设置 4 秒验证。
     ok(!GA.thinking, '进入在线房间后 G.thinking 已复位（本地「定主思考」不会残留）');
     ok(!/立即开始定主/.test(dA.getElementById('actionbar').textContent),
-      '在线定主阶段的操作栏不显示「立即开始定主」');
+      '在线定主阶段（本房间跳过定主思考）的操作栏不显示「立即开始定主」');
 
     // 我是东（seat0）→ 下方=东、右=北、上=西、左=南
     const badgeOf = (doc, id) => doc.querySelector('#' + id + ' .dir-badge');
@@ -632,6 +634,146 @@ const DIRS = ['E', 'N', 'W', 'S'];
     ok(specRowsEnd.length === 1 && /老三/.test(specRowsEnd[0].textContent),
       '反复进出 4 轮后看客区仍只有「老三」，没有同名幽灵：' +
       specRowsEnd.map((r) => r.textContent.trim()).join(' | '));
+
+    /* ================= 9. 在线定主两阶段（房间设置 / 定主思考） ================= */
+    section('在线定主两阶段 · 房间设置 / 定主思考 / 提前定主 / 机器人优先');
+    const P1 = openPage();
+    const w1 = P1.window, d1 = w1.document;
+    await waitUntil(() => w1.ShuangShengApp && w1.ShuangShengApp.G.round, 10000, '页面 P1 初始化');
+    const G1 = w1.ShuangShengApp.G;
+    d1.getElementById('btnOnline').click();
+    await waitUntil(() => !d1.getElementById('modalOnline').classList.contains('hidden'), 3000, 'P1 在线窗');
+    d1.getElementById('myName').value = '阿思';
+    d1.getElementById('btnCreateRoom').click();
+    await waitUntil(() => G1.online && Array.from(G1.netRoomCode || '').length === 2, 8000, 'P1 开桌');
+    await waitUntil(() => !d1.getElementById('modalLobby').classList.contains('hidden'), 5000, 'P1 大厅');
+    const ROOM_B = G1.netRoomCode;
+    ok(G1.mySeat === 0, 'P1 开桌坐东');
+
+    const P2 = openPage();
+    const w2 = P2.window, d2 = w2.document;
+    await waitUntil(() => w2.ShuangShengApp && w2.ShuangShengApp.G.round, 10000, '页面 P2 初始化');
+    const G2 = w2.ShuangShengApp.G;
+    d2.getElementById('btnOnline').click();
+    await waitUntil(() => !d2.getElementById('modalOnline').classList.contains('hidden'), 3000, 'P2 在线窗');
+    d2.getElementById('joinCode').value = ROOM_B;
+    d2.getElementById('myName').value = '阿北';
+    d2.getElementById('btnJoinRoom').click();
+    await waitUntil(() => G2.online && G2.netRoomCode === ROOM_B, 8000, 'P2 加入房间');
+    await waitUntil(() => G2.mySeat === 1, 5000, 'P2 坐北');
+    ok(G2.mySeat === 1, 'P2 加入后自动坐北（座位 1）');
+
+    for (const dir of ['W', 'S']) {
+      const b = d1.querySelector('#lobbyBody [data-bot="' + dir + '"][data-on="1"]');
+      ok(!!b, '东家 P1 可把「' + dir + '」空位设为机器人');
+      if (b) b.click();
+      const idx = dir === 'W' ? 2 : 3;
+      await waitUntil(() => G1.netLobby && G1.netLobby.seats[idx].isBot, 5000, dir + ' 变机器人');
+    }
+    ok(G1.netLobby.seats[2].isBot && G1.netLobby.seats[3].isBot,
+      '西 / 南两席为机器人 → 2 真人 + 2 机器人开局');
+
+    // 在线房间设置的定主思考时长：默认 0（环境变量）→ 东家改为 4000 → 所有客户端同步
+    await waitUntil(() => G1.declareThinkMs === 0 && G2.declareThinkMs === 0, 5000,
+      '在线默认定主思考 0 同步');
+    ok(d1.getElementById('declareThink').value === '0' &&
+       d2.getElementById('declareThink').value === '0',
+      '在线默认定主思考 0 同步到双方设置输入框');
+    const dk1 = d1.getElementById('declareThink');
+    dk1.value = '4000';
+    dk1.dispatchEvent(new w1.Event('change'));
+    await waitUntil(() => G1.declareThinkMs === 4000 && G2.declareThinkMs === 4000 &&
+      d2.getElementById('declareThink').value === '4000', 5000, '东家设置定主思考 4000 广播');
+    ok(true, '东家在房间设置改定主思考=4000 毫秒 → 双方快照与输入框同步');
+
+    const dk2 = d2.getElementById('declareThink');
+    dk2.value = '500';
+    dk2.dispatchEvent(new w2.Event('change'));
+    await waitUntil(() => G2.declareThinkMs === 4000 && dk2.value === '4000', 5000,
+      '非东家设置被拒并回滚');
+    ok(true, '非东家改定主思考被服务端拒绝 → 客户端回滚到房间值 4000');
+
+    const startB = d1.querySelector('#btnLobbyStart');
+    ok(!!startB && !startB.disabled, '两真人两机器人 → 东家可开始');
+    startB.click();
+    await waitUntil(() => G1.round && G1.round.phase === 'declaring' && G1.thinking, 8000,
+      'P1 进入定主思考');
+    await waitUntil(() => G2.round && G2.round.phase === 'declaring' && G2.thinking, 8000,
+      'P2 进入定主思考');
+    ok(G1.phaseName === '定主思考' && G2.phaseName === '定主思考',
+      '在线开局双方都进入「定主思考」子阶段');
+    ok(/定主思考/.test(d1.getElementById('actionbar').textContent) &&
+       /立即开始定主/.test(d1.getElementById('actionbar').textContent) &&
+       !!d1.getElementById('btnThinkSkip'),
+      'P1 思考阶段显示倒计时与「立即开始定主」按钮');
+    ok(!!d2.getElementById('btnThinkSkip'), 'P2 思考阶段也有自己的「立即开始定主」按钮');
+    ok(d1.getElementById('modalDeclare').classList.contains('hidden') &&
+       d2.getElementById('modalDeclare').classList.contains('hidden'),
+      '在线定主思考期间双方都不会自动弹出定主窗');
+    ok(G1.pendingType === null && G1.pendingSeat === null &&
+       G2.pendingType === null && G2.pendingSeat === null,
+      '服务端思考阶段不下发 pending（不会自动开窗）');
+    const sec0 = G1.thinkingSec;
+    ok(sec0 >= 3, '客户端按快照剩余毫秒显示倒计时：' + sec0 + ' 秒');
+
+    // P1 点击「立即开始定主」：只本人弹窗，P2 继续倒计时，机器人仍不动
+    d1.getElementById('btnThinkSkip').click();
+    await waitUntil(() => !d1.getElementById('modalDeclare').classList.contains('hidden'), 2000,
+      'P1 提前弹定主窗');
+    ok(G1.earlyDeclareOpen && G1.thinking, 'P1 点「立即开始定主」只打开本人弹窗，思考继续');
+    ok(!G2.earlyDeclareOpen && d2.getElementById('modalDeclare').classList.contains('hidden'),
+      'P2 没有被 P1 的点击带着弹窗，继续倒计时');
+    ok(!G1.round.bestDeclaration && G1.declareActed[2] === false && G1.declareActed[3] === false,
+      '思考阶段机器人尚未行动，当前没有最强定主');
+    d1.getElementById('btnPassDeclare').click();
+    await waitUntil(() => G1.declareActed[0] === true &&
+      d1.getElementById('modalDeclare').classList.contains('hidden'), 4000, 'P1 提前过生效');
+    await sleep(60);
+    ok(G1.thinking && G2.thinking, 'P1 提前过后双方仍在定主思考倒计时（不提前结束）');
+    ok(!G2.earlyDeclareOpen && d2.getElementById('modalDeclare').classList.contains('hidden'),
+      'P2 仍未被弹窗打扰');
+    ok(/你已完成定主 \/ 过/.test(d1.getElementById('actionbar').textContent),
+      'P1 操作栏提示已完成定主/过，等待倒计时');
+
+    // P2 也点「立即开始定主」，但暂不提交：倒计时继续并本地递减
+    d2.getElementById('btnThinkSkip').click();
+    await waitUntil(() => !d2.getElementById('modalDeclare').classList.contains('hidden'), 2000,
+      'P2 提前弹定主窗');
+    ok(G2.earlyDeclareOpen && G2.thinking, 'P2 点「立即开始定主」只打开本人弹窗');
+    ok(d1.getElementById('modalDeclare').classList.contains('hidden'),
+      'P1 已行动不会二次弹窗');
+    await sleep(1000);
+    ok(G1.thinking, 'P2 暂未提交，倒计时继续走满');
+    ok(G1.thinkingSec < sec0,
+      '客户端倒计时按快照重锚本地递减：' + sec0 + ' → ' + G1.thinkingSec + ' 秒');
+
+    // 思考倒计时结束 → 关闭提前弹窗，机器人先行动，再给未行动的 P2 pending 自动弹窗
+    await waitUntil(() => !G2.thinking && G2.round && G2.round.phase === 'declaring' &&
+      G2.pendingType === 'declare' && G2.pendingSeat === 1, 12000, 'P2 收到定主中 pending');
+    ok(G2.pendingType === 'declare' && G2.pendingSeat === 1,
+      '思考结束后机器人走完，未行动真人 P2 成为 pending');
+    ok(G2.declareActed[2] === true && G2.declareActed[3] === true,
+      '服务端定主中两台机器人都已优先行动');
+    ok(G2.declareActed[0] === true && G2.declareActed[1] === false,
+      'P1 思考期已过保持 acted；P2 还未行动');
+    ok(G2.earlyDeclareOpen === false, '思考倒计时结束未提交 → 提前打开标记被清理');
+    ok(!d2.getElementById('modalDeclare').classList.contains('hidden'),
+      '定主中 pending 轮到 P2 → 自动弹出 P2 的定主窗');
+    ok(d1.getElementById('modalDeclare').classList.contains('hidden'),
+      'P1 不会二次弹出定主窗');
+    ok(!d1.getElementById('btnThinkSkip') && !d2.getElementById('btnThinkSkip'),
+      '思考结束后双方都没有「立即开始定主」残留按钮');
+
+    d2.getElementById('btnPassDeclare').click();
+    await waitUntil(() => G2.declareActed[1] === true &&
+      G2.round && G2.round.phase !== 'declaring', 8000, 'P2 提交后定主结束');
+    await waitUntil(() => G1.round && G1.round.phase !== 'declaring', 8000, 'P1 同步离开定主');
+    ok(d2.getElementById('modalDeclare').classList.contains('hidden'),
+      'P2 提交后定主弹窗关闭');
+    ok(!G1.thinking && !G2.thinking, '双方定主思考状态都已复位');
+    ok(!/立即开始定主/.test(d1.getElementById('actionbar').textContent) &&
+       !/定主思考/.test(d1.getElementById('actionbar').textContent),
+      '后续阶段操作栏无「立即开始定主 / 定主思考」残留');
   } catch (e) {
     fail++;
     console.log('  FAIL  未捕获：' + ((e && e.stack) || e));

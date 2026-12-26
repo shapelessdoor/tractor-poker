@@ -47,6 +47,7 @@
   var KITTY_FACE_DOWN_MS2 = 1400;
   var NEXT_ROUND_AUTO_MS = 120000; // 结算后无人点「下一局」则自动继续
   var ABSENT_GRACE_MS = 8000;      // 真人退出 / 掉线后的宽限期：这段时间内仍等他，超时才由机器人接管
+  var DECLARE_THINK_MS = 15000;    // 每局定主前的思考阶段默认时长（房间设置可改，0 = 跳过）
 
   var tokenSeq = 0;
   function newToken() {
@@ -58,6 +59,12 @@
 
   function delay(ms) {
     return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  function clampThink(v) {
+    v = Number(v);
+    if (!isFinite(v)) return DECLARE_THINK_MS;
+    return Math.max(0, Math.min(60000, Math.round(v)));
   }
 
   function cardShort(c) {
@@ -91,6 +98,8 @@
     this.playDelayMs = opts.playDelayMs != null ? opts.playDelayMs : PLAY_DELAY_MS;
     this.difficulty = opts.difficulty || 'medium';
     this.dealStyle = opts.dealStyle || 'balanced';
+    this.declareThinkMs = opts.declareThinkMs != null
+      ? clampThink(opts.declareThinkMs) : DECLARE_THINK_MS;
     // 真人退出房间 / 掉线后的宽限期（毫秒）：先等他回来，超时就让机器人顶上
     this.absentGraceMs = opts.absentGraceMs != null ? opts.absentGraceMs : ABSENT_GRACE_MS;
 
@@ -127,6 +136,9 @@
     this.pendingSeat = null;
     this.declareOrder = [];
     this.declareIdx = 0;
+    this.declareActed = [false, false, false, false]; // 本局各座位是否已定主 / 过（每座位只决定一次）
+    this.declareThinking = false;   // 是否处于「定主思考」子阶段（机器人不动、不自动弹窗）
+    this.declareEndsAt = 0;         // 定主思考截止时间（毫秒时间戳）
     this.showingTrick = false;
     this.lastTrick = null;
     this.centerMsg = '';
@@ -421,6 +433,9 @@
     if (!this._isHost(token)) return { ok: false, error: '只有坐「东」方的玩家可以改设置' };
     if (s.difficulty && ['easy', 'medium', 'hard'].indexOf(s.difficulty) >= 0) this.difficulty = s.difficulty;
     if (s.dealStyle && ['balanced', 'tractor', 'points', 'trump', 'single'].indexOf(s.dealStyle) >= 0) this.dealStyle = s.dealStyle;
+    if (s.declareThinkMs != null && isFinite(Number(s.declareThinkMs))) {
+      this.declareThinkMs = clampThink(s.declareThinkMs);
+    }
     this._changed();
     return { ok: true };
   };
@@ -445,6 +460,9 @@
     this.winnerTeam = null;
     this.stats = { rounds: 0, teamWins: { 0: 0, 1: 0 }, totalPoints: { 0: 0, 1: 0 }, bestAdvance: { 0: 0, 1: 0 } };
     this.record = null;
+    this.declareThinking = false;
+    this.declareEndsAt = 0;
+    this.declareActed = [false, false, false, false];
   };
 
   // ------------------------------------------------------------------
@@ -499,51 +517,108 @@
   };
 
   // ---- 定主 ----
+  // 两个子阶段：
+  //   ① 定主思考（declareThinkMs > 0）：机器人不动；合规真人可提前提交
+  //      declare / declarePass（每座位本局一次）；倒计时结束才进入 ②。
+  //   ② 定主中：机器人 / 托管 / 缺席席位优先行动（可用更强组合改定主），
+  //      然后按固定次序给未行动真人下发 pending；全部合规座位行动完 → 扣底。
+  Table.prototype._allDeclareActed = function (r) {
+    if (!r) return true;
+    for (var i = 0; i < 4; i++) {
+      if (!r.canDeclare(i)) continue; // 坐庄人不能定主，不计入
+      if (!this.declareActed[i]) return false;
+    }
+    return true;
+  };
+
+  Table.prototype._botLikeDeclareSeat = function (seat) {
+    return this._isBot(seat) || this._autoOn(seat) || this._absent(seat);
+  };
+
+  Table.prototype._finishDeclare = function () {
+    var r = this.round;
+    if (!r) return false;
+    r.endDeclaring();
+    this.phase = 'kitty';
+    this.pendingType = null; this.pendingSeat = null;
+    this.declareThinking = false;
+    this.declareEndsAt = 0;
+    this._kittyPicked = false;
+    this._kittyFaceDownDone = false;
+    this.centerMsg = '';
+    this._changed();
+    return true;
+  };
+
   Table.prototype._advanceDeclare = async function (tk) {
     var r = this.round;
     if (!r) return false;
+    if (this.phase !== 'declare') return false;
 
-    if (this.declareIdx >= this.declareOrder.length) {
-      r.endDeclaring();
-      this.phase = 'kitty';
-      this.pendingType = null; this.pendingSeat = null;
-      this._kittyPicked = false;
-      this._kittyFaceDownDone = false;
-      this.centerMsg = '';
+    // ---- ① 定主思考：只走倒计时（真人可提前 action；机器人不动）----
+    if (this.declareThinking) {
+      if (this.pendingType || this.pendingSeat != null) {
+        this.pendingType = null; this.pendingSeat = null;
+        this._changed();
+      }
+      var left = this.declareEndsAt - Date.now();
+      if (left > 0) {
+        await delay(Math.min(left, 100));
+        if (tk !== this._runToken) return false;
+        if (this.phase !== 'declare' || this.round !== r || !this.declareThinking) return false;
+        return true;
+      }
+      this.declareThinking = false;
+      this.declareEndsAt = 0;
       this._changed();
       return true;
     }
 
-    var seat = this.declareOrder[this.declareIdx];
-    if (!r.canDeclare(seat)) { this.declareIdx++; return true; }
+    if (this._allDeclareActed(r)) return this._finishDeclare();
 
-    // 机器人 / 托管 / **真人已退出房间** → 都由程序代打，牌局不会卡住
-    var botLike = this._isBot(seat) || this._autoOn(seat) || this._absent(seat);
-    if (botLike) {
+    // ---- ② 定主中：机器人 / 托管 / 缺席优先（可改定主压过真人）----
+    var botSeat = -1;
+    for (var bi = 0; bi < this.declareOrder.length; bi++) {
+      var bs = this.declareOrder[bi];
+      if (this.declareActed[bs] || !r.canDeclare(bs)) continue;
+      if (this._botLikeDeclareSeat(bs)) { botSeat = bs; break; }
+    }
+    if (botSeat >= 0) {
       if (this.pendingType || this.pendingSeat != null) {
         this.pendingType = null; this.pendingSeat = null;
         this._changed();
       }
       await delay(this.botDelayMs);
       if (tk !== this._runToken) return false;
-      if (this.phase !== 'declare') return false;
-      // 机器人不覆盖真人已做的定主
-      var best = r.bestDeclaration;
-      var bestIsHuman = !!(best && best.seat != null && this._isHuman(best.seat) && !this._autoOn(best.seat));
-      if (!bestIsHuman) {
-        var decl = Bots.botDeclare(r.hands[seat], r.trumpRank, r.bestDeclaration, this.difficulty, seat, r.defendingTeam);
-        if (decl && r.declare(seat, decl)) {
-          this.centerMsg = this._name(seat) + ' 定主 ' + declUseLabel(decl);
-        }
+      if (this.phase !== 'declare' || this.round !== r) return false;
+      if (this.declareThinking) return false;
+      if (this.declareActed[botSeat] || !r.canDeclare(botSeat)) return true;
+      // 延时期间托管被关 / 离线真人回来了 → 让回真人处理
+      if (!this._botLikeDeclareSeat(botSeat)) return true;
+      var prevBest = r.bestDeclaration;
+      var decl = Bots.botDeclare(r.hands[botSeat], r.trumpRank, r.bestDeclaration,
+        this.difficulty, botSeat, r.defendingTeam);
+      if (decl && r.declare(botSeat, decl)) {
+        this.centerMsg = this._name(botSeat) + (prevBest ? ' 改定主 ' : ' 定主 ') + declUseLabel(decl);
       }
-      this.declareIdx++;
+      this.declareActed[botSeat] = true;
       this._changed();
       return true;
     }
 
-    if (this.pendingType !== 'declare' || this.pendingSeat !== seat) {
+    // ---- ③ 机器人走完 → 按固定次序给未行动真人自动弹窗 ----
+    var humanSeat = -1;
+    for (var hi = 0; hi < this.declareOrder.length; hi++) {
+      var hs = this.declareOrder[hi];
+      if (this.declareActed[hs] || !r.canDeclare(hs)) continue;
+      humanSeat = hs;
+      break;
+    }
+    if (humanSeat < 0) return this._finishDeclare();
+
+    if (this.pendingType !== 'declare' || this.pendingSeat !== humanSeat) {
       this.pendingType = 'declare';
-      this.pendingSeat = seat;
+      this.pendingSeat = humanSeat;
       this._changed();
     }
     return false; // 等真人
@@ -792,6 +867,9 @@
     this.declareOrder = [];
     for (var i = 1; i <= 4; i++) this.declareOrder.push((this.round.dealer + i) % 4);
     this.declareIdx = 0;
+    this.declareActed = [false, false, false, false];
+    this.declareThinking = this.declareThinkMs > 0;
+    this.declareEndsAt = this.declareThinking ? Date.now() + this.declareThinkMs : 0;
 
     this.phase = 'declare';
     this._changed();
@@ -842,13 +920,25 @@
 
   Table.prototype._doDeclare = function (token, index) {
     var e = this._entry(token);
-    var err = this._needTurn(e, 'declare');
-    if (err) return { ok: false, error: err };
+    if (!e) return { ok: false, error: '令牌无效' };
+    if (this.phase === 'lobby') return { ok: false, error: '还在落座阶段' };
+    if (this.phase !== 'declare') return { ok: false, error: '现在不是定主阶段' };
+    if (e.seat == null) return { ok: false, error: '看客不能定主' };
     var r = this.round;
+    if (!r || r.phase !== 'declaring') return { ok: false, error: '现在不是定主阶段' };
     var seat = e.seat;
+
+    // 每家本局只决定一次（思考期提前行动 / 定主中 pending 行动均算）
+    if (this.declareActed[seat]) return { ok: false, error: '你已经定主 / 过，本局不能重复行动' };
+    if (!r.canDeclare(seat)) return { ok: false, error: '坐庄人不能定主' };
+
+    // 思考期：任何合规真人都可提前行动；定主中：只有轮到自己（pending）才能行动
+    var myPending = this.pendingType === 'declare' && this.pendingSeat === seat;
+    if (!this.declareThinking && !myPending) return { ok: false, error: '还没轮到你' };
 
     if (index < 0) {
       r.declare(seat, null); // 不定主 / 过
+      this.centerMsg = this._name(seat) + ' 过';
     } else {
       var opts = r.declarationOptions(seat);
       var o = opts[index];
@@ -856,12 +946,16 @@
       if (r.bestDeclaration && o.strength <= r.bestDeclaration.strength) {
         return { ok: false, error: '压不过当前定主' };
       }
+      var prevBest = r.bestDeclaration;
       if (!r.declare(seat, o)) return { ok: false, error: '定主失败' };
-      this.centerMsg = this._name(seat) + ' 定主 ' + declUseLabel(o);
+      this.centerMsg = this._name(seat) + (prevBest ? ' 改定主 ' : ' 定主 ') + declUseLabel(o);
     }
+    this.declareActed[seat] = true;
     this.declareIdx++;
-    this.pendingType = null;
-    this.pendingSeat = null;
+    if (this.pendingType === 'declare' && this.pendingSeat === seat) {
+      this.pendingType = null;
+      this.pendingSeat = null;
+    }
     return { ok: true };
   };
 
@@ -964,6 +1058,9 @@
     this.phase = 'lobby';
     this.pendingType = null;
     this.pendingSeat = null;
+    this.declareThinking = false;
+    this.declareEndsAt = 0;
+    this.declareActed = [false, false, false, false];
     this.showingTrick = false;
     this.lastTrick = null;
     this.centerMsg = '';
@@ -1069,7 +1166,8 @@
       winnerTeam: this.winnerTeam,
       auto: this.auto,
       difficulty: this.difficulty,
-      dealStyle: this.dealStyle
+      dealStyle: this.dealStyle,
+      declareThinkMs: this.declareThinkMs
     };
 
     // 大厅信息**每个阶段都带**：牌局进行中也要能看落座方位与看客名单
@@ -1114,6 +1212,14 @@
       var isKittySeat = !isSpec && mySeat === r.kittySeat();
       var revealKitty = isSpec || r.phase === 'scoring' ||
         (r.phase === 'playing' && !r.kittyFaceDown && isKittySeat);
+      var declareRemainingMs = this.declareThinking
+        ? Math.max(0, this.declareEndsAt - Date.now()) : 0;
+      var myCanDeclare = !isSpec && r.phase === 'declaring' &&
+        !this.declareActed[mySeat] && r.canDeclare(mySeat);
+      var myDeclareOpen = myCanDeclare && (
+        this.declareThinking ||
+        (this.pendingType === 'declare' && this.pendingSeat === mySeat)
+      );
 
       snap.round = {
         roundNo: this.roundNo,
@@ -1158,14 +1264,17 @@
         pendingType: this.pendingType,
         declareIdx: this.declareIdx,
         declareCount: this.declareOrder.length,
+        declareThinking: !!this.declareThinking,
+        declareEndsAt: this.declareThinking ? this.declareEndsAt : 0,
+        declareRemainingMs: declareRemainingMs,
+        declareActed: this.declareActed.slice(),
         played: this.memory.played,
         mine: isSpec ? null : {
           seat: mySeat,
           hand: r.hands[mySeat],
-          canDeclare: r.phase === 'declaring' && r.canDeclare(mySeat),
-          declareOptions: (this.pendingType === 'declare' && this.pendingSeat === mySeat)
-            ? r.declarationOptions(mySeat) : null,
-          declareReq: (this.pendingType === 'declare' && this.pendingSeat === mySeat)
+          canDeclare: myCanDeclare,
+          declareOptions: myDeclareOpen ? r.declarationOptions(mySeat) : null,
+          declareReq: myDeclareOpen
             ? E.declarationRequirement(r.hands[mySeat], r.trumpRank) : null
         }
       };
