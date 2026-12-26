@@ -1,7 +1,7 @@
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **shuangsheng** (1694 symbols, 7295 relationships, 144 execution flows).
+This project is indexed by GitNexus as **tractor-poker** (1694 symbols, 7295 relationships, 144 execution flows).
 
 > Index stale? Run `node .gitnexus/run.cjs analyze --index-only` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? Bootstrap with `npx`, `bunx`, or `pnpm dlx` — e.g. `bunx gitnexus@latest analyze` (npm 11 npx crash; #1939).
 
@@ -25,10 +25,10 @@ This project is indexed by GitNexus as **shuangsheng** (1694 symbols, 7295 relat
 
 | Resource | Use for |
 | --- | --- |
-| `gitnexus://repo/shuangsheng/context` | Codebase overview, check index freshness |
-| `gitnexus://repo/shuangsheng/clusters` | All functional areas |
-| `gitnexus://repo/shuangsheng/processes` | All execution flows |
-| `gitnexus://repo/shuangsheng/process/{name}` | Step-by-step execution trace |
+| `gitnexus://repo/tractor-poker/context` | Codebase overview, check index freshness |
+| `gitnexus://repo/tractor-poker/clusters` | All functional areas |
+| `gitnexus://repo/tractor-poker/processes` | All execution flows |
+| `gitnexus://repo/tractor-poker/process/{name}` | Step-by-step execution trace |
 
 ## CLI
 

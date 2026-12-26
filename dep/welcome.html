@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#08241f">
+  <meta name="description" content="双升扑克 · 双扣（tractor-poker）网页版：无需安装，打开即玩。支持单机、双人同屏与在线多人房间。">
+  <title>双升扑克 · 双扣 ｜ tractor-poker</title>
+  <link rel="icon" href="/img/favicon.png" type="image/png">
+  <style>
+    :root {
+      --ink: #f5eedf;
+      --muted: #a8c1b6;
+      --deep: #061b17;
+      --felt: #0a2e27;
+      --felt-2: #0e3b31;
+      --gold: #e8c477;
+      --gold-soft: rgba(232, 196, 119, .16);
+      --line: rgba(232, 196, 119, .22);
+      --red: #db5a52;
+      --card: #fbf5e8;
+      --shadow: 0 28px 70px rgba(0, 0, 0, .38);
+      --display: "Noto Serif SC", "Source Han Serif SC", "Songti SC", STSong, Georgia, serif;
+      --sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      font-family: var(--sans);
+      line-height: 1.65;
+      background:
+        radial-gradient(900px 600px at 85% 8%, rgba(216, 164, 75, .18), transparent 65%),
+        radial-gradient(700px 500px at 8% 30%, rgba(50, 150, 118, .18), transparent 70%),
+        linear-gradient(160deg, #061b17 0%, #0a2e27 48%, #071f1a 100%);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      opacity: .32;
+      z-index: 0;
+      background-image:
+        linear-gradient(rgba(255, 255, 255, .025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, .025) 1px, transparent 1px);
+      background-size: 48px 48px;
+      mask-image: linear-gradient(to bottom, #000, transparent 78%);
+    }
+    a { color: inherit; text-decoration: none; }
+    button { font: inherit; }
+    :focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; }
+    .wrap { width: min(1180px, calc(100% - 40px)); margin-inline: auto; position: relative; z-index: 1; }
+
+    /* ---------- 顶部导航 ---------- */
+    .site-head {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(18px);
+      background: rgba(6, 27, 23, .72);
+      border-bottom: 1px solid rgba(232, 196, 119, .12);
+    }
+    .head-inner { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 72px; }
+    .brand { display: inline-flex; align-items: center; gap: 12px; min-width: 0; }
+    .brand-mark {
+      width: 40px; height: 40px; border-radius: 50%;
+      display: grid; place-items: center;
+      color: #10251e; font-size: 22px; font-weight: 900;
+      background: linear-gradient(145deg, #f6dfa3, #c99645);
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, .25) inset, 0 8px 24px rgba(0, 0, 0, .25);
+      flex: 0 0 auto;
+    }
+    .brand-text { display: flex; flex-direction: column; line-height: 1.15; }
+    .brand-text strong { font-family: var(--display); font-size: 18px; letter-spacing: .08em; }
+    .brand-text small { color: var(--muted); font-size: 10px; letter-spacing: .22em; text-transform: uppercase; margin-top: 3px; }
+    .nav { display: flex; align-items: center; gap: 26px; }
+    .nav a:not(.btn) { color: #c7d8d1; font-size: 14px; transition: color .2s ease; }
+    .nav a:not(.btn):hover { color: var(--gold); }
+
+    /* ---------- 按钮 ---------- */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+      min-height: 46px; padding: 0 22px; border-radius: 999px;
+      border: 1px solid transparent; cursor: pointer;
+      font-size: 14px; font-weight: 700; letter-spacing: .04em;
+      transition: transform .2s ease, box-shadow .2s ease, background .2s ease, border-color .2s ease;
+      white-space: nowrap;
+    }
+    .btn:hover { transform: translateY(-2px); }
+    .btn-gold {
+      color: #17251f;
+      background: linear-gradient(135deg, #f5dfa5, #d8a94f);
+      box-shadow: 0 10px 30px rgba(216, 169, 79, .25);
+    }
+    .btn-gold:hover { box-shadow: 0 14px 34px rgba(216, 169, 79, .35); }
+    .btn-ghost { color: var(--ink); border-color: var(--line); background: rgba(255, 255, 255, .035); }
+    .btn-ghost:hover { border-color: rgba(232, 196, 119, .55); background: rgba(232, 196, 119, .08); }
+    .btn-sm { min-height: 38px; padding-inline: 17px; font-size: 13px; }
+
+    /* ---------- 首屏 ---------- */
+    .hero { padding: clamp(56px, 9vw, 112px) 0 clamp(44px, 6vw, 76px); }
+    .hero-grid { display: grid; grid-template-columns: minmax(0, 1.04fr) minmax(0, .96fr); gap: clamp(28px, 5vw, 76px); align-items: center; }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 7px 13px; border: 1px solid var(--line); border-radius: 999px;
+      color: var(--gold); background: var(--gold-soft);
+      font-size: 12px; letter-spacing: .14em;
+    }
+    .eyebrow i { width: 6px; height: 6px; border-radius: 50%; background: #6fe3ae; box-shadow: 0 0 12px #6fe3ae; }
+    .hero h1 {
+      font-family: var(--display);
+      font-size: clamp(48px, 7.3vw, 92px);
+      line-height: 1.04;
+      letter-spacing: -.02em;
+      margin: 24px 0 22px;
+      font-weight: 800;
+    }
+    .hero h1 em { color: var(--gold); font-style: normal; display: inline-block; }
+    .hero-lead { max-width: 560px; color: #c7d8d1; font-size: clamp(15px, 1.6vw, 18px); margin: 0 0 30px; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 34px; }
+    .stats { display: flex; flex-wrap: wrap; gap: 0; border-top: 1px solid var(--line); max-width: 570px; }
+    .stat { padding: 18px 22px 0 0; margin-right: 22px; border-right: 1px solid var(--line); }
+    .stat:last-child { border-right: 0; margin-right: 0; padding-right: 0; }
+    .stat strong { display: block; font-family: var(--display); font-size: 27px; color: var(--gold); line-height: 1.1; }
+    .stat span { color: var(--muted); font-size: 12px; letter-spacing: .06em; }
+
+    /* ---------- 首屏牌桌舞台 ---------- */
+    .stage-wrap { position: relative; min-height: 500px; display: grid; place-items: center; }
+    .stage-glow { position: absolute; width: min(430px, 86%); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, rgba(232, 196, 119, .22), transparent 65%); filter: blur(8px); }
+    .suit-float { position: absolute; font-family: var(--display); opacity: .18; color: var(--gold); user-select: none; pointer-events: none; }
+    .suit-1 { font-size: 74px; top: 16px; right: 14px; transform: rotate(12deg); }
+    .suit-2 { font-size: 58px; bottom: 44px; left: 8px; color: var(--red); transform: rotate(-14deg); }
+    .suit-3 { font-size: 40px; left: 18%; top: 9%; color: var(--ink); }
+    .stage {
+      --mx: 0; --my: 0;
+      position: relative;
+      width: min(100%, 520px);
+      padding: 22px;
+      border: 1px solid var(--line);
+      border-radius: 28px;
+      background: linear-gradient(160deg, rgba(17, 64, 54, .88), rgba(7, 31, 26, .92));
+      box-shadow: var(--shadow), 0 0 0 1px rgba(255, 255, 255, .04) inset;
+      transform: perspective(1100px) rotateX(calc(var(--my) * -3deg)) rotateY(calc(var(--mx) * 4deg));
+      transition: transform .25s ease;
+    }
+    .stage::after {
+      content: ""; position: absolute; inset: 12px; border-radius: 20px;
+      border: 1px dashed rgba(232, 196, 119, .18); pointer-events: none;
+    }
+    .stage-top { position: relative; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 11px; letter-spacing: .08em; color: var(--muted); }
+    .live-pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 999px; background: rgba(111, 227, 174, .1); color: #9be8c5; border: 1px solid rgba(111, 227, 174, .25); }
+    .live-pill i { width: 6px; height: 6px; border-radius: 50%; background: #6fe3ae; animation: pulse 2s infinite; }
+    .hud-row { position: relative; z-index: 3; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+    .hud-chip { padding: 6px 10px; border-radius: 9px; font-size: 11px; color: #d8e8e1; background: rgba(0, 0, 0, .16); border: 1px solid rgba(255, 255, 255, .07); }
+    .hud-chip b { color: var(--gold); font-weight: 600; }
+    .hand-stage { position: relative; height: 286px; margin: 6px 0 2px; display: flex; justify-content: center; align-items: center; }
+    .hand { position: relative; width: 100%; height: 100%; display: flex; justify-content: center; align-items: center; }
+    .pcard {
+      position: absolute;
+      width: clamp(92px, 18vw, 128px);
+      aspect-ratio: 5 / 7;
+      border-radius: 12px;
+      background: linear-gradient(150deg, #fffdf6, var(--card));
+      color: #1e2b25;
+      box-shadow: 0 14px 30px rgba(0, 0, 0, .34);
+      border: 1px solid rgba(36, 57, 47, .18);
+      transform-origin: 50% 115%;
+      transform: translateX(calc((var(--i) - 2) * 42px)) translateY(calc(var(--lift, 0) * -16px)) rotate(calc((var(--i) - 2) * 8deg));
+      transition: transform .35s cubic-bezier(.2, .8, .2, 1), box-shadow .25s ease;
+      padding: 10px;
+      overflow: hidden;
+      user-select: none;
+    }
+    .pcard::before { content: ""; position: absolute; inset: 5px; border: 1px solid rgba(36, 57, 47, .1); border-radius: 8px; pointer-events: none; }
+    .pcard:hover { transform: translateX(calc((var(--i) - 2) * 42px)) translateY(-42px) rotate(calc((var(--i) - 2) * 8deg + 2deg)); box-shadow: 0 24px 38px rgba(0, 0, 0, .42); z-index: 9; }
+    .pcard.red { color: #be3c3b; }
+    .pcard .corner { position: absolute; display: flex; flex-direction: column; align-items: center; line-height: 1; font-family: Georgia, "Times New Roman", serif; }
+    .pcard .corner.tl { top: 11px; left: 11px; }
+    .pcard .corner.br { bottom: 11px; right: 11px; transform: rotate(180deg); }
+    .pcard .corner b { font-size: 21px; font-weight: 700; }
+    .pcard .corner i { font-style: normal; font-size: 17px; margin-top: 2px; }
+    .pcard .pip { position: absolute; inset: 0; display: grid; place-items: center; font-family: Georgia, "Times New Roman", serif; font-size: clamp(34px, 5vw, 46px); opacity: .88; }
+    .pcard.joker .pip { font-size: clamp(32px, 5vw, 46px); }
+    .pcard.joker .corner b { font-size: 13px; letter-spacing: -1px; writing-mode: vertical-rl; }
+    .pcard.joker .corner i { font-size: 16px; }
+    .pcard.joker.big { color: #be3c3b; }
+    .pcard.joker.small { color: #1e2b25; }
+    .stage-bottom { position: relative; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 2px; }
+    .deal-note { font-size: 11px; color: var(--muted); min-height: 18px; }
+    .deal-btn { min-height: 38px; padding: 0 15px; font-size: 12px; }
+    .room-ticket {
+      position: absolute; right: -16px; bottom: 58px; z-index: 6;
+      display: flex; align-items: center; gap: 10px;
+      padding: 10px 14px; border-radius: 14px;
+      color: #1c2c26; background: linear-gradient(135deg, #f8e6b6, #deb565);
+      box-shadow: 0 16px 36px rgba(0, 0, 0, .28);
+      transform: rotate(3deg);
+      font-size: 12px;
+    }
+    .room-ticket strong { font-family: var(--display); font-size: 17px; letter-spacing: .1em; }
+    .room-ticket span { opacity: .7; font-size: 10px; letter-spacing: .08em; }
+
+    /* ---------- 通用章节 ---------- */
+    section { padding: clamp(54px, 7vw, 92px) 0; }
+    .section-kicker { color: var(--gold); font-size: 12px; letter-spacing: .18em; text-transform: uppercase; margin-bottom: 12px; }
+    h2 { font-family: var(--display); font-size: clamp(30px, 4vw, 48px); line-height: 1.16; margin: 0 0 14px; letter-spacing: -.01em; }
+    .section-lead { color: var(--muted); max-width: 640px; margin: 0 0 36px; font-size: 15px; }
+    .reveal { opacity: 0; transform: translateY(18px); transition: opacity .6s ease, transform .6s ease; }
+    .reveal.is-in { opacity: 1; transform: none; }
+
+    /* ---------- 三种入座 ---------- */
+    .modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .mode-card {
+      position: relative; padding: 28px 26px 26px; border-radius: 22px;
+      border: 1px solid var(--line);
+      background: linear-gradient(160deg, rgba(18, 63, 53, .72), rgba(8, 33, 28, .72));
+      overflow: hidden; transition: transform .25s ease, border-color .25s ease;
+    }
+    .mode-card:hover { transform: translateY(-4px); border-color: rgba(232, 196, 119, .5); }
+    .mode-num { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 12px; background: var(--gold-soft); color: var(--gold); font-family: var(--display); font-size: 16px; border: 1px solid var(--line); }
+    .mode-icon { position: absolute; right: 22px; top: 22px; font-size: 38px; color: rgba(232, 196, 119, .2); font-family: var(--display); }
+    .mode-card h3 { font-family: var(--display); font-size: 22px; margin: 22px 0 8px; }
+    .mode-card p { color: var(--muted); font-size: 13.5px; margin: 0; }
+    .mode-tag { display: inline-block; margin-top: 18px; color: var(--gold); font-size: 11px; letter-spacing: .08em; }
+
+    /* ---------- Bento 功能 ---------- */
+    .bento { display: grid; grid-template-columns: repeat(12, 1fr); gap: 14px; }
+    .tile {
+      padding: 24px; border: 1px solid var(--line); border-radius: 20px;
+      background: rgba(8, 35, 29, .62);
+      transition: background .25s ease, transform .25s ease, border-color .25s ease;
+    }
+    .tile:hover { background: rgba(15, 54, 45, .82); border-color: rgba(232, 196, 119, .4); transform: translateY(-2px); }
+    .tile h3 { font-family: var(--display); font-size: 20px; margin: 8px 0 8px; }
+    .tile p { color: var(--muted); font-size: 13.5px; margin: 0; }
+    .tile-k { color: var(--gold); font-size: 11px; letter-spacing: .16em; }
+    .tile.t-wide { grid-column: span 5; }
+    .tile.t-mid { grid-column: span 4; }
+    .tile.t-half { grid-column: span 6; }
+    .tile.t-small { grid-column: span 3; }
+    .tile.t-big { grid-column: span 7; }
+    .tile-suits { margin-top: 22px; display: flex; gap: 8px; flex-wrap: wrap; }
+    .tile-suits span { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 999px; background: rgba(0, 0, 0, .18); border: 1px solid rgba(255, 255, 255, .06); font-size: 11px; color: #cfe0d9; }
+    .tile-suits b { color: var(--gold); }
+
+    /* ---------- 三步开桌 ---------- */
+    .steps-layout { display: grid; grid-template-columns: .9fr 1.1fr; gap: 36px; align-items: center; }
+    .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+    .step { display: grid; grid-template-columns: 44px 1fr; gap: 16px; padding: 18px; border-radius: 18px; border: 1px solid transparent; transition: border-color .2s ease, background .2s ease; }
+    .step:hover { border-color: var(--line); background: rgba(255, 255, 255, .03); }
+    .step-no { font-family: var(--display); color: var(--gold); font-size: 24px; line-height: 1.2; border-right: 1px solid var(--line); padding-right: 12px; }
+    .step h3 { margin: 0 0 4px; font-size: 16px; font-weight: 700; }
+    .step p { margin: 0; color: var(--muted); font-size: 13.5px; }
+    .table-scene {
+      position: relative; min-height: 310px; border-radius: 26px; overflow: hidden;
+      border: 1px solid var(--line);
+      background:
+        radial-gradient(circle at 50% 44%, rgba(66, 153, 115, .45), transparent 55%),
+        linear-gradient(150deg, #124d40, #082a23);
+      display: grid; place-items: center;
+      box-shadow: var(--shadow);
+    }
+    .table-scene::before { content: ""; position: absolute; inset: 20px; border: 1px dashed rgba(232, 196, 119, .25); border-radius: 18px; }
+    .table-mini { position: relative; z-index: 1; width: min(82%, 360px); text-align: center; }
+    .table-mini .mini-room { display: inline-flex; align-items: center; gap: 8px; font-family: var(--display); color: var(--gold); font-size: 30px; letter-spacing: .16em; margin-bottom: 18px; }
+    .seats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; align-items: center; }
+    .seat { padding: 9px 8px; border-radius: 12px; background: rgba(3, 20, 16, .52); border: 1px solid rgba(232, 196, 119, .18); font-size: 11px; color: #d4e5dd; }
+    .seat b { display: block; color: var(--gold); font-size: 12px; margin-bottom: 2px; }
+    .seat.center { grid-column: 2; }
+    .seat.empty { color: #809c91; border-style: dashed; }
+    .mini-suits { margin-top: 18px; color: var(--gold); letter-spacing: .3em; font-size: 20px; }
+    .quote-note { margin-top: 18px; padding: 14px 16px; border-left: 2px solid var(--gold); color: #cfe0d9; font-size: 12px; background: rgba(0, 0, 0, .14); border-radius: 0 12px 12px 0; }
+
+    /* ---------- 规则速览 ---------- */
+    .rules-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+    .rule { padding: 20px 18px; border-radius: 18px; border: 1px solid var(--line); background: rgba(8, 35, 29, .55); }
+    .rule strong { display: block; font-family: var(--display); font-size: 25px; color: var(--gold); line-height: 1.1; margin-bottom: 8px; }
+    .rule span { color: var(--muted); font-size: 12.5px; line-height: 1.55; display: block; }
+    .cta-band {
+      margin-top: 26px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px;
+      padding: 24px 28px; border-radius: 22px;
+      border: 1px solid rgba(232, 196, 119, .36);
+      background: linear-gradient(120deg, rgba(232, 196, 119, .14), rgba(232, 196, 119, .03));
+    }
+    .cta-band p { margin: 0; color: #d9e7e1; font-size: 14px; }
+    .cta-band p strong { font-family: var(--display); font-size: 19px; color: var(--ink); display: block; margin-bottom: 2px; }
+
+    /* ---------- 页脚与备案 ---------- */
+    .site-footer { border-top: 1px solid var(--line); padding: 34px 0 30px; background: rgba(4, 20, 16, .6); }
+    .footer-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 18px; padding-bottom: 24px; border-bottom: 1px solid rgba(232, 196, 119, .12); }
+    .footer-brand .brand-mark { width: 34px; height: 34px; font-size: 18px; }
+    .footer-brand .brand-text strong { font-size: 16px; }
+    .footer-note { color: var(--muted); font-size: 12px; max-width: 520px; margin: 0; }
+    .beian-box { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 18px 0 12px; color: #b9d0c6; font-size: 12px; }
+    .beian-box .label { color: var(--gold); letter-spacing: .12em; font-size: 11px; }
+    .beian-box a { color: #cfe0d9; border-bottom: 1px solid rgba(232, 196, 119, .25); }
+    .beian-box a:hover { color: var(--gold); border-color: var(--gold); }
+    .beian-box .sep { opacity: .35; }
+    .footer-bottom { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; color: #7f9b90; font-size: 11px; }
+
+    /* ---------- 动画 ---------- */
+    @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.75); } }
+    @keyframes float { 0%, 100% { transform: translateY(0) rotate(var(--rot, 0deg)); } 50% { transform: translateY(-9px) rotate(var(--rot, 0deg)); } }
+    .suit-1, .suit-2 { animation: float 7s ease-in-out infinite; }
+    .suit-2 { animation-delay: -2.5s; }
+
+    /* ---------- 响应式 ---------- */
+    @media (max-width: 980px) {
+      .hero-grid, .steps-layout { grid-template-columns: 1fr; }
+      .stage-wrap { min-height: 0; padding-bottom: 18px; }
+      .stage { width: min(100%, 500px); }
+      .modes { grid-template-columns: 1fr; }
+      .tile.t-wide, .tile.t-mid, .tile.t-half, .tile.t-small, .tile.t-big { grid-column: span 12; }
+      .rules-grid { grid-template-columns: repeat(3, 1fr); }
+      .nav a:not(.btn) { display: none; }
+    }
+    @media (max-width: 620px) {
+      .wrap { width: min(100% - 28px, 1180px); }
+      .head-inner { min-height: 62px; gap: 10px; }
+      .brand-text small { display: none; }
+      .brand-text strong { font-size: 15px; }
+      .brand-mark { width: 34px; height: 34px; font-size: 18px; }
+      .nav { gap: 10px; }
+      .nav .btn { min-height: 36px; padding-inline: 13px; font-size: 12px; }
+      .hero { padding-top: 42px; }
+      .hero h1 { font-size: clamp(43px, 14vw, 64px); margin-top: 18px; }
+      .hero-lead { font-size: 14.5px; }
+      .stats { gap: 8px 0; }
+      .stat { padding-right: 14px; margin-right: 14px; }
+      .stat strong { font-size: 22px; }
+      .stage { padding: 16px; border-radius: 22px; }
+      .hand-stage { height: 230px; }
+      .pcard { width: clamp(76px, 22vw, 98px); }
+      .pcard .corner b { font-size: 17px; }
+      .pcard .corner i { font-size: 14px; }
+      .pcard .pip { font-size: 34px; }
+      .room-ticket { right: 4px; bottom: 44px; padding: 8px 10px; }
+      .room-ticket strong { font-size: 14px; }
+      .rules-grid { grid-template-columns: 1fr 1fr; }
+      .rules-grid .rule:last-child { grid-column: span 2; }
+      .cta-band { padding: 20px; }
+      .footer-top { align-items: flex-start; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+      .reveal { opacity: 1; transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-head">
+    <div class="wrap head-inner">
+      <a class="brand" href="#top" aria-label="双升扑克 · 双扣 首页">
+        <span class="brand-mark" aria-hidden="true">♠</span>
+        <span class="brand-text">
+          <strong>双升扑克 · 双扣</strong>
+          <small>tractor-poker / 01</small>
+        </span>
+      </a>
+      <nav class="nav" aria-label="主导航">
+        <a href="#styles">怎么玩</a>
+        <a href="#craft">细节</a>
+        <a href="#online">在线开桌</a>
+        <a href="#rules">规则速览</a>
+        <a class="btn btn-gold btn-sm" href="/">进入牌局 <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="wrap hero-grid">
+        <div>
+          <span class="eyebrow"><i aria-hidden="true"></i> 无需安装 · 打开即玩</span>
+          <h1 id="hero-title">把一桌好牌，<br>搬进<em>浏览器</em>里。</h1>
+          <p class="hero-lead">双升扑克 · 双扣，一副双副牌、四位牌友、两支队。单机练手、双人同屏，或开一间吉庆房名的在线牌桌——同一套页面，手机和电脑都能落座。</p>
+          <div class="hero-actions">
+            <a class="btn btn-gold" href="/">立即入座 <span aria-hidden="true">→</span></a>
+            <a class="btn btn-ghost" href="#styles">先看看怎么玩</a>
+          </div>
+          <div class="stats" aria-label="项目亮点">
+            <div class="stat"><strong>108</strong><span>双副牌 · 4 人 2 队</span></div>
+            <div class="stat"><strong>2 阶段</strong><span>定主思考 → 定主中</span></div>
+            <div class="stat"><strong>6 策略</strong><span>托管与出牌评估</span></div>
+            <div class="stat"><strong>0 依赖</strong><span>Node.js 原生服务端</span></div>
+          </div>
+        </div>
+
+        <div class="stage-wrap">
+          <div class="stage-glow" aria-hidden="true"></div>
+          <span class="suit-float suit-1" aria-hidden="true">♠</span>
+          <span class="suit-float suit-2" aria-hidden="true">♥</span>
+          <span class="suit-float suit-3" aria-hidden="true">♣</span>
+
+          <div class="stage" id="stage" aria-label="双升扑克牌桌预览">
+            <div class="stage-top">
+              <span class="live-pill"><i aria-hidden="true"></i> 实时牌局预览</span>
+              <span>NO. 2026 · 双扣</span>
+            </div>
+            <div class="hud-row">
+              <span class="hud-chip">房间 · <b>吉祥</b></span>
+              <span class="hud-chip">主牌 · <b>♠ 黑桃</b></span>
+              <span class="hud-chip">得分 · <b>35 : 20</b></span>
+              <span class="hud-chip">阶段 · <b>定主思考</b></span>
+            </div>
+
+            <div class="hand-stage">
+              <div class="hand" id="hand" aria-live="polite">
+                <article class="pcard" style="--i:0" aria-label="黑桃 A">
+                  <span class="corner tl"><b>A</b><i>♠</i></span><span class="pip" aria-hidden="true">♠</span><span class="corner br"><b>A</b><i>♠</i></span>
+                </article>
+                <article class="pcard red" style="--i:1" aria-label="红桃 K">
+                  <span class="corner tl"><b>K</b><i>♥</i></span><span class="pip" aria-hidden="true">♥</span><span class="corner br"><b>K</b><i>♥</i></span>
+                </article>
+                <article class="pcard" style="--i:2" aria-label="梅花 Q">
+                  <span class="corner tl"><b>Q</b><i>♣</i></span><span class="pip" aria-hidden="true">♣</span><span class="corner br"><b>Q</b><i>♣</i></span>
+                </article>
+                <article class="pcard red" style="--i:3" aria-label="方块 J">
+                  <span class="corner tl"><b>J</b><i>♦</i></span><span class="pip" aria-hidden="true">♦</span><span class="corner br"><b>J</b><i>♦</i></span>
+                </article>
+                <article class="pcard joker big" style="--i:4" aria-label="大王">
+                  <span class="corner tl"><b>大王</b><i>★</i></span><span class="pip" aria-hidden="true">★</span><span class="corner br"><b>大王</b><i>★</i></span>
+                </article>
+              </div>
+            </div>
+
+            <div class="stage-bottom">
+              <span class="deal-note" id="dealNote">点一下，重新洗一手牌。</span>
+              <button class="btn btn-ghost deal-btn" id="dealBtn" type="button">换一手 <span aria-hidden="true">↻</span></button>
+            </div>
+            <div class="room-ticket" aria-hidden="true">
+              <span>ROOM</span>
+              <strong>吉祥</strong>
+              <span>四人已入座</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="styles" aria-labelledby="styles-title">
+      <div class="wrap">
+        <div class="reveal">
+          <div class="section-kicker">Choose your seat</div>
+          <h2 id="styles-title">三种入座方式，<br>同一副好牌。</h2>
+          <p class="section-lead">想练手、想和朋友同屏，还是想开一间在线房？不用切换应用，也不用下载客户端。</p>
+        </div>
+        <div class="modes">
+          <article class="mode-card reveal">
+            <span class="mode-num">01</span><span class="mode-icon" aria-hidden="true">♠</span>
+            <h3>单机练习</h3>
+            <p>1 名真人 + 3 名机器人，简单 / 中等 / 困难三档难度，随时打开就能打一局。发牌牌风、定主评分、记牌器一应俱全。</p>
+            <span class="mode-tag">SINGLE PLAYER</span>
+          </article>
+          <article class="mode-card reveal">
+            <span class="mode-num">02</span><span class="mode-icon" aria-hidden="true">♥</span>
+            <h3>双人同屏</h3>
+            <p>把对家切换成真人，两个人共用一块屏幕。各有独立工具栏、托管开关和分组顺序，配合队友打出拖拉机。</p>
+            <span class="mode-tag">LOCAL CO-OP</span>
+          </article>
+          <article class="mode-card reveal">
+            <span class="mode-num">03</span><span class="mode-icon" aria-hidden="true">♣</span>
+            <h3>在线开桌</h3>
+            <p>生成二字吉庆房间名，分享链接就能入座。空位由东家指定机器人补上，第五位朋友自动成为看客，断线也有机器人接管。</p>
+            <span class="mode-tag">ONLINE TABLE</span>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="craft" aria-labelledby="craft-title">
+      <div class="wrap">
+        <div class="reveal">
+          <div class="section-kicker">Small details, serious game</div>
+          <h2 id="craft-title">一副牌桌的<br>认真细节。</h2>
+          <p class="section-lead">从定主、扣底到出牌评估，再到手机竖屏和断线重连，所有体验都为「坐下来，打完一局」服务。</p>
+        </div>
+        <div class="bento">
+          <article class="tile t-wide reveal">
+            <div class="tile-k">01 / DECLARE</div>
+            <h3>定主两阶段</h3>
+            <p>发牌后先进入「定主思考」：真人可以提前定主或过，机器人不抢跑；倒计时结束后进入「定主中」，机器人、托管和缺席席位优先，还能用形式二改定主。</p>
+          </article>
+          <article class="tile t-big reveal">
+            <div class="tile-k">02 / EVALUATE</div>
+            <h3>不止一个「推荐」</h3>
+            <p>定主评分、四种扣牌策略、六种出牌策略各自给出评分与胜率估算；你可以一键套用，也可以把它们当作重新看牌的角度。</p>
+            <div class="tile-suits" aria-label="六种托管策略">
+              <span><b>01</b> 跟牌省牌</span><span><b>02</b> 抢分激进</span><span><b>03</b> 避分防守</span>
+              <span><b>04</b> 配合队友</span><span><b>05</b> 控主稳打</span><span><b>06</b> 随机动手</span>
+            </div>
+          </article>
+          <article class="tile t-mid reveal">
+            <div class="tile-k">03 / ONLINE</div>
+            <h3>掉线不散场</h3>
+            <p>断线有宽限期，超时由机器人接管；同名回来坐回原位。房间快照按视角脱敏，别人的手牌永远不下发。</p>
+          </article>
+          <article class="tile t-mid reveal">
+            <div class="tile-k">04 / HISTORY</div>
+            <h3>每局有迹可循</h3>
+            <p>每局结束落盘一份回顾，逐轮看四家出牌、赢家、得分与分牌明细；前几轮出牌和记牌器也都在状态条随手可点。</p>
+          </article>
+          <article class="tile t-half reveal">
+            <div class="tile-k">05 / RESPONSIVE</div>
+            <h3>一块屏，大小都合适</h3>
+            <p>桌面三栏、低宽隐藏侧栏、手机竖屏单屏布局；字号三档、全屏模式、卡牌叠放五个区域各自设置，手牌永远不内部滚动。</p>
+          </article>
+          <article class="tile t-half reveal">
+            <div class="tile-k">06 / ZERO RUNTIME DEP</div>
+            <h3>轻得像一张牌</h3>
+            <p>前端零构建，服务端只用 Node.js 内置模块，WebSocket 握手与帧编解码也由项目自己实现。部署时把 Nginx 放在前面，就能安全地提供 HTTPS / WSS。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="online" aria-labelledby="online-title">
+      <div class="wrap">
+        <div class="reveal">
+          <div class="section-kicker">Open a table</div>
+          <h2 id="online-title">三步，开一桌。</h2>
+          <p class="section-lead">不需要注册账号，打开房源、起个名字，把房间链接发给朋友即可。</p>
+        </div>
+        <div class="steps-layout">
+          <ol class="steps">
+            <li class="step reveal">
+              <span class="step-no">01</span>
+              <div><h3>打开「联网」，开桌</h3><p>输入昵称（留空会得到一个二字文雅词），系统随机生成「吉祥」「如意」这样的吉庆房名，也可以加入已有房间。</p></div>
+            </li>
+            <li class="step reveal">
+              <span class="step-no">02</span>
+              <div><h3>落座，或交给东家补位</h3><p>每位真人自己选东南西北座位；三缺一、二缺二时，坐东方的玩家可指定机器人补位。四个方位齐了就能开始。</p></div>
+            </li>
+            <li class="step reveal">
+              <span class="step-no">03</span>
+              <div><h3>出牌，把这一局打完</h3><p>服务端权威推进定主、扣底、出牌与结算；第五位朋友自动成为看客。即使中途离开，机器人也会替你把牌局打下去。</p></div>
+            </li>
+          </ol>
+          <div class="table-scene reveal" aria-label="在线房间示意">
+            <div class="table-mini">
+              <div class="mini-room">吉祥 <span style="font-size:11px;letter-spacing:.08em;color:#a8c1b6;font-family:var(--sans)">ROOM CODE</span></div>
+              <div class="seats">
+                <div class="seat"><b>北</b>梅赋</div>
+                <div class="seat empty"><b>空位</b>等待入座</div>
+                <div class="seat"><b>西</b>砚雪</div>
+                <div class="seat"><b>东（你）</b>阿东</div>
+                <div class="seat center"><b>南</b>小北</div>
+              </div>
+              <div class="mini-suits" aria-hidden="true">♠ ♥ ♦ ♣</div>
+              <div class="quote-note">房间链接：<code>https://你的域名/?room=吉祥</code><br>打开即预填房名，直接加入。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="rules" aria-labelledby="rules-title">
+      <div class="wrap">
+        <div class="reveal">
+          <div class="section-kicker">Rules at a glance</div>
+          <h2 id="rules-title">上桌前，<br>先记住这五件事。</h2>
+          <p class="section-lead">完整规则与计分细节可以在牌局内打开规则说明查看；这里先给你一张速查牌。</p>
+        </div>
+        <div class="rules-grid">
+          <div class="rule reveal"><strong>108</strong><span>双副牌，4 人 2 队，每人 25 张 + 8 张底牌</span></div>
+          <div class="rule reveal"><strong>2 = 常主</strong><span>2 不参与级数，永远是主牌，位于级牌之下、A 之上</span></div>
+          <div class="rule reveal"><strong>王 + 2 + 级牌</strong><span>定主三件套缺一不可；单张级牌为形式一，同花色对级牌为形式二</span></div>
+          <div class="rule reveal"><strong>抠底 × 张数</strong><span>闲家赢末轮时，底牌分按末轮出牌张数翻倍：单张 ×1、对子 ×2、拖拉机 ×4…</span></div>
+          <div class="rule reveal"><strong>升到 A</strong><span>级牌从 3 开始封顶 A；达到 A 且本局获胜即夺冠</span></div>
+        </div>
+        <div class="cta-band reveal">
+          <p><strong>牌桌已经铺好，就等你入座。</strong>支持桌面与手机，在线房间还能直接分享给朋友。</p>
+          <a class="btn btn-gold" href="/">开始一局 <span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer" id="about">
+    <div class="wrap">
+      <div class="footer-top">
+        <a class="brand footer-brand" href="/welcome.html" aria-label="双升扑克 · 双扣 欢迎页">
+          <span class="brand-mark" aria-hidden="true">♠</span>
+          <span class="brand-text"><strong>双升扑克 · 双扣</strong><small>tractor-poker</small></span>
+        </a>
+        <p class="footer-note">一个无需构建、打开即玩的网页版双升扑克。愿你每一手都有好牌，也有一位愿意配合的队友。</p>
+        <a class="btn btn-ghost btn-sm" href="/">进入牌局 <span aria-hidden="true">↗</span></a>
+      </div>
+
+      <!-- 备案信息：上线前请将下方占位备案号替换为实际备案号。
+           ICP 备案查询：https://beian.miit.gov.cn/
+           公安备案（如已办理）：https://beian.mps.gov.cn/ -->
+      <div class="beian-box" aria-label="网站备案信息">
+        <span class="label">备案信息</span>
+        <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">京ICP备XXXXXXXX号-1</a>
+        <span class="sep" aria-hidden="true">·</span>
+        <a href="https://beian.mps.gov.cn/" target="_blank" rel="noopener noreferrer">京公网安备 XXXXXXXXXXXXXX 号</a>
+      </div>
+
+      <div class="footer-bottom">
+        <span>© 2026 tractor-poker · 双升扑克 · 双扣</span>
+        <span>健康游戏忠告：适度游戏益脑，沉迷游戏伤身；合理安排时间，享受健康生活。</span>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var hand = document.getElementById('hand');
+      var stage = document.getElementById('stage');
+      var dealBtn = document.getElementById('dealBtn');
+      var note = document.getElementById('dealNote');
+      var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      var suits = [
+        { s: '♠', color: '' },
+        { s: '♥', color: 'red' },
+        { s: '♣', color: '' },
+        { s: '♦', color: 'red' }
+      ];
+      var ranks = ['A', 'K', 'Q', 'J', '10', '9', '8', '7', '6', '5', '4', '3', '2'];
+
+      function randomInt(n) {
+        if (window.crypto && window.crypto.getRandomValues) {
+          var arr = new Uint32Array(1);
+          window.crypto.getRandomValues(arr);
+          return arr[0] % n;
+        }
+        return Math.floor(Math.random() * n);
+      }
+
+      function buildDeck() {
+        var deck = [];
+        for (var copy = 0; copy < 2; copy++) {
+          for (var i = 0; i < suits.length; i++) {
+            for (var j = 0; j < ranks.length; j++) {
+              deck.push({ kind: 'normal', rank: ranks[j], suit: suits[i].s, color: suits[i].color });
+            }
+          }
+          deck.push({ kind: 'joker', rank: '大王', suit: '★', color: 'red', big: true });
+          deck.push({ kind: 'joker', rank: '小王', suit: '☆', color: '', big: false });
+        }
+        return deck;
+      }
+
+      function drawHand(count) {
+        var deck = buildDeck();
+        var picked = [];
+        while (picked.length < count && deck.length) {
+          var idx = randomInt(deck.length);
+          picked.push(deck.splice(idx, 1)[0]);
+        }
+        return picked;
+      }
+
+      function makeCardEl(card, index) {
+        var el = document.createElement('article');
+        el.className = 'pcard' + (card.color ? ' ' + card.color : '') +
+          (card.kind === 'joker' ? ' joker ' + (card.big ? 'big' : 'small') : '');
+        el.style.setProperty('--i', String(index));
+        if (card.kind === 'joker') {
+          el.setAttribute('aria-label', card.rank);
+          el.innerHTML =
+            '<span class="corner tl"><b>' + card.rank + '</b><i>' + card.suit + '</i></span>' +
+            '<span class="pip" aria-hidden="true">' + card.suit + '</span>' +
+            '<span class="corner br"><b>' + card.rank + '</b><i>' + card.suit + '</i></span>';
+        } else {
+          el.setAttribute('aria-label', card.suit + card.rank);
+          el.innerHTML =
+            '<span class="corner tl"><b>' + card.rank + '</b><i>' + card.suit + '</i></span>' +
+            '<span class="pip" aria-hidden="true">' + card.suit + '</span>' +
+            '<span class="corner br"><b>' + card.rank + '</b><i>' + card.suit + '</i></span>';
+        }
+        return el;
+      }
+
+      function renderHand(cards) {
+        hand.innerHTML = '';
+        cards.forEach(function (card, index) {
+          var el = makeCardEl(card, index);
+          if (!reduceMotion && typeof el.animate === 'function') {
+            el.animate(
+              [
+                { opacity: 0, transform: 'translateY(36px) rotate(0deg) scale(.92)' },
+                { opacity: 1 }
+              ],
+              { duration: 420, delay: index * 55, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' }
+            );
+          }
+          hand.appendChild(el);
+        });
+      }
+
+      if (dealBtn && hand) {
+        dealBtn.addEventListener('click', function () {
+          renderHand(drawHand(5));
+          if (note) note.textContent = '已重新洗牌 · 新的一手发好了。';
+        });
+      }
+
+      if (stage && window.matchMedia && window.matchMedia('(pointer: fine)').matches && !reduceMotion) {
+        stage.addEventListener('pointermove', function (ev) {
+          var rect = stage.getBoundingClientRect();
+          var mx = (ev.clientX - rect.left) / rect.width - .5;
+          var my = (ev.clientY - rect.top) / rect.height - .5;
+          stage.style.setProperty('--mx', mx.toFixed(3));
+          stage.style.setProperty('--my', my.toFixed(3));
+        });
+        stage.addEventListener('pointerleave', function () {
+          stage.style.setProperty('--mx', '0');
+          stage.style.setProperty('--my', '0');
+        });
+      }
+
+      var revealEls = document.querySelectorAll('.reveal');
+      if ('IntersectionObserver' in window && !reduceMotion) {
+        var io = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('is-in');
+              io.unobserve(entry.target);
+            }
+          });
+        }, { threshold: .12, rootMargin: '0px 0px -30px' });
+        revealEls.forEach(function (el) { io.observe(el); });
+      } else {
+        revealEls.forEach(function (el) { el.classList.add('is-in'); });
+      }
+    })();
+  </script>
+</body>
+</html>
