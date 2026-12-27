@@ -1,6 +1,6 @@
-# 双升扑克 · 双扣（tractor-poker）
+# 双升扑克（tractor-poker）
 
-无需构建的网页版**双升扑克（双扣）**：单机、本地双人同屏与在线多人共用同一套规则引擎。
+无需构建的网页版**双升扑克**：单机、本地双人同屏与在线多人共用同一套规则引擎。
 
 - **单机**：1 名真人 + 3 名机器人，也可把对家切换为真人（双人同屏）。
 - **在线多人**：二字吉庆房间名开桌、自选东南西北、东家指定机器人补位、第五人自动成为看客、断线/退出后机器人接管、同名回原座位、服务端保存每局回顾。
@@ -111,7 +111,7 @@ tractor-poker/
 ├── server.js               在线服务端：静态站 + REST API + WebSocket 推送
 ├── dep/
 │   ├── nginx.conf          Nginx HTTPS/WSS 反向代理配置模板（含注释）
-│   └── welcome.html        独立欢迎/介绍页（含备案信息占位）
+│   └── welcome.html        主题（topic）品牌欢迎/导航页（含双升扑克入口与备案信息占位）
 ├── test/                   规则、冒烟、托管、服务端、DOM、在线端到端测试
 ├── ARCHITECTURE.md         架构、协议、数据模型与部署指南
 ├── AGENTS.md / CLAUDE.md   项目代理/AI 协作说明
@@ -298,7 +298,7 @@ node test/online.js
 最小提示：
 
 - `tractor-poker` 目录部署到服务器（如 `/opt/tractor-poker`），使用 systemd 启动 `node server.js`。
-- 可直接使用 `dep/nginx.conf` 作为 HTTPS/WSS 反向代理配置模板（记得替换域名、证书路径与 `/opt/tractor-poker`）；`dep/welcome.html` 是可直接部署的欢迎页（上线前请把页脚占位备案号替换为实际备案号）。
+- 可直接使用 `dep/nginx.conf` 作为 HTTPS/WSS 反向代理配置模板（记得替换域名、证书路径与 `/opt/tractor-poker`）；`dep/welcome.html` 是可直接部署的主题（topic）品牌欢迎/导航页，后续可在滑动框中继续添加其他链接（上线前请把页脚占位备案号替换为实际备案号）。
 - `SS_DATA` 指向 Web 根目录之外的持久化目录（如 `/var/lib/tractor-poker/data`）。
 - Nginx 必须支持并透传 `Upgrade` / `Connection` 头，WebSocket 路径为 `/api/stream`，代理读超时需大于心跳周期。
 - 在阿里云安全组/防火墙只开放 80/443（以及受限的 SSH），不要开放 8080；HTTPS 下客户端会自动使用 `wss://`。
