@@ -113,7 +113,13 @@ tractor-poker/
 │   ├── nginx.conf          Nginx HTTPS/WSS 反向代理配置模板（含注释）
 │   └── welcome.html        主题（topic）品牌欢迎/导航页（含双升扑克入口与备案信息占位）
 ├── test/                   规则、冒烟、托管、服务端、DOM、在线端到端测试
-├── ARCHITECTURE.md         架构、协议、数据模型与部署指南
+├── doc/
+│   ├── ARCHITECTURE.md     架构、协议、数据模型与部署指南
+│   ├── REQUIREMENTS.md     需求说明
+│   ├── HIGH_LEVEL_DESIGN.md 概要设计
+│   ├── DETAILED_DESIGN.md  详细设计
+│   ├── TEST_PLAN.md        测试方案
+│   └── OPERATIONS.md       运维方案
 ├── AGENTS.md / CLAUDE.md   项目代理/AI 协作说明
 ├── LICENSE                 Apache License 2.0
 ├── README.md               本文件
@@ -293,7 +299,7 @@ node test/online.js
 
 ## 生产部署
 
-生产环境推荐 **Nginx（HTTPS/WSS、HTTP/2、反向代理）在前，Node.js `server.js` 在后**，同时不要把 Node 端口直接暴露到公网。完整的阿里云部署拓扑、systemd 服务、Nginx 配置、证书申请、安全组与备份建议见 [ARCHITECTURE.md 的“部署架构”章节](ARCHITECTURE.md#8-部署架构阿里云--nginx-https-反向代理)。
+生产环境推荐 **Nginx（HTTPS/WSS、HTTP/2、反向代理）在前，Node.js `server.js` 在后**，同时不要把 Node 端口直接暴露到公网。完整的阿里云部署拓扑、systemd 服务、Nginx 配置、证书申请、安全组与备份建议见 [ARCHITECTURE.md 的“部署架构”章节](doc/ARCHITECTURE.md#8-部署架构阿里云--nginx-https-反向代理)。
 
 最小提示：
 

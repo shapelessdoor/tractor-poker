@@ -362,7 +362,7 @@ lobby ──开始──▶ declare ──定主完成──▶ kitty ──扣�
 - 底牌分按坐庄人实际扣下的 8 张计算；底牌暗置局整副 8 张不计入本局；
 - 达到 A 且本局获胜即夺冠。
 
-完整规则与计分分档见 [README.md](./README.md#游戏规则)。
+完整规则与计分分档见 [README.md](../README.md#游戏规则)。
 
 ---
 
@@ -495,7 +495,7 @@ sudo systemctl status tractor-poker
 
 ### 8.4 Nginx 配置：HTTPS + HTTP/2 + WebSocket 反向代理
 
-下面配置实现“前 Nginx、后 Node `server.js`、Nginx 开启 HTTPS”。仓库中已提供可直接修改使用的模板 [`dep/nginx.conf`](./dep/nginx.conf)（带注释）与独立的主题（topic）品牌欢迎/导航页 [`dep/welcome.html`](./dep/welcome.html)；使用前请将 `poker.example.com`、证书路径、项目目录与欢迎页中的占位备案号替换为实际值。
+下面配置实现“前 Nginx、后 Node `server.js`、Nginx 开启 HTTPS”。仓库中已提供可直接修改使用的模板 [`dep/nginx.conf`](../dep/nginx.conf)（带注释）与独立的主题（topic）品牌欢迎/导航页 [`dep/welcome.html`](../dep/welcome.html)；使用前请将 `poker.example.com`、证书路径、项目目录与欢迎页中的占位备案号替换为实际值。
 
 ```nginx
 # /etc/nginx/conf.d/tractor-poker.conf
