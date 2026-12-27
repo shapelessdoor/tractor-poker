@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | SS-OPS-001 |
-| 版本 | v1.0 |
+| 版本 | v1.1 |
 | 编制日期 | 2026-12-27 |
 | 适用系统 | `tractor-poker` Web 版双升扑克（静态前端 + 零依赖 Node.js 在线服务） |
 | 相关文档 | [`REQUIREMENTS.md`](./REQUIREMENTS.md)、[`HIGH_LEVEL_DESIGN.md`](./HIGH_LEVEL_DESIGN.md)、[`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`../README.md`](../README.md) |
@@ -27,6 +27,7 @@
 11. [容量规划与性能](#11-容量规划与性能)
 12. [故障处理手册](#12-故障处理手册)
 13. [维护计划与上线检查表](#13-维护计划与上线检查表)
+14. [阿里云 ECS（Ubuntu 22.04 64 位 2 核 2GB）部署优化与脚本](#14-阿里云-ecsubuntu-2204-64-位-2-核-2gb部署优化与脚本)
 
 ---
 
@@ -97,8 +98,8 @@ Node.js server.js（systemd: tractor-poker.service，用户 tractor）
 | 进程管理 | systemd（示例提供）；也可用其他守护方式但需等价重启与日志收集 |
 | TLS 证书 | 阿里云数字证书或 Let's Encrypt；与域名匹配的 fullchain + 私钥 |
 | 域名/备案 | 中国大陆地域需 ICP 备案；欢迎页备案号上线前替换；按需公安备案 |
-| 服务器规格参考 | 小规模/试运行：2 vCPU / 4GB；约 2000 并发单进程目标：4 vCPU / 8GB、100GB 级 ESSD；见第 11 节 |
-| 网络 | 公网安全组仅放行 80/443 与受限 SSH；Node 8080 不对公网开放 |
+| 服务器规格参考 | 2 核 2GB（Ubuntu 22.04 64 位）可用于小规模试运行/低并发，建议约 200–400 长连接并实测（见第 11、14 章）；保守试运行可选 2 vCPU / 4GB；约 2000 并发单进程目标：4 vCPU / 8GB、100GB 级 ESSD |
+| 网络 | 公网安全组仅放行 80/443 与受限 SSH；Node 8080 不对公网开放；脚本不启用 ufw 以免误断 SSH |
 | 时钟 | 建议启用 NTP/chrony，避免定主倒计时/心跳/备份时间漂移 |
 | 磁盘 | `SS_DATA` 独立持久化并监控剩余空间；每局记录约十余 KB 量级 |
 
@@ -106,13 +107,16 @@ Node.js server.js（systemd: tractor-poker.service，用户 tractor）
 
 | 路径 | 用途 | 所有者/权限建议 |
 | --- | --- | --- |
-| `/opt/tractor-poker/` | 代码部署目录（静态资源、JS、server.js、dep） | `tractor:tractor`，目录 755 / 文件 644（`welcome.html` Nginx 可读） |
-| `/var/lib/tractor-poker/data/` | `SS_DATA` 记录根目录 | `tractor:tractor`，750 或 755（仅本机服务读写；禁止被 Web 直接访问） |
+| `/opt/tractor-poker/` | 代码部署目录（静态资源、JS、server.js、dep） | `ecs-user:tractor`，目录 755 / 文件 644（`ecs-user` 免 sudo 同步；服务 `tractor` 与 Nginx `www-data` 只读） |
+| `/var/lib/tractor-poker/data/` | `SS_DATA` 记录根目录 | `tractor:tractor`，750（仅服务用户可写；禁止被 Web 直接访问） |
+| `/etc/tractor-poker/deploy.conf` | 部署脚本共享配置（域名/目录/服务名，不含密钥） | `root:root` 644 |
+| `/etc/sudoers.d/tractor-poker-deploy` | 受限 sudoers：允许 `ecs-user` 对 `tractor-poker` 执行 start/restart/stop/status/is-active | `root:root` 440 |
+| `/home/ecs-user/tractor-poker-backups/` | `ecs-user` 的代码发布备份（保留最近 5 份） | `ecs-user:ecs-user` 750 |
 | `/etc/systemd/system/tractor-poker.service` | systemd 单元 | `root:root` 644 |
-| `/etc/nginx/nginx.conf` 或 `/etc/nginx/conf.d/tractor-poker.conf` | Nginx 配置 | `root:root` 644（按发行版） |
+| `/etc/nginx/nginx.conf` 或 `/etc/nginx/conf.d/tractor-poker.conf` | Nginx 配置 | `root:root` 644（脚本使用完整主配置并备份原文件） |
 | `/etc/nginx/ssl/<域名>/fullchain.pem`、`privkey.pem` | TLS 证书/私钥 | 目录 700、私钥 600、根可读；Nginx master 以 root 读取 |
 | `/var/log/nginx/` | Nginx 日志 | 由 Nginx/logrotate 管理 |
-| `/var/log/journal/` | Node systemd 日志 | 由 journald 管理 |
+| `/var/log/journal/` | Node systemd 日志 | 由 journald 管理（脚本限制约 200M） |
 
 ---
 
@@ -120,15 +124,31 @@ Node.js server.js（systemd: tractor-poker.service，用户 tractor）
 
 ### 3.1 系统账号
 
+推荐由 `dep/ecs-root-setup.sh` 一次创建（见第 14 章），等价的手工要点如下：
+
 ```bash
-sudo useradd --system --home-dir /opt/tractor-poker --shell /usr/sbin/nologin tractor
-sudo mkdir -p /opt/tractor-poker /var/lib/tractor-poker/data
-sudo chown -R tractor:tractor /opt/tractor-poker /var/lib/tractor-poker
+# 服务账号：不可登录、无家目录，只用于运行 Node
+sudo groupadd --system tractor || true
+sudo useradd --system --home-dir /opt/tractor-poker --no-create-home --shell /usr/sbin/nologin --gid tractor tractor || true
+
+# 普通部署账号：允许 SSH/rsync，负责发布代码（首次由 root 创建）
+sudo useradd --create-home --shell /bin/bash ecs-user || true
+
+# 代码目录：部署用户可写，服务用户和 Nginx 只读
+sudo install -d -m 0755 -o ecs-user -g tractor /opt/tractor-poker
+sudo chown -R ecs-user:tractor /opt/tractor-poker
+sudo chmod -R u=rwX,go=rX /opt/tractor-poker
+
+# 数据目录：仅服务用户可写，位于 Web 根外
+sudo install -d -m 0750 -o tractor -g tractor /var/lib/tractor-poker/data
+sudo chown -R tractor:tractor /var/lib/tractor-poker/data
 ```
 
 - 服务进程使用非 root 用户 `tractor`；禁止直接用 root 运行 `node server.js`。
-- Nginx 以发行版默认 worker 用户运行（模板中 `user nginx;`；Ubuntu/Debian 通常需改为 `www-data`）。
-- `welcome.html` 通过 Nginx `alias` 读取，需要 `tractor` 用户家目录路径对 Nginx worker 可遍历、文件可读（`/opt/tractor-poker/dep/welcome.html` 755/644 即可）。
+- 代码目录属主为 `ecs-user:tractor`：`ecs-user` 免 sudo 执行 `rsync/chmod` 发布；`tractor` 与 Nginx `www-data` 只读。**不要**把 `/opt/tractor-poker` 整目录改回 `tractor:tractor`，否则普通用户无法同步。
+- `tractor` 用户无登录 shell、无可用密码；`ecs-user` 为普通用户，仅通过受限 sudoers 控制 `tractor-poker` 服务启停/状态（不授予 root shell、编辑系统配置或操作其他服务）。
+- Nginx 在 Ubuntu 22.04 以 `www-data` 运行（脚本由模板 `user nginx;` 自动替换为 `user www-data;`）。
+- `welcome.html` 通过 Nginx `alias` 读取，`/opt/tractor-poker/dep/welcome.html` 对 Nginx 可遍历/可读（755/644 即可）。
 
 ### 3.2 代码部署内容
 
@@ -138,7 +158,7 @@ sudo chown -R tractor:tractor /opt/tractor-poker /var/lib/tractor-poker
 - `server.js`（Node 服务）
 - `dep/nginx.conf`（模板，上线前修改）、`dep/welcome.html`
 
-可选：`README.md`、`doc/`、`test/` 等文档/测试文件可保留在部署目录（Nginx 已屏蔽），或用 rsync 排除以减少暴露面。**不要部署** `.git/`、真实证书私钥、备份文件、测试临时数据。
+可选：`README.md` 等文件可保留（Nginx 已屏蔽）。`dep/ecs-user-deploy.sh` 默认用 `rsync --delete` 同步并排除 `.git/`、`.gitnexus/`、`.claude/`、`data/`、`test/`、`doc/`，只保留运行所需代码与 `dep/`。**不要部署** `.git/`、真实证书私钥、备份文件、测试临时数据。
 
 ---
 
@@ -172,7 +192,7 @@ sudo chown -R tractor:tractor /opt/tractor-poker /var/lib/tractor-poker
 
 | 配置项 | 模板值/做法 | 作用/注意 |
 | --- | --- | --- |
-| `user` | `nginx`（按发行版改） | 模板注释已提示 Ubuntu/Debian 常为 `www-data` |
+| `user` | 模板 `nginx`；Ubuntu 脚本自动改 `www-data` | 手工部署时须确认与本机 Nginx worker 用户一致 |
 | `worker_processes` / `worker_connections` / `worker_rlimit_nofile` | `auto` / `4096` / `8192` | 长连接多时保证文件描述符与连接数足够，同时检查系统 `ulimit -n` |
 | `server_tokens` | `off` | 不暴露 Nginx 版本 |
 | `log_format main_no_query` | 只记录 `$request_method $uri $server_protocol`，不记 `$args` | **防止 `/api/stream?...&token=` 的令牌进入访问日志**；不要改回 `$request`/`$request_uri` 记录完整查询串 |
@@ -217,21 +237,36 @@ Environment=SS_ABSENT_GRACE_MS=8000
 Environment=SS_HEARTBEAT_MS=25000
 Restart=always
 RestartSec=3
+TimeoutStopSec=15
+LimitNOFILE=8192
+MemoryHigh=768M
+MemoryMax=1024M
 NoNewPrivileges=true
 PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/tractor-poker/data
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-- 若 `node` 不在 `/usr/bin/node`，用 `command -v node` 查到绝对路径后修改 `ExecStart`。
-- 可按需追加 `LimitNOFILE=8192` 等；`PrivateTmp=true` 仅影响服务临时目录，不影响 `/var/lib/tractor-poker/data`。
+- 若 `node` 不在 `/usr/bin/node`，用 `command -v node` 查到绝对路径后修改 `ExecStart`；`ecs-root-setup.sh` 会自动写入实际绝对路径。
+- `MemoryHigh=768M`/`MemoryMax=1024M` 是 2 核 2GB ECS 的内存保护线；`ProtectSystem=strict` 下仅 `ReadWritePaths` 数据目录可写（日志走 stdout/journal）。
+- `PrivateTmp=true` 仅影响服务临时目录，不影响 `/var/lib/tractor-poker/data`。
 - 修改单元后必须 `systemctl daemon-reload`。
 - 日志通过 `journalctl -u tractor-poker` 查看；Node 的 console 输出由 systemd 收集。
 
 ---
 
 ## 5. 首次部署步骤
+
+> **推荐路径（Ubuntu 22.04 2 核 2GB）**：先由 root 运行 `dep/ecs-root-setup.sh` 完成系统/账号/swap/Node/systemd/Nginx 初始化，再由 `ecs-user` 运行 `dep/ecs-user-deploy.sh` 同步代码、备份、重启与探活；完整命令、权限模型与参数见第 14 章。以下 5.1–5.5 为手工部署/排障参考，若手工执行请保持 `/opt/tractor-poker` 属主为 `ecs-user:tractor`（或与脚本一致）。
 
 ### 5.1 部署前准备
 
@@ -245,13 +280,19 @@ WantedBy=multi-user.target
 ### 5.2 安装与启动 Node 服务
 
 ```bash
-# 1) 创建用户与目录（若未创建）
-sudo useradd --system --home-dir /opt/tractor-poker --shell /usr/sbin/nologin tractor || true
-sudo mkdir -p /opt/tractor-poker /var/lib/tractor-poker/data
+# 1) 创建用户与目录（若未创建；推荐直接用 ecs-root-setup.sh）
+sudo groupadd --system tractor || true
+sudo useradd --system --home-dir /opt/tractor-poker --no-create-home --shell /usr/sbin/nologin --gid tractor tractor || true
+sudo useradd --create-home --shell /bin/bash ecs-user || true
+sudo install -d -m 0755 -o ecs-user -g tractor /opt/tractor-poker
+sudo install -d -m 0750 -o tractor -g tractor /var/lib/tractor-poker/data
 
-# 2) 同步代码（示例：从当前目录 rsync，排除了版本库与本地数据）
-sudo rsync -a --delete --exclude='.git' --exclude='data' ./ /opt/tractor-poker/
-sudo chown -R tractor:tractor /opt/tractor-poker /var/lib/tractor-poker
+# 2) 同步代码（示例：从当前目录 rsync，排除了版本库与本地数据；保持部署用户可写）
+sudo rsync -a --delete --exclude='.git' --exclude='.gitnexus' --exclude='.claude' \
+  --exclude='data' --exclude='test' --exclude='doc' ./ /opt/tractor-poker/
+sudo chown -R ecs-user:tractor /opt/tractor-poker
+sudo chmod -R u=rwX,go=rX /opt/tractor-poker
+sudo chown -R tractor:tractor /var/lib/tractor-poker/data
 
 # 3) 校验服务账号可读入口与可写数据目录
 sudo -u tractor test -r /opt/tractor-poker/server.js && echo 'server.js readable'
@@ -322,6 +363,7 @@ sudo systemctl reload nginx
 - [ ] `systemctl restart tractor-poker` 后历史记录仍可查询；活跃房间丢失符合预期并告知测试用户。
 - [ ] 查看 Nginx access.log 确认不包含 `token=` 查询串。
 - [ ] 执行备份脚本/命令，确认备份文件可列出且恢复演练可用；磁盘剩余空间充足。
+- [ ] 若使用 ECS 脚本：`ecs-user-deploy.sh --check-public` 校验 `/welcome.html` 200、`/server.js` 404；`systemctl show tractor-poker -p MemoryHigh -p MemoryMax` 为 768M/1024M；`swapon --show` 可见约 2G swap。
 - [ ] 运行测试套件（发布前环境）：6 套全部通过，`dom`/`online` 未 SKIP。
 
 ---
@@ -378,7 +420,7 @@ sudo tail -n 100 /var/log/nginx/access.log
 
 ### 7.3 日志管理
 
-- **Node 日志**：输出到 stdout/stderr，由 systemd journal 保存。设置日志保留上限（如 `/etc/systemd/journald.conf` 的 `SystemMaxUse=500M`）并定期检查 `journalctl --disk-usage`。
+- **Node 日志**：输出到 stdout/stderr，由 systemd journal 保存。2C2G 上建议限制在约 200M（`ecs-root-setup.sh` 写入 `/etc/systemd/journald.conf.d/tractor-poker.conf`：`SystemMaxUse=200M`、`SystemKeepFree=1G`、`MaxRetentionSec=14day`），并定期检查 `journalctl --disk-usage`；若手工配置可参考 `SystemMaxUse=500M` 或更小。
 - **Nginx 日志**：使用 `logrotate`（发行版默认通常已配置）按日/按大小轮转并压缩；确保访问日志格式不记录查询串。
 - **敏感信息**：不要记录玩家令牌、证书私钥内容或完整请求查询串；不要将 `/api/record` 中的记录内容视为敏感个人信息使用（当前无账号体系，房间名即访问入口）。
 - 排查问题需保留时间戳、房间名、操作概要与 Nginx 错误日志；不要公开分享含玩家昵称/记录的原始文件。
@@ -458,24 +500,38 @@ rm -rf \"$TMP\"
 
 ### 9.2 发布步骤
 
+**推荐（脚本化，普通用户 `ecs-user`）**：
+
+```bash
+# 在代码源目录（示例 ~/tractor-poker-src）更新到目标版本后：
+cd ~/tractor-poker-src
+git fetch --all && git checkout <tag/commit> && git pull --ff-only
+# 自动备份 /opt/tractor-poker（保留 5 份）、rsync、语法检查、重启、本机探活
+bash dep/ecs-user-deploy.sh --source ~/tractor-poker-src
+# 验证公网入口（DNS/证书已就绪时可选）
+bash dep/ecs-user-deploy.sh --source ~/tractor-poker-src --skip-restart --check-public
+```
+
+**手工步骤（应急/排障）**：
+
 ```bash
 # 1) 备份（见 8.2）
-# 2) 取得新代码：git pull 或上传/解压发布包
+# 2) 取得新代码：上传/解压发布包或 git pull 到部署目录
+#    若 /opt/tractor-poker 为 git 工作区，需先保证属主为 ecs-user：
+#    sudo -u ecs-user git -C /opt/tractor-poker pull --ff-only
 cd /opt/tractor-poker
-# 若使用 git：sudo -u tractor git fetch --all && sudo -u tractor git checkout <tag/commit> && sudo -u tractor git pull
-# 若使用 rsync：将新版本 rsync 到 /opt/tractor-poker，排除 .git 与 data，并保持权限
-git rev-parse HEAD > /tmp/tractor-poker-release-commit.txt   # 记录版本（按实际路径）
 
-# 3) 语法与权限检查
-sudo -u tractor node --check /opt/tractor-poker/server.js
-sudo chown -R tractor:tractor /opt/tractor-poker
+# 3) 语法与权限检查（保持 ecs-user:tractor，避免服务/Nginx 不可读）
+node --check /opt/tractor-poker/server.js
+sudo chown -R ecs-user:tractor /opt/tractor-poker
+sudo chmod -R u=rwX,go=rX /opt/tractor-poker
 sudo -u tractor test -r /opt/tractor-poker/server.js
 
-# 4) 重启服务（会丢失当前内存房间）
+# 4) 重启服务（会丢失当前内存房间；root 或受限 sudo）
 sudo systemctl restart tractor-poker
 sudo systemctl status tractor-poker --no-pager
 
-# 5) 若改动涉及 Nginx/欢迎页
+# 5) 若改动涉及 Nginx/欢迎页且不经过部署脚本
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
@@ -487,12 +543,23 @@ sudo nginx -t && sudo systemctl reload nginx
 
 **回滚触发**：核心对局不可用、快照/安全异常、记录损坏、WSS 大面积失败、严重性能回退。
 
+**推荐脚本回滚（普通用户）**：脚本每次部署前会把当前代码打包到 `~/tractor-poker-backups/code-<UTC时间戳>.tar.gz`（保留最近 5 份）。
+
 ```bash
-# 1) 切回上一版本代码（以 git 为例）
-cd /opt/tractor-poker
-sudo -u tractor git checkout <上一版本 commit/tag>
-sudo -u tractor node --check server.js
-sudo chown -R tractor:tractor /opt/tractor-poker
+# 查看可用备份（最新在前）
+ls -1t ~/tractor-poker-backups/code-*.tar.gz | head -n 5
+# 回滚代码并自动做语法检查、重启、本机探活（回滚前默认再备份当前代码）
+bash ~/tractor-poker-src/dep/ecs-user-deploy.sh \
+  --rollback ~/tractor-poker-backups/code-YYYYMMDDTHHMMSSZ.tar.gz
+```
+
+**手工回滚（应急）**：
+
+```bash
+# 1) 切回上一版本代码（以 git 为例；目录属主保持 ecs-user:tractor）
+sudo -u ecs-user git -C /opt/tractor-poker checkout <上一版本 commit/tag>
+sudo -u tractor node --check /opt/tractor-poker/server.js
+sudo chown -R ecs-user:tractor /opt/tractor-poker
 
 # 2) 重启并验证
 sudo systemctl restart tractor-poker
@@ -538,10 +605,15 @@ curl -fsS http://127.0.0.1:8080/api/rooms >/dev/null && echo OK
 ```bash
 # 确认 8080 未对公网暴露（示例：仅本机监听/防火墙阻断）
 ss -lntp | grep -E ':80|:443|:8080'
-# 检查数据目录权限
+# 检查数据目录权限（应为 tractor:tractor 0750）
 namei -l /var/lib/tractor-poker/data
-# 检查证书私钥权限
-sudo ls -l /etc/nginx/ssl/<域名>/
+# 检查部署目录属主（应为 ecs-user:tractor，目录 755/文件 644）
+stat -c '%U:%G %a %n' /opt/tractor-poker /opt/tractor-poker/server.js /opt/tractor-poker/dep/welcome.html
+# 检查证书私钥权限（目录 700、私钥 600）
+sudo ls -ld /etc/nginx/ssl/<域名>/ && sudo ls -l /etc/nginx/ssl/<域名>/
+# 检查受限 sudoers 与部署配置
+sudo visudo -cf /etc/sudoers.d/tractor-poker-deploy
+sudo cat /etc/tractor-poker/deploy.conf
 # 检查部署目录中是否误放版本库/私钥/备份
 sudo find /opt/tractor-poker -maxdepth 2 \( -name '.git' -o -name '*.key' -o -name '*.pem' -o -name '*.tar.gz' \) -print
 ```
@@ -562,6 +634,7 @@ sudo find /opt/tractor-poker -maxdepth 2 \( -name '.git' -o -name '*.key' -o -na
 | --- | --- | --- |
 | gzip 开启 | 下行带宽约降为原来的 1/6 | 保持 Nginx gzip 开启并清空上游 `Accept-Encoding` 避免双重压缩 |
 | 720 条长连接 | 单核事件循环约 30%，RSS 约 109MB | 小规模/试运行可用 2 vCPU / 4GB ECS 或轻量应用服务器 |
+| 2 核 2GB（Ubuntu 22.04） | Node 单进程 + Nginx + 系统共享约 2GB 内存，建议 **约 200–400 条长连接** 作为保守起点并实测确认；超过 500–600 条应重点观察内存、Swap、事件循环延迟与 OOM | 启用 2G swap、`MemoryHigh=768M`/`MemoryMax=1024M`、关闭不必要服务、限制看客/房间规模；达到瓶颈后升级到 4 vCPU / 8GB |
 | 约 2000 并发（外推） | 接近单核 80–90%，RSS 约 250–350MB | 建议 4 vCPU / 8GB、按流量计费、100GB 级 ESSD；上线前实测确认 |
 | 更高并发/高可用 | 单进程内存房间限制 | 需架构改造分片/共享广播后再多实例 + SLB |
 
@@ -725,8 +798,212 @@ ss -lntp | grep -E ':80|:443|:8080'
 - [ ] 6 套自动化测试在发布前全部通过（`dom`/`online` 未 SKIP）；基线无失败。
 - [ ] 上线验证清单（第 6 节）逐项通过并留存记录。
 - [ ] 备份任务已启用并可恢复；日志轮转与监控告警已配置。
+- [ ] 若使用 ECS 脚本：root 初始化脚本已完成，`ecs-user` 部署脚本与 `--rollback` 均演练通过；`deploy.conf`、受限 sudoers、2G swap、journald 200M 上限、systemd 内存限额与目录属主核对无误。
 - [ ] 回滚版本/备份可用；发布窗口与玩家通知已完成（若涉及重启）。
 - [ ] 工作区/发布包不含证书私钥、真实玩家数据、临时测试文件；仓库许可与文档链接正确。
+
+---
+
+## 14. 阿里云 ECS（Ubuntu 22.04 64 位 2 核 2GB）部署优化与脚本
+
+本章面向阿里云 ECS **Ubuntu 22.04 64 位、2 核 2GB** 的典型入门规格（含 40GB 左右 ESSD 系统盘、固定带宽/按流量计费），给出保守容量预期、两份脚本的权限分工、可复制执行的步骤与常见失败处理。所有脚本与命令均以仓库 `dep/` 下的实际文件为准。
+
+### 14.1 2C2G 容量预期与优化原则
+
+| 项目 | 2 核 2GB 上的建议/实测基线 | 说明 |
+| --- | --- | --- |
+| 进程模型 | **单 Node 进程**（`tractor-poker.service`）+ Nginx + 系统基础服务 | 房间状态只在 Node 内存，**禁止多开 Node 进程或 PM2 cluster**；多进程会导致房间分裂与广播丢失 |
+| 在线长连接 | **保守建议约 200–400 条 WebSocket 长连接**，以 300 左右作为压测起点 | 历史参考：单核 720 条长连接约 30% 事件循环占用、RSS 约 109MB；2C2G 还要容纳 Nginx、系统、页缓存，且房间内机器人/托管/看客会放大 CPU 与快照序列化开销；上线前用真实牌局与看客比例实测 |
+| 2000 并发目标 | 不在 2C2G 能力范围内 | 2000 并发外推需 4 vCPU / 8GB、100GB 级 ESSD；2C2G 达到瓶颈后升级规格，而不是在机器上跑构建/测试或额外代理 |
+| 内存保护 | systemd `MemoryHigh=768M`、`MemoryMax=1024M`；系统保留其余约 1GB 给内核/Nginx/SSH/云监控 | Node 触达 `MemoryHigh` 被节流、触达 `MemoryMax` 可能被 OOM；`Restart=always` 会拉起，但活动房间会丢失。需监控 RSS 与 OOM 日志 |
+| Swap | `/swapfile` **2G**，`vm.swappiness=10`、`vm.vfs_cache_pressure=50` | 仅作突发/空闲页换出兜底，不替代内存；若频繁使用 swap（`si/so` 持续增长）说明连接数或房间规模超限 |
+| CPU | 2 vCPU 由 Node（单线程事件循环）、Nginx、系统共享 | Nginx `worker_processes auto`（2 worker）与 `worker_connections 4096` 足够；关注单核跑满导致所有房间延迟上升 |
+| 磁盘 | 代码 + 日志 + 每局约十余 KB 记录；journald 上限约 200M | 日志与回放记录按日/按增长监控；`/var/lib/tractor-poker/data` 独立于 Web 根目录并纳入备份与 OSS 异地保存 |
+| 生产环境洁癖 | **不在 ECS 上运行前端构建、npm install、测试套件（尤其 jsdom dom/online 测试）或开发工具** | 本项目无运行时 npm 依赖，只需 Node 二进制；测试在 CI/本地执行，避免 2GB 内存被测试进程挤爆 |
+| 进程/系统最小化 | 仅保留 Nginx、Node、chrony、journald、云监控所需服务 | 关闭不必要的大内存服务；不安装数据库、Redis、Docker；脚本只装最小包 |
+
+> 当出现以下任一情况时，应升级到 4 vCPU / 8GB 或先做架构改造：持续 CPU > 80%、可用内存 < 15%、swap 持续换入换出、Node 频繁重启/OOM、WS 延迟/掉线明显、单房间看客过多。升级规格后 Node 单进程上限仍在单核，需结合第 11 节压测决定是否分片/多实例。
+
+### 14.2 脚本分工与权限模型
+
+| 脚本 | 执行身份 | 权限级别 | 负责 | 禁止/边界 |
+| --- | --- | --- | --- | --- |
+| `dep/ecs-root-setup.sh` | `root`（`sudo bash ...`） | 高权限；仅在首次装机或系统基线变更时执行，可幂等重跑 | 校验 Ubuntu 22.04 64 位与内存/架构；安装最小包（nginx/certbot/rsync/git/curl/gnupg/chrony/logrotate/openssl/sudo）；安装 Node 20 LTS（≥20 跳过）；创建/确认 `tractor` 系统用户与 `ecs-user`；配置目录属主与权限；创建 2G swap 并写 fstab/sysctl；写 systemd 单元（含内存限额/沙箱）；由 `dep/nginx.conf` 生成 `/etc/nginx/nginx.conf` 并备份；自签名占位证书（不覆盖已有证书）；journald 上限 200M；受限 sudoers；`/etc/tractor-poker/deploy.conf` | 不同步/发布业务代码；不自动签发 Let's Encrypt 证书；**不启用 ufw**（避免误断 SSH）；不开放 8080；不写敏感密钥到 `deploy.conf` |
+| `dep/ecs-user-deploy.sh` | 普通用户 `ecs-user`（禁止 root） | 普通用户；仅通过受限 sudoers 启停/查看 `tractor-poker` 服务 | 校验源目录关键文件、Node ≥20、目标目录可写、`tractor` 用户与数据目录存在；部署前备份到 `~/tractor-poker-backups/code-<UTC>.tar.gz`（保留最近 5 份）；`rsync -a --delete` 同步并排除 `.git/`、`.gitnexus/`、`.claude/`、`data/`、`test/`、`doc/`；`chmod -R u=rwX,go=rX`；`node --check server.js`；通过 `sudo -n` 或交互 `sudo` 调用 `systemctl start/restart tractor-poker`；轮询 `/api/rooms` 与 `/`；失败输出 `journalctl -u tractor-poker -n 80 --no-pager` 与返回码；支持 `--skip-restart`、`--no-backup`、`--rollback <archive>`、`--check-public` | 不能写系统配置、不能改 Nginx、不能访问数据目录写权限；`restart/start` 会丢失活跃房间，需低峰执行并提前通知；不能绕过 `node --check` |
+
+**关键路径与权限**：
+
+| 路径 | 属主/权限 | 说明 |
+| --- | --- | --- |
+| `/opt/tractor-poker/` | `ecs-user:tractor`，目录 755 / 文件 644 | `ecs-user` 可写并同步；`tractor` 与 Nginx `www-data` 只读；**不要** `chown -R tractor:tractor` |
+| `/var/lib/tractor-poker/data/` | `tractor:tractor`，750 | 仅服务用户可写；`ecs-user` 不可写，防止误改记录；位于 Web 根外 |
+| `/etc/tractor-poker/deploy.conf` | `root:root`，644 | 写入 `DOMAIN/DEPLOY_USER/APP_DIR/DATA_DIR/SERVICE_NAME/BACKUP_DIR/PUBLIC_URL`（无密钥） |
+| `/etc/sudoers.d/tractor-poker-deploy` | `root:root`，440 | 仅允许 `ecs-user` 对 `tractor-poker` 执行 `systemctl start/restart/stop/status/is-active`；改后必须 `visudo -c` |
+| `/home/ecs-user/tractor-poker-backups/` | `ecs-user:ecs-user`，750 | 普通用户可读写的代码备份；不存放数据目录全量备份/证书私钥 |
+| `/etc/systemd/system/tractor-poker.service` | `root:root`，644 | 由 root 脚本生成；`ProtectSystem=strict`，仅 `ReadWritePaths=/var/lib/tractor-poker/data` 可写 |
+| `/etc/nginx/nginx.conf` | `root:root`，644 | root 脚本先备份为 `/etc/nginx/nginx.conf.bak.<时间戳>` 再覆盖；模板中 `user nginx;` 自动改为 `user www-data;` |
+| `/etc/nginx/ssl/<域名>/` | 目录 700；`fullchain.pem` 644、`privkey.pem` 600 | 缺失时脚本生成 30 天自签名占位；已有任一证书文件不完整时脚本中止，不覆盖已有证书 |
+
+### 14.3 Root 初始化实操（首次部署）
+
+**前置条件**：ECS 已安装 Ubuntu 22.04 64 位（2 核 2GB）；安全组入方向只放行 TCP 80、443 与受限来源 SSH（22 或自定义端口），**不要放行 8080**；域名 A 记录解析到 ECS 公网 IP；中国大陆地域域名已完成 ICP 备案；准备好仓库访问方式（Git 或发布包）。
+
+```bash
+# 1) 以 root 登录 ECS，取得初始化脚本目录（示例克隆到 /root/tractor-poker-bootstrap）
+sudo -i
+git clone <你的仓库地址> /root/tractor-poker-bootstrap
+# 也可用 scp 上传仓库/发布包后解压；关键是目录内有 dep/ecs-root-setup.sh 与 dep/nginx.conf
+
+# 2) 执行高权限初始化（域名必填；--email 仅用于后续 certbot 提示，不自动签发）
+bash /root/tractor-poker-bootstrap/dep/ecs-root-setup.sh \
+  --domain poker.example.com \
+  --email ops@example.com \
+  --deploy-user ecs-user \
+  --repo-dir /opt/tractor-poker \
+  --swap-size 2G
+
+# 3) 查看结果（脚本结束会打印摘要与下一步）
+systemctl status nginx --no-pager
+swapon --show
+free -h
+stat -c '%U:%G %a %n' /opt/tractor-poker /var/lib/tractor-poker/data
+cat /etc/tractor-poker/deploy.conf
+```
+
+**脚本执行内容与幂等说明**：
+
+1. 校验 root、Ubuntu 22.04、`x86_64/aarch64` 与物理内存（低于约 900MB 直接拒绝；低于 1.8GB 警告并依赖 swap）。
+2. `apt-get install` 最小包；chrony 启用时间同步；若 `node -v` 已 ≥20 则跳过 NodeSource 安装，否则按 NodeSource 20.x 安装。
+3. 创建 `tractor` 系统组/用户（不可登录）与 `ecs-user`（若不存在则建普通用户，需另行配置 SSH 公钥或密码）；创建 `/opt/tractor-poker`（`ecs-user:tractor` 755）、数据目录（`tractor:tractor` 750）、备份目录与 `/etc/tractor-poker`。
+4. 配置 `/swapfile` 为 2G（`fallocate` 失败回退 `dd`；写入 `/etc/fstab`，幂等不重复）；写 `/etc/sysctl.d/99-tractor-poker.conf`（`vm.swappiness=10`、`vm.vfs_cache_pressure=50`）。
+5. 写入 systemd 单元（`User=tractor`/`Group=tractor`、绝对 Node 路径、`SS_DATA`、`Restart=always`、`MemoryHigh=768M`、`MemoryMax=1024M`、`LimitNOFILE=8192`、`NoNewPrivileges`、`ProtectSystem=strict`、`ReadWritePaths` 仅数据目录等）；仅当单元变化时 `daemon-reload`；若代码已存在则按需启动/重启。
+6. 准备 `/etc/nginx/ssl/<域名>/`：无证书时生成 30 天自签名占位（不覆盖已有证书）；把 `dep/nginx.conf` 中域名、目录、证书路径与 `user www-data;` 替换后写入 `/etc/nginx/nginx.conf`（原文件存在且不同则先备份），`nginx -t` 通过后启用/重载 Nginx。
+7. 配置 journald 上限（`SystemMaxUse=200M`、`SystemKeepFree=1G`、`MaxRetentionSec=14day`）；写入受限 sudoers（`visudo -cf` 校验）与 `/etc/tractor-poker/deploy.conf`。
+8. 脚本最后打印 ECS 安全组提醒（仅 80/443/受限 SSH，禁 8080）与普通用户部署下一步。
+
+**替换临时证书（任选其一，建议在首次公网验收前完成）**：
+
+- **阿里云数字证书**：在阿里云“数字证书管理服务”申请/下载 Nginx 格式证书，将 `fullchain.pem` 与 `privkey.pem` 上传覆盖 `/etc/nginx/ssl/<域名>/` 下同名文件，执行：
+  ```bash
+  sudo chown root:root /etc/nginx/ssl/<域名>/*
+  sudo chmod 600 /etc/nginx/ssl/<域名>/privkey.pem
+  sudo chmod 644 /etc/nginx/ssl/<域名>/fullchain.pem
+  sudo nginx -t && sudo systemctl reload nginx
+  ```
+- **Let's Encrypt（certbot）**：确保 80 端口可从公网访问且 DNS 已解析，然后运行：
+  ```bash
+  sudo certbot --nginx -d poker.example.com --email ops@example.com --agree-tos --redirect
+  sudo nginx -t && sudo systemctl reload nginx
+  sudo certbot renew --dry-run
+  ```
+  若 `certbot --nginx` 修改了 `ssl_certificate` 路径，保持配置有效即可；之后可在 `/etc/nginx/nginx.conf` 中核对。**注意**：certbot 签发前自签名证书会让公网 HTTPS 校验（`--check-public`）失败，这是预期现象，替换正式证书后再校验。
+
+### 14.4 `ecs-user` 常规部署、备份、回滚与探活
+
+```bash
+# 1) 切换到普通部署用户（不要用 root 发布）
+sudo -iu ecs-user
+whoami   # 应为 ecs-user
+
+# 2) 准备独立的代码源目录（脚本默认源目录为其上一级；显式 --source 更清晰）
+git clone <你的仓库地址> ~/tractor-poker-src
+cd ~/tractor-poker-src
+
+# 3) 首次部署（自动备份→同步→权限→语法检查→启动/重启→探活）
+bash dep/ecs-user-deploy.sh --source ~/tractor-poker-src
+
+# 4) 公网就绪（DNS/正式证书/备案）后可选校验：
+#    /welcome.html 返回 200，/server.js 返回 404
+bash dep/ecs-user-deploy.sh --source ~/tractor-poker-src --skip-restart --check-public
+```
+
+**日常发布流程**：
+
+```bash
+# 在源目录拉取/切换到目标版本（示例）
+cd ~/tractor-poker-src
+git fetch --all
+git checkout <tag/commit>    # 或 git pull --ff-only
+# 部署：自动备份到 ~/tractor-poker-backups/code-<UTC>.tar.gz（保留最近 5 份）
+# 并重启 tractor-poker（内存中在线房间丢失，低峰执行并提前通知）
+bash dep/ecs-user-deploy.sh --source ~/tractor-poker-src
+
+# 仅同步/检查、不重启（例如先看语法与权限，随后在维护窗口手工重启）
+bash dep/ecs-user-deploy.sh --source ~/tractor-poker-src --skip-restart
+
+# 跳过备份（仅限明确知道风险/磁盘紧张时；不推荐日常使用）
+bash dep/ecs-user-deploy.sh --source ~/tractor-poker-src --no-backup
+```
+
+**回滚**：
+
+```bash
+# 查看备份（最新在前）
+ls -1t ~/tractor-poker-backups/code-*.tar.gz | head -n 5
+
+# 从指定备份回滚代码；脚本会先验证包内含 server.js，再同步、语法检查、
+# 启动/重启并探活；如未加 --no-backup，回滚前会再备份当前代码
+bash ~/tractor-poker-src/dep/ecs-user-deploy.sh \
+  --rollback ~/tractor-poker-backups/code-YYYYMMDDTHHMMSSZ.tar.gz
+```
+
+**脚本行为细节**：
+
+- 源目录与部署目录相同时（例如直接以 `ecs-user` 在 `/opt/tractor-poker` 执行 `git pull` 后运行本目录脚本），脚本会跳过 `rsync`，仍执行备份/权限/语法检查/重启/探活，便于原地更新。
+- `rsync -a --delete` 会删除部署目录中源目录已不存在的代码文件，但排除项（`.git/`、`.gitnexus/`、`.claude/`、`data/`、`test/`、`doc/`）不会被同步或删除；`data/` 实际生产数据位于 `/var/lib/tractor-poker/data`，不在部署目录。
+- 备份文件由 `umask 077` 生成，仅 `ecs-user` 可读；保留最近 5 份，清理更旧文件。代码备份不包含数据目录全量；数据备份/恢复仍按第 8 节单独的 `SS_DATA` 备份策略执行，建议定期同步到 OSS。
+- 服务控制优先 `sudo -n /usr/bin/systemctl start/restart tractor-poker`（受限 sudoers 免密）；若不可用且当前为交互终端，会提示输入 sudo 密码；非交互且无权限时打印精确手工命令并失败（不会静默跳过）。
+- 探活：最多约 25 秒轮询 `GET http://127.0.0.1:8080/api/rooms`（要求 JSON 含 `"rooms"`）与 `GET http://127.0.0.1:8080/`（200）；失败时输出最后 curl 返回码与 `journalctl -u tractor-poker -n 80 --no-pager`（无 journal 权限时会提示用 sudo 手工查看）。
+- 脚本不修改 Nginx/证书，仅管理代码与 Node 服务；修改 `dep/nginx.conf` 或证书后由 root 手工 `nginx -t && systemctl reload nginx`。
+
+### 14.5 2C2G 优化核对清单
+
+| 检查项 | 期望结果 | 核对命令（root/有权限账号） |
+| --- | --- | --- |
+| 系统与架构 | Ubuntu 22.04 64 位（`x86_64` 或 `aarch64`） | `lsb_release -ds; uname -m` |
+| 内存与 swap | 物理内存约 2GB；`/swapfile` 约 2G 且已挂载；swappiness=10 | `free -h; swapon --show; sysctl vm.swappiness vm.vfs_cache_pressure` |
+| Node | ≥ 20 LTS，路径为绝对路径（通常 `/usr/bin/node`） | `node -v; systemctl cat tractor-poker \| grep ExecStart` |
+| 服务单元 | `MemoryHigh=768M`、`MemoryMax=1024M`、`LimitNOFILE=8192`、`ProtectSystem=strict`、`ReadWritePaths=数据目录` | `systemctl show tractor-poker -p MemoryHigh -p MemoryMax -p LimitNOFILE -p User -p Group -p ProtectSystem -p ReadWritePaths` |
+| 服务运行与探活 | active (running)；`/api/rooms` 含 `rooms`；`/` 200 | `systemctl status tractor-poker --no-pager; curl -fsS http://127.0.0.1:8080/api/rooms; curl -sI http://127.0.0.1:8080/ \| head -1` |
+| Nginx | `user www-data;`；`worker_processes auto;`；`worker_connections 4096`；`worker_rlimit_nofile 8192`；模板域名/证书/目录已替换；`nginx -t` 通过 | `nginx -t; grep -nE '^(user\|worker_processes\|worker_rlimit_nofile)' /etc/nginx/nginx.conf; grep -n 'worker_connections' /etc/nginx/nginx.conf` |
+| 静态资源与安全屏蔽 | `/welcome.html` 200；`/server.js`、`/README.md`、`/test/server.js`、`/.git/config`、`/data/` 均 404 | `curl -I https://<域名>/welcome.html; for p in /server.js /README.md /test/server.js /.git/config /data/; do curl -s -o /dev/null -w \"$p %{http_code}\\n\" https://<域名>$p; done` |
+| WSS 与日志脱敏 | DevTools WS 为 `wss://` 101；access.log 不含 `token=` | 浏览器检查；`sudo grep -c 'token=' /var/log/nginx/access.log \|\| true` |
+| TLS 与续期 | 正式证书有效；私钥 600；certbot 定时器/续期演练正常（如使用） | `echo \| openssl s_client -servername <域名> -connect <域名>:443 2>/dev/null \| openssl x509 -noout -dates; ls -l /etc/nginx/ssl/<域名>/; systemctl list-timers \| grep certbot; sudo certbot renew --dry-run` |
+| 目录与账号权限 | `/opt/tractor-poker` 为 `ecs-user:tractor` 755/644；数据目录 `tractor:tractor` 750；`ecs-user` 不在 `tractor` 组；sudoers 校验通过 | `stat -c '%U:%G %a %n' /opt/tractor-poker /opt/tractor-poker/server.js /opt/tractor-poker/dep/welcome.html /var/lib/tractor-poker/data; id ecs-user; visudo -cf /etc/sudoers.d/tractor-poker-deploy` |
+| 日志占用 | journal 配额约 200M 且使用量受控；Nginx 日志由 logrotate 轮转 | `journalctl --disk-usage; cat /etc/systemd/journald.conf.d/tractor-poker.conf; logrotate -d /etc/logrotate.d/nginx 2>/dev/null \| head` |
+| 时间同步 | chrony 处于 active/waiting，时间无漂移 | `systemctl is-active chrony 2>/dev/null \|\| systemctl is-active chronyd; timedatectl status` |
+| 网络暴露面 | 安全组仅 80/443/受限 SSH；公网访问 `:8080` 超时/拒绝；本机 `ss -lntp` 仅 80/443/127.0.0.1:8080（或 :::8080 但无公网可达） | 云控制台安全组；`ss -lntp \| grep -E ':80\|:443\|:8080'`；从外网 `curl -m 5 http://<公网IP>:8080/api/rooms` 应失败 |
+| 资源监控阈值 | CPU < 80%、内存使用 < 85%、swap 无持续换入换出、磁盘 < 80%、无 OOM/重启 | 云监控；`free -h; vmstat 1 5; df -h; systemctl show tractor-poker -p NRestarts; dmesg -T \| grep -iE 'killed process\|out of memory' \|\| true` |
+| 备份 | `SS_DATA` 每日备份可解压；代码备份保留最近 5 份；建议同步 OSS | `ls -1t ~/tractor-poker-backups/code-*.tar.gz \| head; sudo tar -tzf /var/backups/tractor-poker/data-<STAMP>.tar.gz \| head` |
+| 运行卫生 | 未在 ECS 上跑 npm 构建/测试；单 Node 进程；无重复 torch/daemon | `pgrep -af 'node .*server.js'; free -h; df -h` |
+
+**2C2G 额外建议**：
+
+- `ProtectSystem=strict` 下 Node 只能写数据目录；不要在 `/opt/tractor-poker` 中写运行数据或日志，应用日志统一走 journal。
+- 频繁使用 swap 时先降低在线并发/看客数量、确认没有遗留测试/构建进程，再考虑升级到 4 vCPU / 8GB；不要通过调大 `MemoryMax` 挤占系统与 Nginx。
+- 保留至少 1–2GB 磁盘余量给日志轮转和记录写入；`SS_DATA` 归档/备份后清理旧记录前先确认备份可解压。
+- 若手工启用 ufw，务必先放行 SSH 端口并确认当前连接不会断开；脚本默认不启用 ufw，公网访问控制以阿里云安全组为主。
+
+### 14.6 常见失败处理（脚本场景）
+
+| 现象 | 可能原因 | 处理 |
+| --- | --- | --- |
+| root 脚本报“本脚本面向 Ubuntu 22.04 64 位” | 实际系统版本/架构不符（如 Alibaba Cloud Linux、Ubuntu 24.04、32 位） | 换用 Ubuntu 22.04 64 位镜像；或按第 5 章手工适配，不要直接跳过检查 |
+| root 脚本报内存过低 / 警告 | ECS 规格小于 2GB 或系统预留差异 | 低于 900MB 必须换规格；1.8GB 左右警告时确认 swap 2G 生效并限制在线人数 |
+| NodeSource 安装失败 | 网络不通、DNS/代理、GPG key 拉取失败 | 检查 `curl -I https://deb.nodesource.com` 与安全组出方向；重跑脚本（Node≥20 会跳过安装）；必要时手工按 NodeSource 文档安装后重跑 |
+| apt 报锁/中断 | 上次 apt 未完成或 cloud-init 正在运行 | 等待 cloud-init 完成，检查 `ps aux \| grep -E 'apt\|dpkg'`；必要时 `dpkg --configure -a` 后重跑 |
+| 自签名证书导致浏览器/`--check-public` 失败 | 尚未替换临时证书或 DNS 未生效 | 按 14.3 替换阿里云证书或 `certbot --nginx`，`nginx -t && systemctl reload nginx` 后再验证；检查 80/443 安全组 |
+| 证书不完整脚本中止 | `/etc/nginx/ssl/<域名>/` 只有 fullchain 或只有 privkey/空文件 | 补齐匹配的一对证书或先备份后删除不完整文件再重跑；不要只替换其中一个 |
+| `sudo -n systemctl ...` 被拒绝 / 要求密码 | sudoers 未生效、用户名/路径不匹配、用户不在 sudo 组 | 以 root 检查 `visudo -cf /etc/sudoers.d/tractor-poker-deploy` 与 `systemctl` 路径；确认 `ecs-user` 与 `deploy.conf` 的 `DEPLOY_USER` 一致；交互终端会提示密码；仍失败按提示手工执行 `sudo systemctl restart tractor-poker` |
+| 提示部署目录不可写 | `/opt/tractor-poker` 属主被改回 root/tractor 或权限被收窄 | root 执行：`chown -R ecs-user:tractor /opt/tractor-poker && chmod -R u=rwX,go=rX /opt/tractor-poker` |
+| `node --check` 失败 | 代码语法错误/发布包不完整 | 不重启服务；修复源目录后重跑，或 `--rollback <上一份备份>` 回滚；查看脚本打印的回滚命令 |
+| 部署后探活失败/502 | Node 未启动、端口/权限/代码错误、健康检查超时 | 脚本已输出 `journalctl -u tractor-poker -n 80 --no-pager` 与 curl 返回码；检查 `systemctl status tractor-poker`、`node --check`、数据目录权限、`ss -lntp \| grep 8080`；修复后重启或回滚 |
+| `journalctl` 无权限 | 普通用户不在 `systemd-journal` 组 | 用 root：`sudo journalctl -u tractor-poker -n 80 --no-pager`；或按需由 root 将部署用户加入 `systemd-journal` 组（不影响服务权限） |
+| 服务被 OOM/Killed | 在线连接/房间过多、内存超 `MemoryMax`、同机跑构建/测试 | `dmesg -T \| grep -iE 'killed process\|out of memory'` 与 `systemctl show tractor-poker -p NRestarts`；降低并发/看客、确保单 Node 进程、清除构建/测试进程，持续不足升级 4C8G |
+| `/welcome.html` 404 或 `/server.js` 200 | `dep/welcome.html` 未同步、Nginx 配置未替换/未 reload、访问到了旧配置 | 检查 `/opt/tractor-poker/dep/welcome.html` 存在且可读；`grep -n 'alias\|server.js' /etc/nginx/nginx.conf`；root 执行 `nginx -t && systemctl reload nginx`；重跑部署脚本同步 `dep/` |
+| 8080 可从公网访问 | 安全组放行 8080 或系统防火墙未限制 | 立即在阿里云安全组删除 8080 入方向规则；`ss -lntp \| grep 8080` 核对；Node 当前绑定所有网卡，公网隔离依赖安全组/防火墙，后续可考虑代码绑定 `127.0.0.1` |
+| `--check-public` 失败但本机探活成功 | DNS/证书/备案/安全组未就绪，或访问路径被代理拦截 | 按 14.3 完成 DNS 解析、正式证书与安全组；先验证 `curl -I https://<域名>/` 与 `welcome.html`，再执行 `--check-public` |
+| `rsync` 提示源目录不存在/关键文件缺失 | `--source` 指向错误目录或仓库未完整克隆 | 在 `~/tractor-poker-src` 确认存在 `server.js/index.html/js/app.js/css/style.css/dep/welcome.html` 后重试 |
 
 ---
 

@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | SS-HLD-001 |
-| 版本 | v1.0 |
+| 版本 | v1.1 |
 | 编制日期 | 2026-12-27 |
 | 对应需求 | [`REQUIREMENTS.md`](./REQUIREMENTS.md) |
 | 相关文档 | [`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`OPERATIONS.md`](./OPERATIONS.md) |
@@ -22,9 +22,11 @@
 6. [数据架构概览](#6-数据架构概览)
 7. [接口与协议概览](#7-接口与协议概览)
 8. [前端架构概览](#8-前端架构概览)
-9. [部署架构概览](#9-部署架构概览)
-10. [质量属性设计与权衡](#10-质量属性设计与权衡)
-11. [需求到设计的追踪](#11-需求到设计的追踪)
+9. [交互设计](#9-交互设计)
+10. [界面设计](#10-界面设计)
+11. [部署架构概览](#11-部署架构概览)
+12. [质量属性设计与权衡](#12-质量属性设计与权衡)
+13. [需求到设计的追踪](#13-需求到设计的追踪)
 
 ---
 
@@ -349,7 +351,7 @@ gameOver ──(restart)──► lobby
 - `G` 保存全局应用状态（模式、当前 Round、选择牌、设置、在线快照、历史、统计等）；大量 `render*`/`build*` 函数负责区域渲染；`layout*` 负责尺寸测量与响应式排布；`wire*` 绑定事件。
 - 单机流程：`startGame` 创建 `Round`，本地驱动阶段；双人同屏通过 `partnerHuman` 切换，玩家 2 使用独立工具栏/托管/分组顺序。
 - 在线流程：`openOnlineModal`/`renderRoomList` → `Net.createRoom/joinRoom` → `enterOnline` 缓存会话 → `onNetState` 更新快照 → `Net.act` 上报动作；`resumeOnline` 处理刷新恢复与 `?room=` 深链。
-- 弹窗体系：规则、统计、实时得分、设置、定主、扣牌、结算、游戏结束、记牌、前几轮、回顾、联网、落座大厅；`closeAllModals` 与 Esc 关闭。
+- 弹窗体系：规则、统计、实时得分、设置、定主、扣牌、结算、游戏结束、记牌、前几轮、回顾、联网、落座大厅；带 `[data-close]` 的弹窗点 × 关闭，流程弹窗由按钮或服务端快照推进，`closeAllModals` 用于重置流程。
 - 响应式：使用 CSS 媒体查询（≤1400、≤1200/≤700 高、≤760、≤420/360 等）与 JS 测量函数（状态条换行、移动端布局、牌桌/手牌叠放、出牌评估三级缩减、牌组预算）协同。
 - 设置持久化键 `ss-settings`；字号类/叠放变量作用于 `body`。
 
@@ -481,14 +483,399 @@ Table 1 ──── N RoundRecord（磁盘 JSON：round-001 ...）
 | --- | --- |
 | 断点 | `≥1800px` 放大布局；`≤1400px` 收缩；`≤1200px` 或 `max-height:700px` 紧凑模式；`≤760px` 移动端（菜单收拢、单栏/上下布局、隐藏侧栏与欢迎图）；`≤420px/≤360px` 进一步缩小；`≤760px && orientation:portrait` 竖屏专用；`prefers-reduced-motion` 降动效。 |
 | 字号 | 顶栏 `Aa` 三档：标准/大/特大；持久化到 `ss-settings.fontSize`。 |
-| 全屏 | 浏览器 Fullscreen API；不支持时隐藏按钮；全屏下锁定/处理键盘与触摸滚动、Esc 退出。 |
+| 全屏 | 浏览器 Fullscreen API；不支持时隐藏按钮；全屏下锁定/处理键盘与触摸滚动，拦截浏览器 Esc/误触退出，仅顶栏“退出全屏”按钮可退出。 |
 | 叠放 | 五个区域（牌桌、手牌、回顾、前几轮、得分）独立四档：强 30% / 中 50% / 弱 80% / 不 100%。 |
 | 理牌 | 六组（常主、花色主、♣/♦/♠/♥）；组内升降序；拖拽整组换序（触屏长按 400ms）；重置默认。 |
 | 设置项 | 难度、对家模式、每轮展示、定主思考、牌风、排序方向、两组分组顺序、托管间隔/策略、前几轮数量、字号、叠放。 |
 
 ---
 
-## 9. 部署架构概览
+## 9. 交互设计
+
+本章从玩家视角描述“谁在什么场景下如何操作系统”。交互设计与规则引擎解耦：单机模式由浏览器内的 `Round` 驱动，在线模式由服务端 `Table` 驱动，但两端复用同一套页面区域、弹窗、按钮文案与反馈方式，保证单机/在线认知一致。
+
+### 9.1 角色与交互场景
+
+| 角色 | 使用场景 | 关键诉求 | 对应需求 |
+| --- | --- | --- | --- |
+| 单机玩家（座位 0） | 单机 1 真人 + 3 机器人；完整进行定主、扣底、出牌、结算 | 规则透明、操作按钮就近、可看评估和推荐、可随时托管 | FR-01–FR-11 |
+| 同屏对家（座位 2） | 双人同屏：2 真人 + 2 机器人，玩家 2 拥有独立手牌与工具栏 | 两手牌不串操作，托管与分组顺序互相独立 | FR-07 |
+| 在线在座真人 | 开桌/加入、落座/换位、对局动作、断线重连、同名回座 | 状态实时同步、非法动作有明确反馈、弱网可恢复 | FR-16–FR-20 |
+| 在线房主（坐东真人） | 落座大厅管理空位/机器人、修改房间设置、开始牌局、结算后重开 | 主持入口清晰、设置对所有在座者同步 | FR-08、FR-17、FR-18 |
+| 在线看客 | 房间满员或牌局开始后加入，观看四家明牌与完整底牌数据 | 只读、不误触发出牌动作、可查看记录 | FR-17、FR-19 |
+| 部署/运维人员 | 通过脚本部署、校验、查看日志与回滚 | 权限最小化、步骤可重复、失败可定位 | FR-22、NFR-07/08 |
+
+### 9.2 交互设计原则
+
+1. **当前回合优先**：牌桌中央出牌区与底部手牌/操作栏始终是视觉重心；当轮到真人时，出牌评估与操作按钮在拇指/鼠标易达区域出现。
+2. **局部反馈，减少打断**：选牌、切换策略、设置变更、托管开关等以局部高亮和 toast 反馈；仅规则、统计、设置、定主、扣底、结算等需要集中决策的场景使用模态弹窗。
+3. **同源动作语义**：单机与在线共用按钮文案和入口；在线动作只提交意图（`POST /api/action`），以服务端快照为准，前端不本地推进牌局。
+4. **合法性与前置条件可见**：压不过的定主组合置灰并说明原因；不足 8 张不能确认扣底；非本家回合不显示可出牌按钮；非法动作或服务端拒绝用 toast/状态提示说明。
+5. **渐进披露与三级降级**：屏幕变窄时先缩减状态条药丸与出牌评估，再减少装饰与提示，不隐藏关键操作；触控屏保留足够大的按钮和弹窗关闭目标。
+6. **不丢失进度**：设置、字号、叠放、分组顺序持久化到 `localStorage['ss-settings']`；在线会话写入 `sessionStorage['ss-room']`；刷新页面先渲染最近快照再重连。
+7. **可恢复可解释**：断线时状态条显示“N 秒后重连”；自动重连失败后提供可点击的“点击重连”；掉线超过宽限期由机器人接管，同名回座后恢复座位与出牌权。
+
+### 9.3 交互用例图
+
+```mermaid
+flowchart LR
+  subgraph ACTORS["参与者"]
+    direction TB
+    P1["👤 单机玩家<br/>座位 0"]
+    P2["👤 同屏对家<br/>座位 2（可选）"]
+    PH["👤 在线在座真人"]
+    HOST["👑 在线房主<br/>坐东真人"]
+    SPEC["👁 在线看客"]
+  end
+
+  subgraph LOCAL["单机 / 双人同屏交互"]
+    direction TB
+    L1(["进入单机或双人同屏牌局"])
+    L2(["定主思考 / 提前定主 / 定主 / 过"])
+    L3(["扣底牌并确认 8 张"])
+    L4(["选牌 / 出牌 / 清空 / 托管"])
+    L5(["查看出牌评估 / 推荐出牌"])
+    L6(["记牌 / 前几轮 / 本局回顾 / 结算"])
+    L7(["字号 / 全屏 / 理牌分组 / 叠放"]);
+  end
+
+  subgraph ONLINE["在线多人交互"]
+    direction TB
+    O1(["开桌 / 加入房间 / 房间列表"])
+    O2(["落座 / 换位 / 转看客"])
+    O3(["房主管理空位与房间设置"])
+    O4(["开始对局 / 在线定主 / 扣底 / 出牌"])
+    O5(["断线重连 / 同名回座 / 宽限接管"])
+    O6(["查看实时得分 / 历史记录 / 回顾"])
+  end
+
+  P1 --> L1
+  P1 --> L2
+  P1 --> L3
+  P1 --> L4
+  P1 --> L5
+  P1 --> L6
+  P1 --> L7
+  P2 --> L1
+  P2 --> L2
+  P2 --> L3
+  P2 --> L4
+  P2 --> L5
+  P2 --> L6
+  P2 --> L7
+  L4 -.->|«include»| L4A(["E.isLegalPlay 合法性校验"])
+  L4 -.->|«extend»| L5
+  L2 -.->|«extend»| L2A(["立即开始定主 / 推荐定主"])
+  L3 -.->|«extend»| L3A(["四策略评估 / 推荐扣牌"])
+  PH --> O1
+  PH --> O2
+  PH --> O4
+  PH --> O5
+  PH --> O6
+  HOST --> O1
+  HOST --> O3
+  HOST --> O4
+  HOST --> O5
+  SPEC --> O1
+  SPEC --> O6
+  O3 -.->|«extend»| O3A(["指定机器人 / 改难度与牌风 / 定主思考"])
+  O4 -.->|«include»| O4A(["服务端校验令牌、阶段、牌权与快照裁剪"])
+  O5 -.->|«extend»| O5A(["自动重连 / 宽限机器人接管 / 同名回座"])
+```
+
+> 图 9-1 交互用例图（UML 用例图语义，Mermaid 绘制）。实线为参与者与用例关联，虚线 `«include»` 表示必含子流程，`«extend»` 表示可选增强流程。
+
+### 9.4 关键交互时序
+
+#### 9.4.1 单机 / 双人同屏关键流程
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor P as 玩家（单机 / 双人同屏）
+    participant UI as app.js / DOM
+    participant R as Round（engine.js）
+    participant A as Bots / 评估模块
+    participant LS as localStorage
+
+    P->>UI: 打开页面 / 开始或下一局
+    UI->>LS: loadSettings() 读取 ss-settings
+    UI->>R: startRound() 发牌（25×4 + 底牌 8）
+    R-->>UI: phase = declaring
+    UI->>UI: render() 并启动定主思考倒计时
+    alt 真人提前点「立即开始定主」
+        P->>UI: requestEarlyDeclare(seat)
+        UI-->>P: 打开 #modalDeclare（组合评分 / 优势 / 推荐）
+        P->>UI: 选择组合 / 推荐定主 / 过
+        UI->>R: declare(seat, decl 或 null)
+    else 定主思考倒计时结束
+        UI->>A: 机器人 / 托管决策
+        A-->>UI: decl 或 null
+        UI->>R: declare(seat, decl)
+        UI-->>P: 未行动真人按次序弹 #modalDeclare（每人每局一次）
+    end
+    R-->>UI: bestDeclaration / declarerSeat / phase = kitty 或 playing
+    alt 有人定主：庄家取 8 张并扣回 8 张
+        UI-->>P: #modalKitty 展示四策略评估 / 推荐扣牌
+        P->>UI: 点策略一键套用或手动选满 8 张
+        UI->>A: 计算扣牌策略评分与胜率
+        A-->>UI: 4 种策略 + 推荐
+        UI->>R: discardKitty(seat, 8 张)
+    else 无人定主
+        UI->>R: 底牌暗置，不取不扣，进入出牌
+    end
+    loop 出牌阶段（直至 25 轮）
+        UI->>P: 渲染牌桌 / 手牌 / 操作栏
+        alt 轮到真人（含双人同屏各自座位）
+            P->>UI: 点牌选中 / 推荐出牌 / 清空
+            UI->>UI: confirmHumanPlay() → E.isLegalPlay()
+            UI->>R: play(seat, cards)
+        else 轮到机器人或托管
+            UI->>A: 按难度或托管策略选择合法牌组
+            A-->>UI: cards
+            UI->>R: play(seat, cards)
+        end
+        R-->>UI: 一轮结果 / 收分 / trickDone
+        UI->>UI: 一轮完成时展示 trickDisplayMs
+    end
+    R-->>UI: phase = scoring → roundEnd / gameOver
+    UI-->>P: #modalResult / #modalGameOver（回顾 / 下一局）
+    UI->>LS: persistSettings() 保存设置
+```
+
+> 图 9-2 单机关键交互时序。双人同屏复用同一流程，但按座位 0/2 分别维护 `selected`、工具栏、托管与分组顺序；任一时刻只允许当前牌权座位操作。
+
+#### 9.4.2 在线开桌、落座与对局关键流程
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor P as 玩家 / 房主 / 看客
+    participant C as 浏览器 app.js + net.js
+    participant N as Nginx（HTTPS / WSS）
+    participant S as server.js
+    participant T as Table（table.js）
+    participant D as SS_DATA 磁盘
+
+    P->>C: 点击「联网」/ 开桌或加入房间
+    C->>N: GET /api/rooms（房间列表）
+    N->>S: 反向代理
+    S-->>C: {rooms:[...]}
+    C->>N: POST /api/room 或 POST /api/join
+    N->>S: 反向代理
+    S->>T: 创建/加入房间，分配 token 与座位
+    T-->>S: 初始状态
+    S-->>C: {code, token, seat, spectator, phase}
+    C->>C: saveSession(ss-room) → enterOnline()
+    C->>N: WS GET /api/stream?code=&token=
+    N->>S: Upgrade 透传
+    S->>T: hasToken() 鉴权 → t.connect(token)
+    S->>T: addStream() 挂接连接
+    S-->>C: {"t":"hello","code":...,"token":...}
+    S-->>C: {"t":"state","data":snapshot}
+    C->>C: cacheState(ss-cache:last) → onNetState() → render()
+
+    P->>C: 落座 / 转看客 / 房主改设置 / 开始
+    C->>N: POST /api/action {type, code, token}
+    N->>S: 反向代理
+    S->>T: act(token, action) 校验阶段/权限/轮次
+    alt 动作合法
+        T-->>S: {ok:true, ...}
+        S-->>C: 200 {ok:true}
+        T->>S: _changed() → seq++ → broadcastSoon()
+        S-->>C: WS {"t":"state","data":...}（按 token 裁剪）
+        C->>C: onNetState() 丢弃旧 seq → 刷新界面
+    else 权限/阶段/参数非法
+        T-->>S: {ok:false, error}
+        S-->>C: 409 {ok:false, error}（或 400/401/404）
+        C-->>P: toast 提示；必要时 Net.fetchState() 校正
+    end
+
+    loop 定主 / 扣底 / 出牌回合
+        P->>C: 选择组合 / 选 8 张扣底 / 点牌出牌 / 开启托管
+        C->>N: POST /api/action {type: declare|kittyDiscard|play|auto}
+        N->>S: 反向代理
+        S->>T: act() 校验并推进 _pump()
+        T->>T: 机器人 / 托管按延迟与策略行动
+        T-->>S: 新快照（seq 增加）
+        S-->>C: WS state 推送（同一 seq 不重复）
+        C-->>P: 刷新牌桌 / 手牌 / 操作栏；弹窗等待服务端快照
+    end
+
+    T->>D: _finishRound() 写 round-NNN.json
+    S-->>C: WS state（roundEnd / gameOver）
+    C-->>P: #modalResult 首次展示（shownResultRound 去重）
+```
+
+> 图 9-3 在线关键交互时序。房间设置（难度、牌风、定主思考时长）由房主提交并经服务端广播；在线模式下本机 `Round` 是只读门面，任何本地修改方法都会抛出异常。
+
+#### 9.4.3 断线重连、宽限接管与同名回座
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor P as 玩家
+    participant C as 浏览器 app.js + net.js
+    participant N as Nginx
+    participant S as server.js
+    participant T as Table
+
+    alt 刷新页面（会话仍在）
+        P->>C: 刷新 / 重新打开页面
+        C->>C: init() → resumeOnline() 读取 ss-room
+        C->>C: loadCachedState(code, token) 先渲染缓存首屏
+        C->>N: WS /api/stream?code=&token=（原 token）
+    else 网络中断或关闭页面（WS 断开）
+        S->>T: disconnect(token) → connected=false, lastSeen=now
+        T->>T: _scheduleAbsentPump()：absentGraceMs + 100ms 后推进
+        C->>C: onclose → _scheduleReconnect()：1/2/4/8/15s 退避，最多 5 次
+        alt 宽限期内重连成功
+            C->>N: WS 重连（原 token）
+            N->>S: Upgrade
+            S->>T: connect(token) → connected=true
+            S-->>C: hello + state
+            C-->>P: 状态条显示「已连接房间」，按服务端状态继续
+        else 超过宽限期仍未重连
+            T->>T: _absentSeat() = true → 机器人接管该座位并推进牌局
+            C-->>P: 5 次失败后显示「自动重连失败，点击重连」
+            P->>C: 点击 #chipRoom → Net.reconnect()
+            C->>N: 立即重连（重置退避计数）
+        end
+    end
+
+    opt 原 token 失效 / 更换设备：同名回座
+        P->>C: 输入相同昵称重新加入房间
+        C->>N: POST /api/join {code, name}
+        N->>S: 反向代理
+        S->>T: join(code, name)
+        T->>T: 寻找「非机器人 && connected=false && 同名」座位
+        T->>T: 作废旧 token，签发新 token，seat 回原座位
+        T-->>S: {code, token, seat, spectator, phase}
+        S-->>C: 新会话
+        C->>C: saveSession() → enterOnline() → WS 新 token
+        S-->>C: hello + state（含原座位与牌权）
+        C-->>P: 回到原座位；若牌局已由机器人接管，按服务端快照继续
+    end
+```
+
+> 图 9-4 断线恢复时序。`SS_ABSENT_GRACE_MS` 默认 8000ms；宽限期内刷新/重连不会触发出牌权被抢，超时后机器人接管可避免牌局卡死。看客掉线超过 5 分钟由服务端清理。
+
+### 9.5 反馈、异常与降级交互
+
+| 场景 | 交互反馈 | 降级/恢复策略 |
+| --- | --- | --- |
+| 非法选牌/出牌 | 操作栏提示或本地拦截，非法牌组不提交；在线收到 409 时 toast 展示 `error` | 保留选中状态，用户可清空或点“推荐出牌”；客户端重新拉取状态校正 |
+| 定主组合被压制 | `#modalDeclare` 中置灰并标注原因；已用形式二锁主后不可改 | 可点“过”或选择其他可用组合；服务端拒绝后 `Net.fetchState()` 校正 |
+| 扣底未满 8 张 | “确认扣牌”不可用或提示需选 8 张 | 点击策略一键套用推荐 8 张，再手动调整 |
+| 状态条空间不足 | 自动切换为缩减文案，仍放不下才按固定顺序折行 | 关键信息不丢失：主牌/得分切到状态条药丸，人员/欢迎卡在窄屏隐藏 |
+| 出牌评估放不下 | 按完整→省提示→缩出法→隐藏出牌评估逐级下降 | 始终保留“推荐出牌”按钮逐次轮换候选；手机端仅允许第 2/3 级 |
+| 玩法弹窗与顶栏 | 弹窗遮罩从顶栏下沿开始，顶栏始终可点（规则/设置/联网等） | 带 `[data-close]` 的弹窗可点 × 关闭，关闭按钮在手机 ≥44px；定主/扣底/结算按流程按钮或服务端快照推进 |
+| 断线 | 状态条显示重连倒计时；失败显示“自动重连失败，点击重连” | 指数退避自动重连、点击手动重连、宽限后机器人接管、同名回座 |
+| 在线会话失效 | 401/404 提示重新加入；大厅等待态提供“离开房间/重新获取” | 清空缓存会话或重新加入；房间被回收时提示重新开桌 |
+
+### 9.6 交互需求映射
+
+| 需求 | 交互落点 |
+| --- | --- |
+| FR-03、FR-04 | 定主思考倒计时与“立即开始定主”；`#modalDeclare` 组合评分/优势/推荐/过；每人每局一次 |
+| FR-05 | `#modalKitty` 选 8 张、四策略评估、推荐扣牌、确认；无人定主时底牌暗置提示 |
+| FR-07 | 玩家 1/2 独立工具栏、手牌行、托管状态与分组；工具栏随 `partnerHuman` 显现 |
+| FR-09、FR-10、FR-11 | 六种出牌策略、推荐轮换；扣牌/定主评分；托管按钮与“关闭托管”；评估栏三级缩减 |
+| FR-12、FR-13、FR-14、FR-15 | 顶栏/状态条/三栏/手牌/PEV/弹窗；记牌、前几轮、回顾；响应式与设置持久化 |
+| FR-16、FR-17、FR-18 | 联网弹窗、房间列表、落座/看客/机器人、房主设置与开始 |
+| FR-19、FR-20、FR-21 | 服务端权威动作、快照刷新、断线重连与同名回座、结算记录与回顾 |
+
+> **实现差异说明**：[`REQUIREMENTS.md`](./REQUIREMENTS.md) NFR-04 提到“弹窗可用 Esc 关闭”，当前 `js/app.js` 未注册全局 Esc 关闭弹窗（仅全屏模式拦截 Esc）；带 `[data-close]` 的弹窗通过 × 关闭，定主/扣底/结算等流程弹窗由按钮或服务端快照推进。本文与详细设计按当前实现描述；若验收必须满足 NFR-04，应另行补充实现并同步测试与需求文档。
+
+---
+
+## 10. 界面设计
+
+### 10.1 界面目标
+
+- **一屏看清牌局**：桌面端在同一视口内同时呈现顶栏、状态条、三栏主体与手牌/操作栏；牌桌中央出牌区不被名牌或侧栏挤压。
+- **同页适配多端**：PC、PAD、手机共用同一套 HTML/CSS/JS，通过 CSS 媒体查询、可变布局参数与 JS 测量函数实现布局切换，不维护多套页面。
+- **重要操作不隐藏**：窄屏可隐藏侧栏与次要提示，但状态条核心药丸、牌桌、手牌区、出牌按钮与“菜单”入口始终可达。
+- **视觉服务牌局**：牌桌采用深绿毛毡底色，白色牌面与蓝色/琥珀色操作强调；字号三档、高对比状态徽章与清晰的当前轮到提示。
+- **无构建静态资产**：仅原生 HTML/CSS/JS 与本地图片，避免外部 CDN 依赖；部署后立即可用。
+
+### 10.2 页面区域与信息层级
+
+| 区域 | 主要元素 | 信息层级/职责 |
+| --- | --- | --- |
+| 顶栏 `.topbar` | 品牌、字号、全屏、规则、统计、设置、联网；≤760px 收拢为“☰ 菜单” | 全局入口；`z-index: 60`，始终高于弹窗遮罩 |
+| 状态条 `#statusbar` | 局数、主牌、级牌、坐庄、阶段、房间、轮到、托管、记牌、前几轮、得分 | 牌局摘要与快捷入口；空间不足时由 `layoutStatusbar()` 切缩减文案 |
+| 左栏 `.side-left` | 当前定主大图标 `#trumpCard`、本局得分 `#scoreCard` | 桌面常驻信息；窄屏隐藏后由状态条药丸承接 |
+| 中央牌桌 `#table` | 3×3 网格：四方名牌 `#seat0..3`、出牌槽 `#slot0..3`、`#trickInfo`、`#centerMsg` | 核心交互区；名牌与出牌区各占网格单元，互不遮挡 |
+| 右栏 `.side-right` | 本房人员 `#memberCard`（在线）、欢迎卡（`img/welcome.png`） | 在线房间人员状态与品牌展示；≤1000px 隐藏 |
+| 手牌区 `#handDock` | 工具栏、玩家 1/2 手牌行、看客明牌面板、`#pevBar` | 选牌/理牌/托管与出牌操作；手牌区不内部滚动 |
+| 出牌评估与操作栏 | `#playEval`、`#pevBar`、`#actionbar` | 策略候选、推荐、清空、出牌；桌面分级缩减，手机端始终贴近底部 |
+| 弹窗层 `.modal` | 规则、统计、实时得分、设置、定主、扣牌、结算、结束、记牌、前几轮、回顾、联网、大厅 | 集中决策与只读查看；遮罩从顶栏下沿开始，顶栏常显 |
+
+### 10.3 关键布局图
+
+#### PC 端（桌面三栏）
+
+![PC 端关键布局：三栏牌桌、状态条、手牌区与出牌评估栏](./images/ui-layout-pc.svg)
+
+> 图 10-1 PC 端关键布局（示例视口 1440×900）。宽度 ≥1201px 时 `.board` 为左栏 + 牌桌 + 右栏三列网格；≥1800px 整体字号/牌面放大一档；761–1023px 顶栏文字视觉隐藏仅留图标；≤1200px 或高度 ≤700px 改为上下堆叠。
+
+#### PAD 端（竖屏）
+
+![PAD 端关键布局：全宽牌桌、隐藏侧栏、底部手牌与出牌栏](./images/ui-layout-pad.svg)
+
+> 图 10-2 PAD 端关键布局（示例 820×1180 竖屏）。PAD 宽度通常落在 768–1023px：顶栏仅显示图标，不出现“☰ 菜单”；≤1000px 两侧栏隐藏，牌桌置顶并占满宽度，整页可滚动。横屏 1024px 时侧栏恢复显示，但宽度 ≤1200px 仍采用上下堆叠。
+
+#### 手机端（竖屏单屏壳）
+
+![手机端关键布局：菜单收拢、状态条缩减、三行牌桌网格与 sticky 出牌栏](./images/ui-layout-mobile.svg)
+
+> 图 10-3 手机端关键布局（示例 390×844 竖屏）。≤760px 时顶栏 6 个按钮收进“☰ 菜单”；状态条自动切换缩减文案；牌桌改为三家名牌在上、出牌区居中、我在下的三行网格；手牌 46×66 自适应叠放，`.pev-bar` sticky 贴底；物理装不下时整页滚动兜底。
+
+> 布局图为根据当前 CSS 变量、媒体查询与 `index.html` 区域结构绘制的 SVG 示意图，用于表达区域关系、断点与关键尺寸；像素级细节以实际浏览器渲染和 `css/style.css` 为准。
+
+### 10.4 响应式断点与降级策略
+
+| 断点/条件 | 布局变化 | 主要目的 |
+| --- | --- | --- |
+| `min-width: 1800px` | 牌面/字号整体放大，`--seat-info` 最大宽度增大 | 高分屏/超宽屏可读性 |
+| `max-width: 1400px` | 名牌最大宽度收窄，给中央出牌区让位 | 中等桌面宽度不互相挤压 |
+| `max-width: 1200px` 或 `max-height: 700px` | `.board` 改纵向 flex；牌桌 `order:-1` 置顶并伸展；两侧栏成自适应网格排在下方；页面可滚动 | 窄屏/矮屏保持牌桌完整 |
+| `max-width: 1000px` | 左右侧栏整体隐藏，牌桌与手牌占满宽度 | 平板竖屏/横屏手机避免牌桌被压扁 |
+| `min-width: 761px` 且 `max-width: 1023px` | 顶栏 6 按钮隐藏文字（`.tb-tx` 视觉隐藏但保留可访问名称），仅图标 | 防止平板竖屏顶栏折成多行 |
+| `max-width: 760px` | 牌面 44×63、手牌 46×66；顶栏 6 按钮收进“☰ 菜单”；牌桌改 3 行网格；按钮/输入触控目标放大；弹窗尺寸收紧 | 手机触屏操作与拇指可达 |
+| `max-width: 760px` 且 `min-height: 500px` | 单屏应用壳：`.board` 保底 296px，手牌区不压缩，装不下整页滚动 | 正常手机一屏完成牌局，不出现手牌内滚 |
+| `max-width: 760px` 且竖屏 | 隐藏两侧栏；由 `layoutMobilePortrait()` 分配牌桌与手牌区高度；`.pev-bar` sticky | 竖屏专注牌桌与手牌 |
+| `max-width: 420px` / `max-width: 360px` | 顶栏间距压缩；≤360px 隐藏品牌标题、`.my-info`、重置分组按钮；“前几轮”缩为 ⏱ 图标 | 320–360px 极小屏仍保持一屏 |
+| `prefers-reduced-motion: reduce` | 关闭动画与过渡 | 降低动效敏感用户不适 |
+
+### 10.5 视觉与组件规范
+
+| 维度 | 设计规范 |
+| --- | --- |
+| 色彩 | 背景浅灰蓝 `--bg:#eef2f8`；卡片白 `--surface`；主操作蓝 `--brand:#2563eb`；强调/警示琥珀 `--accent:#f59e0b`；牌桌深绿 `--felt/#0f766e`；我方蓝色/对方琥珀色，红桃方块用红色 |
+| 字体与字号 | 系统中文无衬线字体栈；标准/大/特大三档由 `body.fs-large`、`body.fs-xl` 控制，可通过顶栏“Aa”切换并持久化 |
+| 牌与叠放 | 手牌桌面 58×83、手机 46×66；主牌在牌桌按 `--trick-scale` 放大（1×–3×）；五个区域叠放档位独立：强 30%/中 50%/弱 80%/不 100% |
+| 状态表达 | 当前轮到 `badge-turn` 高亮；定主/庄/我方对方/机器人（紫）/掉线接管（琥珀）徽章；选中牌上浮 + 琥珀描边；托管/连接状态使用专属药丸 |
+| 弹窗层级 | `.modal` z-index 50，`#modalSettings` 55，顶栏 60；弹窗从 `inset: var(--topbar-h) 0 0 0` 开始，顶栏永不被遮罩压暗；关闭按钮在手机 ≥44px |
+| 移动触控 | ≤760px 普通按钮最小高度 42px、操作栏按钮 ≥48px、策略按钮 ≥44px；手牌支持长按 400ms 拖动换组；`touch-action: manipulation` 防误双击缩放 |
+| 反馈组件 | toast 短提示；按钮禁用态 `opacity:0.45`；状态药丸可点击（记牌/前几轮/得分/房间重连）；带 `[data-close]` 的弹窗头提供 × 关闭按钮，流程弹窗由操作按钮推进 |
+
+### 10.6 欢迎页界面
+
+`dep/welcome.html` 作为部署欢迎/导航页，与主应用共用“主题/topic”品牌语言：桌面主框居中并约占 `80vw × 80vh`，含品牌区、链接滑动框与 ICP/公安备案页脚；手机与矮屏使用专用媒体查询。滑动框支持按钮、圆点、方向键、Home/End、指针滑动和循环切换，并维护 `aria-hidden`、`tabindex` 与 `inert`，降动效偏好下关闭过渡。部署脚本只读取该文件，不修改其品牌文案。
+
+### 10.7 可访问性与性能约束
+
+- 顶栏按钮同时包含内联 SVG 图标与 `.tb-tx` 文字，窄屏隐藏文字时读屏仍能读取可访问名称。
+- 规则/设置/统计/记牌等弹窗提供可点击的关闭按钮并保留语义标题与按钮；全屏模式提供顶栏退出入口并拦截浏览器默认 Esc 退出，防止误触。
+- 图片、牌面与字体全部本地提供；Nginx 对静态资源启用 gzip 与 `ETag/304`，入口页 `no-store`，避免手机端缓存旧版本入口。
+- 布局不依赖外部字体/图标库；SVG 图标内联，缺字时不会出现“豆腐块”图标。
+- 布局计算遵循“手牌区与牌桌永不内滚；只有侧栏可独立滚动；物理装不下时整页滚动兜底”，避免滚动吞掉手牌或被 sticky 操作栏遮挡。
+
+---
+
+## 11. 部署架构概览
 
 ```text
 Internet
@@ -509,13 +896,14 @@ Node.js server.js（systemd: tractor-poker.service，用户 tractor）
 - **压缩与缓存**：Nginx 统一 gzip（反向代理时清空上游 `Accept-Encoding` 避免双重压缩），Node 保留 gzip 兜底；入口页 `no-store`、静态资源 `no-cache+ETag`。
 - **安全**：安全组禁止 8080 公网访问；Nginx 不记录查询串以免 token 入日志；`client_max_body_size 128k`（Node 自身 64KB）；建议为静态资源/欢迎页配置合适的缓存与限流。
 - **数据**：`SS_DATA` 指向持久化目录并定时备份；建议运行用户仅对该目录有读写权限。
+- **脚本化部署**：`dep/ecs-root-setup.sh` 由 root 执行系统基线（Ubuntu 22.04、Node 20 LTS、swap、Nginx、systemd、账号与目录权限），`dep/ecs-user-deploy.sh` 由普通用户 `ecs-user` 执行代码同步、备份、服务重启与探活；2 核 2GB ECS 的容量预期与优化详见 [`OPERATIONS.md`](./OPERATIONS.md) 第 14 章。
 - **发布影响**：重启 Node 会丢失内存中活跃房间与当前牌局，但不会删除磁盘记录；应低峰发布并提前通知。
 
 ---
 
-## 10. 质量属性设计与权衡
+## 12. 质量属性设计与权衡
 
-### 10.1 质量属性实现映射
+### 12.1 质量属性实现映射
 
 | 质量属性 | 设计手段 |
 | --- | --- |
@@ -527,7 +915,7 @@ Node.js server.js（systemd: tractor-poker.service，用户 tractor）
 | 可部署性 | 单 Node 进程零 npm 依赖；环境变量配置；systemd 示例；Nginx 模板；欢迎页直接由 Nginx 托管。 |
 | 可扩展性 | 协议信封化、动作 type 分发；领域模块可被未来客户端复用；但房间状态在单进程内存，水平扩展需架构改造。 |
 
-### 10.2 关键权衡
+### 12.2 关键权衡
 
 | 决策 | 收益 | 代价/限制 |
 | --- | --- | --- |
@@ -539,7 +927,7 @@ Node.js server.js（systemd: tractor-poker.service，用户 tractor）
 | 单页多端响应式 | 维护一份页面、桌面/手机功能一致 | 布局逻辑复杂（CSS+JS 测量协同）；jsdom 无法测量真实尺寸，需要真实浏览器补充验证。 |
 | 无账号体系 | 开桌即玩、低门槛 | 令牌在 URL 查询参数中；记录仅凭房间名可读；依赖短房名和部署层限流/屏蔽，不适合敏感数据。 |
 
-### 10.3 已知限制与演进方向
+### 12.3 已知限制与演进方向
 
 - 单 Node 进程是 CPU 与房间容量上限；多实例不会共享内存房间，需先按房名分片并引入共享状态/广播。
 - `/api/records`、`/api/record` 仅凭房间名即可读取；`/api/rooms` 暴露房间摘要；生产应限制敏感信息并评估 Nginx 限流/访问控制。
@@ -550,17 +938,17 @@ Node.js server.js（systemd: tractor-poker.service，用户 tractor）
 
 ---
 
-## 11. 需求到设计的追踪
+## 13. 需求到设计的追踪
 
 | 需求编号 | 概要设计对应位置 | 主要承载模块 |
 | --- | --- | --- |
-| FR-01/02/03/05/06/08 | 3.2、4.1、5.1 | `engine.js`、`bots.js`、`app.js`、`table.js` |
-| FR-04 | 4.1、4.2、4.3 | `app.js`、`table.js`、`server.js` |
-| FR-07/12/13/14/15 | 5.4、8 | `app.js`、`index.html`、`css/style.css`、`net.js` |
-| FR-09/10/11 | 5.1、5.2 | `bots.js`、`engine.js`、`table.js`、`app.js` |
-| FR-16/17/18/19/20/21 | 3.2、4.2–4.5、5.2–5.3、6、7 | `server.js`、`table.js`、`net.js`、`ws.js`、`naming.js` |
-| FR-22/23 | 9、5.4 | `server.js`、`dep/nginx.conf`、`dep/welcome.html` |
-| NFR-01–09 | 1.2、1.3、5–10 | 全系统与部署配置 |
+| FR-01/02/03/05/06/08 | 3.2、4.1、5.1、9.4.1、10.2 | `engine.js`、`bots.js`、`app.js`、`table.js` |
+| FR-04 | 4.1、4.2、4.3、9.4.1、9.4.2 | `app.js`、`table.js`、`server.js` |
+| FR-07/12/13/14/15 | 5.4、8、9.2–9.6、10.2–10.5 | `app.js`、`index.html`、`css/style.css`、`net.js` |
+| FR-09/10/11 | 5.1、5.2、9.4.1、10.5 | `bots.js`、`engine.js`、`table.js`、`app.js` |
+| FR-16/17/18/19/20/21 | 3.2、4.2–4.5、5.2–5.3、6、7、9.4.2、9.4.3 | `server.js`、`table.js`、`net.js`、`ws.js`、`naming.js` |
+| FR-22/23 | 11、5.4、10.6 | `server.js`、`dep/nginx.conf`、`dep/welcome.html`、`dep/ecs-root-setup.sh`、`dep/ecs-user-deploy.sh` |
+| NFR-01–09 | 1.2、1.3、5–12 | 全系统与部署配置 |
 
 ---
 

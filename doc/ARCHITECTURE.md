@@ -478,11 +478,18 @@ WantedBy=multi-user.target
 ```
 
 ```bash
-# 首次部署示例（按实际路径与用户名调整）
-sudo useradd --system --home-dir /opt/tractor-poker --shell /usr/sbin/nologin tractor
-sudo mkdir -p /opt/tractor-poker /var/lib/tractor-poker/data
-sudo rsync -a --delete --exclude='.git' --exclude='data' ./ /opt/tractor-poker/
-sudo chown -R tractor:tractor /opt/tractor-poker /var/lib/tractor-poker
+# 首次部署示例（按实际路径与用户名调整；Ubuntu 22.04 2C2G 推荐直接使用
+# dep/ecs-root-setup.sh + dep/ecs-user-deploy.sh，详见 doc/OPERATIONS.md 第 14 章）
+sudo groupadd --system tractor || true
+sudo useradd --system --home-dir /opt/tractor-poker --no-create-home --shell /usr/sbin/nologin --gid tractor tractor || true
+sudo useradd --create-home --shell /bin/bash ecs-user || true
+sudo install -d -m 0755 -o ecs-user -g tractor /opt/tractor-poker
+sudo install -d -m 0750 -o tractor -g tractor /var/lib/tractor-poker/data
+sudo rsync -a --delete --exclude='.git' --exclude='.gitnexus' --exclude='.claude' \
+  --exclude='data' --exclude='test' --exclude='doc' ./ /opt/tractor-poker/
+sudo chown -R ecs-user:tractor /opt/tractor-poker
+sudo chmod -R u=rwX,go=rX /opt/tractor-poker
+sudo chown -R tractor:tractor /var/lib/tractor-poker/data
 sudo -u tractor test -r /opt/tractor-poker/server.js
 sudo systemctl daemon-reload
 sudo systemctl enable --now tractor-poker

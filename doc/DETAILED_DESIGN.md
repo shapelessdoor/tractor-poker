@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | SS-DD-001 |
-| 版本 | v1.0 |
+| 版本 | v1.1 |
 | 编制日期 | 2026-12-27 |
 | 对应代码基线 | `js/engine.js`、`js/bots.js`、`js/naming.js`、`js/table.js`、`js/ws.js`、`server.js`、`js/net.js`、`js/app.js`、`index.html`、`css/style.css`、`dep/welcome.html` |
 | 相关文档 | [`REQUIREMENTS.md`](./REQUIREMENTS.md)、[`HIGH_LEVEL_DESIGN.md`](./HIGH_LEVEL_DESIGN.md)、[`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`OPERATIONS.md`](./OPERATIONS.md) |
@@ -698,15 +698,14 @@
 - **CSS 断点（`css/style.css`）**：
   - `@media (min-width: 1800px)` 扩展大屏牌桌缩放；`@media (max-width:1400px)` 收缩；
   - 牌桌缩放 `--trick-scale` 按 `min-width/min-height` 多档放大（1400×840=1.25、1700×960=1.75、2100×1150=2.25、2500×1350=3）；
-  - `@media (max-width:1200px), (max-height:700px)` 紧凑；
-  - `@media (max-width:760px)` 移动端：单栏/上下布局，隐藏左右侧栏与部分装饰，顶栏控制收进“☰ 菜单”；
+  - `@media (max-width:1200px), (max-height:700px)` 改上下堆叠并允许整页滚动；`@media (max-width:1000px)` 隐藏左右侧栏；
+  - `@media (max-width:760px)` 手机档：牌面/手牌缩小、顶栏控制收进“☰ 菜单”、牌桌改三行网格与触控规则；另有 `min-height:500px` 单屏壳与 `orientation:portrait` 子查询；
   - `@media (min-width:761px) and (max-width:1023px)` 顶栏按钮仅图标；
-  - `@media (max-width:420px)`、`(max-width:360px)` 进一步缩小；`max-width:760px` 且不同高度/竖屏子查询调整牌桌与弹窗；
-  - `@media (max-width:1000px)` 辅助布局；`@media (prefers-reduced-motion: reduce)` 降动效。
-- **JS 布局函数**：`layoutHands/layoutHand/layoutHands`（手牌自适应叠放）、`layoutTrickStacks`、`layoutRpStacks`、`layoutSpecHand(s)`（看客明牌）、`layoutStatusbar`/`statusbarWraps`（完整/缩减药丸自动切换，`G.sbCompact`）、`layoutMobilePortrait`、`dockBudget`、`setPevLevel`/`layoutPevBar`/`pevFits`（出牌评估三级缩减，移动端仅缩减版）、`applyStackLevel`、`stackExpose`。
-- **全屏**：`fsSupported/fsOn/toggleFullscreen/onFullscreenChange/renderFullscreenBtn`；进入全屏时绑定键盘/触摸处理（`fsBindTouch`、`fsLockKeys`、`fsUnlockKeys`、`fsReenter`），Esc 退出并恢复。
+  - `@media (max-width:420px)`、`(max-width:360px)` 进一步缩小；`@media (prefers-reduced-motion: reduce)` 降动效。
+- **JS 布局函数**：`layoutHands/layoutHand/layoutSpecHand(s)`（手牌/看客明牌自适应叠放）、`layoutTrickStacks`、`layoutRpStacks`、`layoutStatusbar`/`statusbarWraps`（完整/缩减药丸自动切换，`G.sbCompact`）、`layoutMobilePortrait`、`dockBudget`、`setPevLevel`/`layoutPevBar`/`pevFits`/`rowWraps`（出牌评估三级缩减，手牌区不内滚）、`applyStackLevel`/`stackExpose`、`applyFontTier`、`syncTopbarH`。完整断点、函数算法与约束见 6.6。
+- **全屏**：`fsSupported/fsOn/toggleFullscreen/onFullscreenChange/renderFullscreenBtn`；进入全屏时绑定键盘/触摸处理（`fsBindTouch`、`fsLockKeys`、`fsUnlockKeys`、`fsReenter`），拦截 Esc/误触退出并将非按钮退出拉回全屏；仅顶栏“退出全屏”按钮可退出并恢复。
 - **拖拽分组**：桌面鼠标拖拽与触屏长按 400ms 拖动（`wireHandDrag`、`wireTouchGroupDrag`）；`moveGroup`/`markGroup`/`clearDragMarks`/`resetGroupOrder`；玩家 2 使用独立 `groupOrder2`。
-- **弹窗**：`openModal/closeModal/closeAllModals`；Esc 关闭；顶栏固定在弹窗之上；联网/大厅弹窗与其他弹窗互斥管理。
+- **弹窗**：`openModal/closeModal/closeAllModals`；带 `[data-close]` 的弹窗由统一事件点 × 关闭，定主/扣底/结算等流程弹窗由按钮或服务端快照推进；全屏模式单独拦截 Esc（`onFsKeydown`）防止误退全屏；顶栏固定在弹窗之上；联网/大厅弹窗与其他弹窗互斥管理。弹窗 DOM 与关闭规则见 6.5.4。
 - **测试契约**：`test/dom.js` 使用 jsdom 显式检查 DOM 结构、CSS 类、状态条/PEV 缩减类名、移动端类名与文本；实际尺寸相关布局需真实浏览器补充验证。
 
 ### 6.3 `dep/welcome.html` 详细设计
@@ -739,6 +738,244 @@
 - **回顾** `buildReplay`：逐轮展示四家出牌、赢家、得分、分牌明细、底牌原牌与扣牌后；在线回顾从 `/api/record` 读取服务端落盘。
 - **结算/统计** `showResult`、`buildScoreModal`、`showGameOver`：展示升级、抠底、得分明细、历史列表；在线记录数与列表来自快照/服务端。
 - **规则说明** `buildRules`：按当前规则口径动态生成，不实现规则在页面明确说明。
+
+### 6.5 交互要素详细设计
+
+本节把“用户看到什么、点了什么、状态怎么变、如何反馈”落到 DOM 元素、事件处理函数、`G` 字段与弹窗契约。所有按钮均在 `wireStatic()` / `wireOnline()` 中绑定；动态生成的元素（操作栏、弹窗 body）在生成 HTML 后立即绑定局部监听或使用事件委托。
+
+#### 6.5.1 交互入口与事件分发
+
+| 交互域 | 元素 / 事件 | 处理函数 / 动作 | 状态与反馈 |
+| --- | --- | --- | --- |
+| 顶栏字号 | `#btnFontSize` `click` | 按 `std → large → xl` 调 `applyFontTier` | 切换 `body.fs-large/fs-xl`，重排手牌/状态条，写入 `ss-settings.fontSize` |
+| 全屏 | `#btnFullscreen` `click` | `toggleFullscreen` → `onFullscreenChange` | 顶栏按钮文案“全屏/退出全屏”；`aria-pressed` 同步；全屏下 `onFsKeydown` 拦截 Esc，只能点按钮退出 |
+| 规则/统计 | `#btnRules`、`#btnScore` `click` | `buildRules` / `buildScoreModal` → `openModal` | 打开 `#modalRules` / `#modalScore`；历史行 `[data-review]` 再调 `openReplay` |
+| 设置入口 | `#btnSettings` `click` | `openModal('modalSettings')` | 打开设置弹窗（z-index 55），设置控件变更立即生效/持久化 |
+| 联网入口 | `#btnOnline` `click` | `wireOnline` 中 `openOnlineModal` / 大厅操作 | 打开 `#modalOnline`，拉取 `/api/rooms`；已在线时进入房间大厅而非另开新局 |
+| 移动菜单 | `#btnControls` `click` | 切换 `.topbar.open`、`aria-expanded`、文案“菜单/收起” | 展开 `.ctl-more` 六按钮；随后 `layoutHands()` 重算手牌宽度 |
+| 状态条 | `#chipCounter` / `#chipRecentTop` / `#chipScore` `click` | `buildCounter`→`#modalCounter`；`buildRecent`→`#modalRecent` + `layoutRpStacks`；`buildLiveScore`→`#modalLiveScore` | 只读弹窗；前几轮弹窗打开后按实际宽度压小叠放步长 |
+| 重连药丸 | `#chipRoom` `click` | `onChipRoomClick` | 仅在线且自动重连失败/重连中可点：立即调用 `Net.reconnect()` 并重置退避；否则只作状态展示 |
+| 手牌选择 | 手牌牌面 `click`（`#handRow0/#hand0`、`#handRow2/#hand2`） | 事件委托更新 `G.selected[seat]`、`G.selSeat` | 选中牌 `.selected` 高亮；`#actionbar` 重算已选张数/牌型/`#btnPlay.disabled` |
+| 理牌/分组 | `#btnSortHand` / `#btnSortHand2` `click`；`wireHandDrag`（鼠标）、`wireTouchGroupDrag`（长按 400ms） | `resetGroupOrder(0/2)`；`moveGroup`、`markGroup`、`clearDragMarks` | 写入 `groupOrder` / `groupOrder2`；组界竖线随分组更新；双人同屏互不影响 |
+| 托管开关 | `#btnAuto` / `#btnAuto2` `click`、`#autoStrategy`/`#autoInterval` `change` | `toggleAuto(0/2)`；保存 `G.auto` | 按钮显示“托管中/托管”；在线提交 `type:'auto'` 由服务端执行；状态条 `#chipAuto` 高亮 |
+| 定主弹窗 | `#modalDeclare` 内 `[data-decl]`、`#btnRecDeclare`、`#btnPassDeclare` | 选择组合 / 推荐定主 / 过 → 本地 `humanDeclare` 或在线 `act({type:'declare'})` | 提交后关闭弹窗；在线等待服务端快照；压不过选项置灰并标注 |
+| 扣底弹窗 | `#kittyStrats` 策略卡、`#kittyHand` 手牌、`#btnKittyAuto`、`#btnKittyConfirm` | 套用策略 / 推荐扣牌 `recommendKitty` / 确认 `confirmKitty` | `#btnKittyConfirm.disabled = (已选 !== 8)`；在线提交 `type:'kittyDiscard'`，等待快照 |
+| 操作栏 | `#actionbar` 内动态按钮 | 见 6.5.3；`btnHint`→`hintPlay`、`btnClear` 清空、`btnPlay`→`confirmHumanPlay` | 仅在待本人出牌且无托管时出现；非法牌组禁用“出牌” |
+| 出牌评估 | `#playEval` 内策略按钮 `[data-pstrat]` / 点击候选 | `applyPlayEval` / 选中推荐牌 | 切换策略高亮；选中候选写入 `G.selected`；`#pevBar` 按空间分级缩减 |
+| 结算/继续 | `#btnReview`、`#btnReviewEnd`、`#btnNextRound`、`#btnNewGame` | `openReplay`；`nextRound`；`startGame` | 下一局/新局前 `closeAllModals`；在线均转为服务端动作 |
+| 联网弹窗 | `#btnCreateRoom`、`#btnJoinRoom`、`#joinCode`、`#modalOnline` 内大厅按钮 | `wireOnline` 提交 `/api/room`、`/api/join` 或 `act()` | 失败在弹窗内提示；成功后保存 `ss-room` 并进入大厅 |
+| 拖拽/键盘关闭 | `.modal [data-close]` `click` | `closeModal(id)` | 只关闭带 `[data-close]` 的弹窗；流程弹窗不使用该按钮 |
+
+#### 6.5.2 交互状态字段（`G`）
+
+| 字段 | 典型取值 | 维护位置 | 交互用途 |
+| --- | --- | --- | --- |
+| `round` / `phaseName` | `Round` 实例 / `定主思考·扣底·出牌·本局结算` 等 | 每局创建/快照更新 | 决定操作栏分支、状态条阶段、弹窗是否可开 |
+| `mySeat` | `0` / `2`（双人同屏） | 模式切换、在线落座 | 决定哪组手牌可操作、当前“我”的名牌 |
+| `selected` / `selSeat` | `{0:[card...], 2:[card...]}` / `null\|0\|2` | 手牌点击、清空、推荐 | 选中态渲染、`isLegalPlay` 校验、提交动作载荷 |
+| `recommendText` / `recommendCards` | 字符串 / 牌数组或 `null` | `hintPlay`、推荐轮换、清空 | 操作栏“推荐：…”与一键选牌；在线由服务端评估结果映射 |
+| `thinking` / `thinkingSec` / `declareDeadline` | 布尔 / 秒 / 时间戳 | 定主思考启动、每秒刷新 | 操作栏倒计时、“立即开始定主”按钮是否显示 |
+| `declareActed` / `declareQueue` / `declareModalSeat` | 座位集合 / 队列 / 当前弹窗座位 | 定主阶段 | 保证每人每局仅行动一次；双人同屏按序弹窗 |
+| `earlyDeclareOpen` | 布尔 | 提前定主弹窗 | 标记玩家已主动点“立即开始定主”，避免重复弹窗 |
+| `discardSelected` / `kittyStrats` | 8 张牌索引数组 / 四策略数组 | `buildKittyModal`、策略点击 | 扣底选中集合、四策略评分候选与“确认扣牌”禁用态 |
+| `showingTrick` / `lastTrick` / `centerMsg` | 布尔 / 最近一轮 / 文本 | `showCompletedTrick`、轮次完成 | 展示停留期间操作栏提示、桌面中央信息 |
+| `playEvalSel` / `playInitSeat` | 策略索引 / 座位 | 出牌评估初始化/轮换 | 只在轮到本人首次出牌时初始化策略；轮换推荐索引 |
+| `sbCompact` | 布尔 | `layoutStatusbar()` | 切换状态条 11 个药丸完整/缩减文案 |
+| `pevLevel`（body 类 `pev-l1/l2/l3`） | 0–3 | `setPevLevel()` | 出牌评估与操作栏层级；手牌区宽度/高度测量结果 |
+| `fontSize` | `std` / `large` / `xl` | `applyFontTier` | 全站字号档、按钮文字、持久化 |
+| `stack` | `{table,hand,replay,recent,score}` 各四档 | 设置变更 `applyStackLevel` | 写入 `--stack-*`，控制五区域叠放露出比例 |
+| `partnerHuman` | 布尔 | 设置 `#partnerBot` | 是否显示玩家 2 工具栏/手牌；在线由房间成员决定 |
+| `auto` | `{on,on2,intervalMs,strategy}` | 托管按钮/设置/快照 | 托管提示、定时出牌、按钮文案；玩家 1/2 独立 |
+| `online` / `isSpectator` / `mySeat` | 布尔 / 布尔 / 座位或 `null` | `enterOnline`、`onNetState` | 切换只读看客视角、隐藏操作按钮、提交动作 |
+| `room` / `netNames` / `netLobby` / `netBots` / `netAbsent` / `netIsHost` | 房间快照派生 | `onNetState` | 渲染大厅、成员状态、空位/机器人标记、房主设置权 |
+| `netStatus` | `{text,err,...}` | `onNetStatus` | `#chipRoom` 文案与可点击重连状态 |
+| `snapSeq` / `declareSig` | 序号 / 签名 | `onNetState` | 丢弃旧快照、避免定主弹窗重复重建 |
+| `shownResultRound` | 轮次号 | `showResult` / `showGameOver` | 防止同一结算弹窗重复弹出（尤其快照重放时） |
+| `history` / `stats` / `currentRecord` | 数组 / 统计对象 / 当前局记录 | 单机或在线历史 | “统计/回顾”弹窗与回顾按钮 |
+
+#### 6.5.3 操作栏动态按钮与显示条件
+
+| 按钮 / 元素 | 产生分支 | 显示条件 | 点击动作与限制 |
+| --- | --- | --- | --- |
+| `#btnThinkSkip` / `#btnThinkSkip2` | `G.thinking && phaseName==='定主思考'` | `earlyDeclareSeats()` 中尚未行动且可提前定主的真人座位；双人同屏可多枚，文案带座位名 | `requestEarlyDeclare(seat)`；只影响点击者，不结束其他玩家的思考倒计时 |
+| `#btnAutoOff` | 定主思考阶段或托管中且无人工待决 | `autoSeatsOn().length > 0`，且当前无 pending 真人 | `turnOffAllAuto()`；在线提交关闭托管动作 |
+| `#btnHint` | 待本人出牌 `G.pendingType==='play'` | 轮到非托管真人且存在 `pendingSeat` | `hintPlay()` 生成并轮换推荐；`body.pev-l2/l3` 显示短文案“推荐” |
+| `#btnClear` | 同上 | 同上 | 清空 `recommendText/recommendCards/playEvalSel` 与当前座位已选牌，再 `render()` |
+| `#btnPlay` | 同上 | 同上；无选牌或 `E.isLegalPlay` 不通过时 `disabled` | `confirmHumanPlay()`；本地直接 `play`，在线提交 `type:'play'` 并等待快照 |
+| `#btnKittyAuto` | 扣底弹窗 | 存在 `G.kittyStrats` | `recommendKitty()` 套用推荐 8 张，用户仍可手动调整 |
+| `#btnKittyConfirm` | 扣底弹窗 | `discardSelected.length === 8` 时可用 | `confirmKitty()`；提交 8 张扣底牌并关闭弹窗 |
+| `#btnRecDeclare` | 定主弹窗 | 存在推荐组合且未被压制 | 选中推荐组合并提交（等价点 `[data-decl]`） |
+| `#btnPassDeclare` | 定主弹窗 | 恒显示 | 提交“过/不定主”；在线等待快照 |
+| 看客提示 | `G.isSpectator` | 看客在线 | 只显示“看客视角…”提示，不产生出牌按钮 |
+
+> **异常与边界**：`manualPending()` 为真时，即使另一座位托管，也必须保留真人操作按钮；双人同屏玩家 1 托管不阻塞玩家 2 出牌。`btnPlay` 的 `disabled` 状态每次 `renderActionbar()` 重算，避免选中牌变化后残留可点状态。
+
+#### 6.5.4 弹窗层级、内容与关闭契约
+
+| 弹窗 ID | 入口 / 构建函数 | 主要内容与交互 | 关闭方式 |
+| --- | --- | --- | --- |
+| `#modalRules` | 顶栏规则 / `buildRules` | 双副牌、定主、扣底、牌型、升级与简化规则说明 | 头部 ×（`data-close`） |
+| `#modalScore` | 顶栏统计 / `buildScoreModal` | 总局数/胜局/累计分/最大升级 + 历史每局行；行内“回顾”按钮 `data-review` | ×；点“回顾”叠加打开 `#modalReplay` |
+| `#modalLiveScore` | 状态条得分药丸 / `buildLiveScore` | 本局双方得分、分牌明细与累计 | × |
+| `#modalSettings` | 顶栏设置 | 难度、搭档、每轮展示、定主思考、发牌牌风、组内顺序、五区域叠放、托管间隔/策略；z-index 55 | ×；在线时部分控件通过 `act({type:'settings'})` 提交，失败回滚显示值 |
+| `#modalDeclare` | 定主思考结束/提前 / `openLocalDeclareModal`、在线 pending | 可用定主组合、评分/优势分析、推荐定主、过；被压制项置灰说明 | 无 ×；必须选择组合/推荐/过，或在线由服务端新快照推进关闭 |
+| `#modalKitty` | 庄家扣底 / `buildKittyModal` | 四策略扣牌评估、推荐扣牌、8 张选择区、确认按钮；恰好 8 张才可用 | 无 ×；确认扣牌、在线超时/服务端动作推进后关闭 |
+| `#modalResult` | 本局结算 / `showResult` | 本局得分、升级、抠底、分牌明细、回顾本局、下一局 | 按钮“回顾本局/下一局”；流程推进关闭；`shownResultRound` 去重 |
+| `#modalGameOver` | 夺冠 / `showGameOver` | 夺冠队伍、最终等级、统计、回顾/新游戏 | 按钮“回顾/新游戏” |
+| `#modalCounter` | 状态条记牌药丸 / `buildCounter` | 108 张牌按花色牌面展示已见/未见/底牌 | × |
+| `#modalRecent` | 状态条前几轮药丸 / `buildRecent` | 最近 N 轮四家出牌、赢家、得分；`layoutRpStacks()` 压小叠放步长 | × |
+| `#modalReplay` | 结算/统计“回顾”/ `openReplay` | 逐轮出牌、扣牌前后底牌、分牌明细；`layoutRpStacks()` | × |
+| `#modalOnline` / `#modalLobby` | 顶栏联网 / 大厅 | 房间列表、开桌/加入输入、房间内落座/看客/房主控制 | ×/离开；在线阶段切换由快照驱动显示大厅或对局 |
+
+**层级契约**：`.modal` 遮罩 `position: fixed; inset: var(--topbar-h) 0 0 0`，z-index 50；`#modalSettings` 为 55；`.topbar` 为 60，因此顶栏始终可点且不被遮罩压暗。`syncTopbarH()` 通过 `ResizeObserver` 实时写入 `--topbar-h`，避免顶栏折行（平板/窄屏）时遮罩盖住按钮。`closeAllModals()` 仅在开始新局、离开在线房间等重置流程调用，不能用于关闭定主/扣底的未决弹窗。
+
+#### 6.5.5 反馈与异常处理
+
+| 场景 | 反馈机制 | 恢复/幂等保证 |
+| --- | --- | --- |
+| 设置变更 | toast 简短提示或设置弹窗内提示；立即写 `ss-settings` | 在线 `settings` 失败时恢复旧值（如 `declareThinkMs`）并保留旧 UI |
+| 在线动作被拒 | `Net.act` 解析 `{ok:false,error}` 或 HTTP 非 2xx，toast 展示错误；状态条可能提示重连 | 不本地推进牌局；必要时 `Net.fetchState()` 拉取最新快照 |
+| 断线 | `onNetStatus` 更新 `#chipRoom`：重连中/失败/已连接 | 重连成功后 `onNetState` 以 `seq` 丢弃旧快照；宽限后由服务端机器人接管 |
+| 刷新页面 | `resumeOnline()` 读取 `ss-room`，`loadCachedState` 先渲染最近快照 | 重新 WS 鉴权；无会话但有 `?room=` 则打开加入框并预填房间名 |
+| 弹窗内容更新 | 每次 `render()` 按阶段重建/幂等刷新；`declareSig` 避免重复渲染同一待决定主 | 不销毁用户正在操作的已选扣底/手牌（按条件重绘或保留选中集合） |
+| 非法操作 | “出牌”按钮禁用；扣底未满 8 张禁用确认；定主被压选项置灰并显示原因 | 服务端再次校验，非法请求返回 409 不改变状态 |
+
+### 6.6 界面要素与布局详细设计
+
+#### 6.6.1 DOM 区域树与关键元素
+
+```text
+body（状态类：fs-large / fs-xl / online-mode / spec-mode / pev-l1..l3 / pev-measure；行内 --stack-*）
+├─ header.topbar
+│  ├─ .brand（主题品牌 + 双升扑克标题；≤360px 隐藏 .title）
+│  ├─ .tb-actions
+│  │  ├─ #btnFontSize、#btnFullscreen、#btnRules、#btnScore、#btnSettings、#btnOnline
+│  │  └─ #btnControls.controls-toggle（≤760px 显示；aria-controls="ctlMore"）
+│  └─ #ctlMore.ctl-more（≤760px 收拢的六按钮组，.topbar.open 时展开）
+├─ #statusbar.statusbar
+│  └─ #chipRound、#chipTrump、#chipLevel、#chipDefending、#chipPhase、#chipRoom、
+│     #chipTurn、#chipAuto、#chipCounter、#chipRecentTop、#chipScore
+├─ main.board（三栏 grid；≤1200px 或矮屏改纵向 flex）
+│  ├─ aside#sidePanelLeft.side-left
+│  │  ├─ #trumpCard（#scoreA/#scoreB/#scoreCardsA/#scoreCardsB/#scoreSub 等展示子元素）
+│  │  └─ #scoreCard
+│  ├─ section.table-wrap > #table.table（3×3 grid）
+│  │  ├─ #seat2（对家）、#seat3（上家）、#seat1（下家）、#seat0（我）
+│  │  └─ #center
+│  │     ├─ #trickArea > #slot2（上）、#slot3（左）、#slot1（右）、#slot0（下）、#trickInfo
+│  │     └─ #centerMsg
+│  ├─ aside#sidePanelRight.side-right
+│  │  ├─ #memberCard > #memberCount、#memberList
+│  │  └─ 欢迎卡（dep/welcome.html 链接/图片 img/welcome.png 等展示）
+│  └─ #handDock.hand-dock
+│     ├─ #handToolbar1 > #myInfo、#grpHint、#btnSortHand、#btnAuto
+│     ├─ #handRow0 > #handLabel0、#hand0
+│     ├─ #handToolbar2 / #handRow2 > #handLabel2、#hand2（双人同屏）
+│     ├─ #specPanel > #specHands（看客明牌）
+│     └─ #pevBar.pev-bar > #playEval.play-eval + #actionbar.actionbar
+├─ 弹窗 overlay：.modal.hidden ⇄ 显示
+│  ├─ #modalRules、#modalScore、#modalLiveScore、#modalSettings
+│  ├─ #modalDeclare、#modalKitty、#modalResult、#modalGameOver
+│  ├─ #modalCounter、#modalRecent、#modalReplay
+│  └─ #modalOnline、#modalLobby
+└─ script：js/engine.js、js/bots.js、js/naming.js、js/net.js、js/app.js（按顺序加载）
+```
+
+| 元素/区域 | 语义与约束 | 关键交互或状态 |
+| --- | --- | --- |
+| `.topbar` | 固定高度由内容决定（桌面通常约 58px，平板折行更高）；`z-index:60`；不随牌局重绘 | 全屏/字号/弹窗入口；`syncTopbarH()` 测量实际高度写 `--topbar-h` |
+| `#statusbar` | 11 个药丸顺序固定，桌面尽量单行；`layoutStatusbar()` 按实际宽度切换完整/缩减文案并允许换行 | `G.sbCompact`；记牌/前几轮/得分/房间药丸可点 |
+| `.board` / `.table-wrap` / `#table` | 桌面三列：`var(--panel-l) minmax(0,1fr) var(--panel-r)`；`#table` 为 3×3 网格，四家名牌和四个出牌槽各占一格 | 出牌不覆盖名牌；`.table-wrap` 自身不滚动 |
+| `.side-left` / `.side-right` | 桌面常驻，内容超出时各自 `overflow-y:auto`；≤1000px `display:none`；≤1200px 时成网格排到牌桌之后 | 左栏主牌/得分；右栏成员/欢迎卡 |
+| `#handDock` | 纵向 flex，`min-height` 保底且 `flex-shrink:0`；内部手牌行不滚动 | 工具栏→手牌行→看客明牌→`#pevBar` |
+| `#pevBar` | 出牌评估 `#playEval` + 操作栏 `#actionbar`；手机上 sticky 贴底 | 由 `body.pev-l1/l2/l3` 控制显示层级；策略列表永不折行 |
+| `.modal` | `position:fixed; inset:var(--topbar-h) 0 0 0; z-index:50`；`#modalSettings` 为 55 | `.hidden` 控制显隐；内部 `max-height` 限制并允许弹窗 body 滚动 |
+
+#### 6.6.2 CSS 变量与视觉令牌
+
+| 变量/令牌 | 默认值或档位 | 作用 |
+| --- | --- | --- |
+| `--bg` / `--bg-2` | `#eef2f8` / `#e6ecf5` | 页面底色与状态条底色 |
+| `--surface` / `--line` / `--ink` / `--ink-soft` | `#ffffff` / `#e5e7eb` / `#1f2937` / `#6b7280` | 卡片、分隔线、正文与次要文字 |
+| `--brand` / `--brand-2` / `--accent` | `#2563eb` / `#1d4ed8` / `#f59e0b` | 主按钮/我方、蓝色强调、对方/警示/选中描边 |
+| `--felt` / `--felt-2` | `#0f766e` / `#115e59` | 牌桌毛毡渐变 |
+| `--card-w` / `--card-h` | 桌面 `58px/83px`；手机 `44px/63px`；≥1800px `62px/88px` | 牌桌出牌小牌基准尺寸 |
+| `--hand-card-w` / `--hand-card-h` | 桌面 `58px/83px`；手机 `46px/66px` | 手牌尺寸 |
+| `--trick-scale` / `--trick-w/h` | `1`；按视口提升至 `1.25/1.75/2.25/3` | 牌桌主牌放大倍数与出牌槽尺寸 |
+| `--stack-table/hand/replay/recent/score` | 各 `strong 0.30 / medium 0.50（默认）/ weak 0.80 / none 1.00` | 五区域叠放露出比例；由 `applyStackLevel()` 写入 body 行内样式 |
+| `--panel-l` / `--panel-r` | `clamp(196px,15vw,340px)` / `clamp(226px,18vw,392px)` | 三栏左右栏宽；随视口平滑变化 |
+| `--board-gap` / `--board-pad` | `clamp(8px,1vw,18px)` | 栏间距与 board 内边距 |
+| `--table-w` | `calc(100vw - 左栏 - 右栏 - 2×gap - 2×pad)` | 牌桌可用宽度推导（仅桌面三栏基准） |
+| `--topbar-h` | CSS 兜底 58px；JS 实测覆写 | 弹窗遮罩起点，保证顶栏不被遮挡 |
+| `STACK_EXPOSE`（JS） | `{strong:0.30, medium:0.50, weak:0.80, none:1}` | 与 CSS 变量同源，供布局计算与设置回显 |
+
+#### 6.6.3 断点矩阵与媒体查询
+
+| 媒体查询（`css/style.css`） | 布局/样式变化 | 对应布局约束 |
+| --- | --- | --- |
+| `@media (min-width:1800px)` | 超宽屏整体放大：牌面 `62×88`、字号/桌面空间一档放大 | 保持单位面积可读性 |
+| `@media (max-width:1400px)` | 名牌最大宽度收窄到约 196px | 中央出牌区宽度优先 |
+| 牌桌缩放组合 `(min-width:1400px) and (min-height:840px)` 等 4 档 | `--trick-scale`：1.25 / 1.75 / 2.25 / 3 | 大屏主牌更醒目，小屏保持 1× |
+| `@media (max-width:1200px), (max-height:700px)` | `body` 高度 auto、可滚动；`.board` 改纵向 flex；`.table-wrap { order:-1; flex:1 1 auto }`；`.table` `min-height:max(52vh,280px)`；`.side-left/.side-right` 改自适应网格排在下方 | 牌桌置顶吃满剩余高度；矮屏可滚动 |
+| `@media (max-width:1000px)` | 左右侧栏 `display:none`；牌桌/手牌全宽 | 平板竖屏避免三栏压扁牌桌 |
+| `@media (min-width:761px) and (max-width:1023px)` | 顶栏 `.tb-tx` 视觉隐藏，仅显示图标；保留可访问名称；不显示“☰ 菜单” | 平板顶栏不折成多行 |
+| `@media (max-width:760px)` | 手机档：`--card-w:44px; --card-h:63px; --hand-card-w:46px; --hand-card-h:66px`；`.ctl-more` 收进菜单；`.table` 使用 `grid-template-areas: "left top right" "trick trick trick" "bottom bottom bottom"`；按钮最小触控高度提升；手牌/弹窗/字号适配 | 竖屏单手/拇指操作；牌桌三行网格 |
+| `@media (max-width:760px) and (min-height:500px)` | 单屏应用壳：`.board` 保底 296px，手牌区 `flex-shrink:0`，物理装不下时整页滚动 | 保证手牌区不被压缩/内滚 |
+| `@media (max-width:760px) and (min-height:500px) and (max-height:700px)` | 状态条/牌桌进一步压缩字号与间距 | 矮屏手机仍能一屏展示核心 |
+| `@media (max-width:760px) and (orientation:portrait)` | 隐藏侧栏（已由 ≤1000px 覆盖），配合 `layoutMobilePortrait()` 分配高度；`.pev-bar` sticky 底部 | 竖屏专注牌桌与手牌 |
+| `@media (max-width:420px)` | 顶栏 padding/gap 收紧，避免折行 | 小屏手机顶栏稳定 |
+| `@media (max-width:360px)` | 隐藏 `.brand .title`、`.my-info`、`#btnSortHand/#btnSortHand2`；前几轮药丸缩为图标/短文案 | 320–360px 仍可玩 |
+| `@media (prefers-reduced-motion: reduce)` | 动画/过渡时长降到近 0 | 降低动效敏感不适 |
+
+> 媒体查询之外，`layoutStatusbar()`、`layoutPevBar()`、`layoutHands()` 与 `layoutMobilePortrait()` 在 `resize` / `orientationchange` / 字号变化后运行，负责“同一断点下按实际内容宽高自适应降级”。
+
+#### 6.6.4 布局函数与算法
+
+| 函数 | 触发时机 | 核心规则与约束 |
+| --- | --- | --- |
+| `syncTopbarH()` | 初始化、`ResizeObserver` 监听 `.topbar`；无 ResizeObserver 时退化 `resize` | 测量 `getBoundingClientRect().height` 四舍五入后写 `--topbar-h`；量到 0 保留 CSS 兜底 58px |
+| `applyFontTier(t)` | 初始化加载设置、点击字号按钮 | 校验 `std/large/xl`，切换 `body.fs-large/fs-xl`，更新按钮文案，调用 `layoutHands()` 与 `layoutStatusbar()` |
+| `layoutStatusbar()` / `statusbarWraps()` / `applyStatusChips()` | 每次渲染/字号/视口变化 | 先尝试完整药丸；通过 `statusbarWraps()` 检测是否溢出或折行，不满足则置 `G.sbCompact=true` 使用缩减文案；药丸顺序固定，不丢信息 |
+| `layoutHands()` → `layoutHand()` / `layoutSpecHand(s)` | 渲染、视口/字号/菜单展开变化 | 按行宽、牌数、手牌宽度计算叠放步长，避免横向滚动；未指定分组时按 `groupOrder`；看客四家明牌独立布局 |
+| `layoutTrickStacks()` / `layoutRpStacks()` | 桌面出牌刷新、前几轮/回顾弹窗打开 | 先按区域叠放比例排布；可用宽度不足时压小步长并写行内 `--trick-step-x` / `--rp-step-x`，不横向滚动 |
+| `layoutMobilePortrait()` | `render()` 后、`layoutStatusbar()` 后；仅 `innerWidth<=760 && 竖屏` | 计算顶栏/状态条后剩余高度与手牌区内容高度，先保证牌桌最小高度 `PORTRAIT_MIN_TABLE=260px`（极矮屏 240px），再把剩余空间分配给牌桌；总高超出视口则依赖整页滚动 |
+| `dockBudget()` | `layoutPevBar()` / `layoutMobilePortrait()` | 给出当前模式下 `handDock` 可用高度预算：竖屏按视口实测，桌面仅在 >1200px 且高度 >700px 的单屏壳中限制，其余情况不设上限 |
+| `pevFits()` / `rowWraps()` / `setPevLevel()` / `layoutPevBar()` | 出牌评估/操作栏内容变化、窗口变化、每次 render | 从当前等级量测：不横向滚动、不折行、手牌区不纵滚；不满足则降级到下一级；`setPevLevel()` 前加 `body.pev-measure` 关闭过渡避免测量抖动，测完移除；≤760px 只从 L2 起测 |
+| `applyStackLevel()` / `stackExpose(area)` | 加载设置、设置变更 | 读取 `G.stack` 合法档位，写 `body.style.setProperty('--stack-'+area, ratio)`；返回比例供 JS 叠放计算 |
+| `openModal(id)` / `closeModal(id)` | 弹窗入口/关闭按钮 | 增删 `.hidden`；打开后按需重新布局（如 `openReplay` 后 `layoutRpStacks()`） |
+
+**出牌评估三级降级定义**（`body` 类）：
+
+| 等级 | 表现 | 适用端 |
+| --- | --- | --- |
+| L0 完整 | 显示 `.pev-head`（策略数/出法数/记牌分析）+ 操作栏提示/推荐 + 上下两块 | 仅桌面（>760px） |
+| L1 省提示 | 隐藏 `.pev-head` 与操作栏 `.hint/.recommend`；`.pev-bar` 横排；策略列表单行 | 桌面；空间不足时降级 |
+| L2 缩出法 | 每种出法只留“牌面·胜NN”；按钮文案“推荐出牌”缩为“推荐”；保留策略列表与操作栏同一行 | 桌面与手机（手机起始等级） |
+| L3 隐藏评估 | 隐藏 `#playEval`（`.pev-l3 .play-eval{display:none}`），仍保留“推荐”按钮轮换候选 | 极窄/极矮手机 |
+
+#### 6.6.5 状态类与样式契约
+
+| 状态/类名 | 写入者 | 效果 |
+| --- | --- | --- |
+| `body.fs-large` / `body.fs-xl` | `applyFontTier` | 全站字号档；手牌与状态条重新量测 |
+| `body.online-mode` | `enterOnline` / `leaveOnline` | 在线模式专属样式（如隐藏单机提示、大厅/看客布局） |
+| `body.spec-mode` | 看客状态切换 | 展示看客明牌面板 `#specPanel`，隐藏普通手牌操作区 |
+| `body.pev-l1` / `pev-l2` / `pev-l3` | `setPevLevel` | 按上表切换出牌评估与操作栏显示；`.pev-l3` 隐藏 `#playEval` |
+| `body.pev-measure` | `layoutPevBar` 测量期间临时添加 | 禁用过渡/动画，测量结束立即移除 |
+| `.topbar.open` | `#btnControls` 点击 | ≤760px 展开 `#ctlMore`；按钮图标/文案切为“收起/✕” |
+| `.hand-stack` / `.hand-card.selected` | 手牌渲染 | 叠放手牌容器；选中牌上浮、z-index 提升、琥珀描边 |
+| `.trick-slot` 内联 `--trick-step-x` / `.rp-list` 内联 `--rp-step-x` | `layoutTrickStacks` / `layoutRpStacks` | 空间不足时压小叠放步长，避免超出牌桌/弹窗容器 |
+| `.modal.hidden` | `openModal` / `closeModal` / `closeAllModals` | 控制弹窗显示；不带 `[data-close]` 的流程弹窗不能由 × 按钮关闭 |
+| `body` 行内 `--stack-*` | `applyStackLevel` | 五区域叠放比例，CSS 计算 `.hand-card`/牌桌/回顾等步长 |
+
+#### 6.6.6 布局图与实现对应关系
+
+- 概要设计 [`HIGH_LEVEL_DESIGN.md`](./HIGH_LEVEL_DESIGN.md) 10.3 节嵌入了三张关键布局 SVG：
+  - `doc/images/ui-layout-pc.svg`：桌面三栏、状态条 11 药丸、左栏两卡、3×3 牌桌、右栏成员/欢迎、手牌与 PEV 操作栏、弹窗层级与滚动契约；
+  - `doc/images/ui-layout-pad.svg`：平板竖屏（示例 820×1180），顶栏仅图标、侧栏隐藏、全宽牌桌、内容定高手牌区与整页滚动；
+  - `doc/images/ui-layout-mobile.svg`：手机竖屏（示例 390×844），顶栏“☰ 菜单”开合、缩减状态条、三行牌桌、46×66 两行手牌、sticky 出牌栏与 420/360px 约束。
+- SVG 为根据本节变量、断点与 DOM 结构绘制的矢量示意图；修改布局关键尺寸/断点时，应同步更新 `css/style.css`、`js/app.js`、`doc/images/*.svg`、本文档 6.6 与 `HIGH_LEVEL_DESIGN.md` 第 10 章。
+- 自动化契约：`test/dom.js` 校验 DOM 结构、状态类、缩减药丸/PEV 类名与移动端类名；真实浏览器下还需人工检查 1440×900、1024×768、820×1180、390×844、320×568 五个代表视口无横向溢出、手牌不内滚、弹窗不遮顶栏。
 
 ---
 
