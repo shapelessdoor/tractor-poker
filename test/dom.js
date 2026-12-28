@@ -197,6 +197,38 @@ ok(!/\.spec-head\s*\{/.test(css) &&
      /<meta name="mobile-web-app-capable" content="yes" \/>/.test(idxHtml),
     '主屏幕名称 apple-mobile-web-app-title=双升扑克 + standalone 启动（apple-mobile-web-app-capable / mobile-web-app-capable）齐全');
 }
+/* 健康游戏忠告：公共首屏遮罩组件 + 每次打开 2 秒；不使用持久化抑制 */
+{
+  const idxHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const healthJs = fs.readFileSync(path.join(ROOT, 'js/health-notice.js'), 'utf8');
+  const healthCss = fs.readFileSync(path.join(ROOT, 'css/health-notice.css'), 'utf8');
+  const healthJsCode = healthJs.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  ok(/<link rel="stylesheet" href="css\/health-notice\.css" \/>/.test(idxHtml) &&
+     /<script src="js\/health-notice\.js"><\/script>/.test(idxHtml),
+    '健康忠告公共样式/脚本已接入 index.html');
+  ok(idxHtml.indexOf('id="healthGameNotice"') > idxHtml.indexOf('<body>') &&
+     idxHtml.indexOf('id="healthGameNotice"') < idxHtml.indexOf('<header class="topbar">'),
+    '健康忠告静态遮罩位于 body 首屏、顶栏之前（避免游戏界面先闪现）');
+  ok(/<h2[^>]*id="healthGameNoticeTitle"[^>]*>健康游戏忠告<\/h2>/.test(idxHtml) &&
+     /抵制不良游戏，拒绝盗版游戏。/.test(idxHtml) &&
+     /注意自我保护，谨防受骗上当。/.test(idxHtml) &&
+     /适度游戏益脑，沉迷游戏伤身。/.test(idxHtml) &&
+     /合理安排时间，享受健康生活。/.test(idxHtml),
+    '健康游戏忠告标题与四句标准文案齐全');
+  ok(/role="alertdialog"/.test(idxHtml) && /aria-modal="true"/.test(idxHtml) &&
+     /aria-labelledby="healthGameNoticeTitle"/.test(idxHtml) &&
+     /tabindex="-1"/.test(idxHtml),
+    '健康忠告遮罩具备 alertdialog / aria-modal / 标题关联 / 可聚焦等可访问性属性');
+  ok(/var DURATION_MS = 2000;/.test(healthJsCode) &&
+     /addEventListener\('pageshow'/.test(healthJsCode) && /ev\.persisted/.test(healthJsCode) &&
+     /isTrusted === false/.test(healthJsCode) && /visibilitychange/.test(healthJsCode),
+    '健康忠告每次加载展示 2 秒、BFCache pageshow.persisted 重放、拦截真实输入且支持可见性暂停');
+  ok(!/localStorage|sessionStorage|document\.cookie/.test(healthJsCode),
+    '健康忠告不读写 cookie / localStorage / sessionStorage');
+  ok(/position:\s*fixed/.test(healthCss) && /z-index:\s*100000/.test(healthCss) &&
+     /prefers-reduced-motion:\s*reduce/.test(healthCss),
+    '健康忠告全屏固定高 z-index，支持降低动效偏好');
+}
 ok(!/\.seat-hand-face \.card \{[^}]*22px/.test(css),
   '看客明牌不再是 22×32 的小牌');
 /* 手牌 / 看客明牌：叠放、一方一行（不折行）；看客最多折两行 */

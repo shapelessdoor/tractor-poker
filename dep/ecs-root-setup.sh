@@ -2,8 +2,9 @@
 # ============================================================
 # tractor-poker 阿里云 ECS（Ubuntu 22.04 64 位，2 核 2GB）系统初始化脚本
 # 执行身份：root（高权限，仅需执行一次；可重复执行，幂等）
-# 负责：系统基线、Node 20 LTS、swap、目录/账号权限、systemd、Nginx、证书占位、
-#       journald 上限、受限 sudoers 与 /etc/tractor-poker/deploy.conf
+# 负责：系统基线、Node 24 LTS / 本地 tar 安装、swap、目录/账号权限、systemd、
+#       Nginx 1.31.11（可选源码编译：OpenSSL 4.1.1 / PCRE2 10.50 / zlib 1.4）、
+#       多域名/单域名证书占位、journald 上限、受限 sudoers 与 /etc/tractor-poker/deploy.conf
 # 不负责：同步业务代码、重启/探活业务服务（由 ecs-user 执行 ecs-user-deploy.sh）
 # 注意：脚本不启用 ufw，避免误断 SSH；公网访问控制请在阿里云安全组完成。
 # ============================================================
@@ -11,8 +12,14 @@ set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TEMPLATE_NGINX="$SCRIPT_DIR/nginx.conf"
+TEMPLATE_NGINX_SINGLE="$SCRIPT_DIR/nginx.single.conf"
 
 DOMAIN=""
+PORTAL_DOMAIN=""
+GAME_DOMAIN=""
+SITE_MODE=""
+PORTAL_APEX=""
+SSL_DIR=""
 EMAIL=""
 DEPLOY_USER="ecs-user"
 REPO_DIR="/opt/tractor-poker"
@@ -21,19 +28,35 @@ SERVICE_NAME="tractor-poker"
 SWAP_FILE="/swapfile"
 SWAP_SIZE="2G"
 SWAP_MB=2048
+NODE_TARBALL=""
+SOURCE_DIR=""
+FORCE_NGINX_BUILD=0
+NODE_MIN_MAJOR="${NODE_MIN_MAJOR:-20}"
+NODE_LTS_MAJOR="${NODE_LTS_MAJOR:-24}"
+NGINX_VERSION="${NGINX_VERSION:-1.31.11}"
+OPENSSL_VERSION="${OPENSSL_VERSION:-4.1.1}"
+PCRE2_VERSION="${PCRE2_VERSION:-10.50}"
+ZLIB_VERSION="${ZLIB_VERSION:-1.4}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 TMP_FILES=()
+TMP_DIRS=()
 CERT_GENERATED=0
 NGINX_CHANGED=0
+NGINX_BINARY_CHANGED=0
+NGINX_BUILT_FROM_SOURCE=0
+NGINX_BACKUP_PATH=""
 UNIT_CHANGED=0
 
 log()  { printf '\n[ecs-root-setup] %s\n' "$*"; }
 warn() { printf '[ecs-root-setup] 警告：%s\n' "$*" >&2; }
 die()  { printf '[ecs-root-setup] 错误：%s\n' "$*" >&2; exit 1; }
 cleanup() {
-    local f
+    local f d
     for f in "${TMP_FILES[@]:-}"; do
         [ -n "$f" ] && rm -f "$f" 2>/dev/null || true
+    done
+    for d in "${TMP_DIRS[@]:-}"; do
+        [ -n "$d" ] && rm -rf "$d" 2>/dev/null || true
     done
 }
 trap cleanup EXIT
@@ -41,20 +64,36 @@ trap cleanup EXIT
 usage() {
     cat <<'EOF'
 用法（root）：
-  sudo bash dep/ecs-root-setup.sh --domain <域名> [选项]
+  sudo bash dep/ecs-root-setup.sh --portal-domain <门户域名> --game-domain <游戏域名> [选项]
+  sudo bash dep/ecs-root-setup.sh --domain <域名或IP> [选项]   # 旧单域名兼容模式
 
-必选：
-  --domain <域名>          例如 poker.example.com（需已解析到本机公网 IP）
+域名模式（二选一）：
+  --portal-domain <域名>   门户主域名，例如 example.com 或 www.example.com
+  --game-domain <域名>     游戏子域名，例如 poker.example.com
+                           双域名模式：门户 / 直接展示 welcome.html，游戏子域名反代 Node；
+                           门户 apex 与 www 均自动纳入 Nginx 与 SAN 自签证书。
+  --domain <域名或IP>      旧单域名兼容模式（根路径仍是游戏、/welcome.html 为欢迎页）；
+                           例如 poker.example.com 或测试机 IP 203.0.113.10
+                           不能与 --portal-domain/--game-domain 同时使用。
 
 可选：
-  --email <邮箱>          后续 certbot 申请证书用（仅写入提示，不自动签发）
-  --deploy-user <用户>    普通部署账号，默认 ecs-user
-  --repo-dir <绝对路径>   代码部署目录，默认 /opt/tractor-poker
-  --swap-size <大小>      swap 大小，如 2G/512M，默认 2G（建议 2G）
-  --help, -h              显示本帮助
+  --email <邮箱>           后续 certbot 申请证书用（仅写入提示，不自动签发）
+  --deploy-user <用户>     普通部署账号，默认 ecs-user
+  --repo-dir <绝对路径>    代码部署目录，默认 /opt/tractor-poker
+  --swap-size <大小>       swap 大小，如 2G/512M，默认 2G（建议 2G）
+  --source-dir <目录>      源码包目录；提供时从源码编译 Nginx 1.31.11
+                           （需 nginx-1.31.11/openssl-4.1.1/pcre2-10.50/zlib-1.4 的 tar.gz）
+  --node-tarball <文件>    使用官方 node-v24.22.0-linux-x64.tar.xz 安装 Node；
+                           未提供时使用已有 Node（>=20）或回退 NodeSource 24.x
+  --force-nginx-build      忽略已安装版本，强制重新源码编译 Nginx
+  --help, -h               显示本帮助
 
 示例：
-  sudo bash dep/ecs-root-setup.sh --domain poker.example.com --email ops@example.com
+  sudo bash dep/ecs-root-setup.sh --portal-domain example.com --game-domain poker.example.com \
+    --email ops@example.com --source-dir /home/ecs-user/source \
+    --node-tarball /home/ecs-user/source/node-v24.22.0-linux-x64.tar.xz
+  旧单域名/测试机 IP 兼容：
+  sudo bash dep/ecs-root-setup.sh --domain 203.0.113.10
 之后切换到普通用户部署：
   sudo -iu ecs-user
   bash ~/tractor-poker-src/dep/ecs-user-deploy.sh --source ~/tractor-poker-src
@@ -65,6 +104,10 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --domain)       [ $# -ge 2 ] || die "--domain 缺少参数"; DOMAIN="$2"; shift 2 ;;
         --domain=*)     DOMAIN="${1#*=}"; shift ;;
+        --portal-domain) [ $# -ge 2 ] || die "--portal-domain 缺少参数"; PORTAL_DOMAIN="$2"; shift 2 ;;
+        --portal-domain=*) PORTAL_DOMAIN="${1#*=}"; shift ;;
+        --game-domain)  [ $# -ge 2 ] || die "--game-domain 缺少参数"; GAME_DOMAIN="$2"; shift 2 ;;
+        --game-domain=*) GAME_DOMAIN="${1#*=}"; shift ;;
         --email)        [ $# -ge 2 ] || die "--email 缺少参数"; EMAIL="$2"; shift 2 ;;
         --email=*)      EMAIL="${1#*=}"; shift ;;
         --deploy-user)  [ $# -ge 2 ] || die "--deploy-user 缺少参数"; DEPLOY_USER="$2"; shift 2 ;;
@@ -73,18 +116,52 @@ while [ $# -gt 0 ]; do
         --repo-dir=*)   REPO_DIR="${1#*=}"; shift ;;
         --swap-size)    [ $# -ge 2 ] || die "--swap-size 缺少参数"; SWAP_SIZE="$2"; shift 2 ;;
         --swap-size=*)  SWAP_SIZE="${1#*=}"; shift ;;
+        --source-dir)   [ $# -ge 2 ] || die "--source-dir 缺少参数"; SOURCE_DIR="$2"; shift 2 ;;
+        --source-dir=*) SOURCE_DIR="${1#*=}"; shift ;;
+        --node-tarball) [ $# -ge 2 ] || die "--node-tarball 缺少参数"; NODE_TARBALL="$2"; shift 2 ;;
+        --node-tarball=*) NODE_TARBALL="${1#*=}"; shift ;;
+        --force-nginx-build) FORCE_NGINX_BUILD=1; shift ;;
         --help|-h)      usage; exit 0 ;;
         *)              die "未知参数：$1（--help 查看用法）" ;;
     esac
 done
 
 # ---------- 1. 前置检查 ----------
-[ "$(id -u)" -eq 0 ] || die "必须使用 root 执行：sudo bash $0 --domain <域名>"
-[ -n "$DOMAIN" ] || die "必须指定 --domain，例如 --domain poker.example.com"
-case "$DOMAIN" in
-    *[!A-Za-z0-9.-]*|.*|*.) die "域名格式非法：$DOMAIN" ;;
-esac
-[ "${#DOMAIN}" -le 253 ] || die "域名过长：$DOMAIN"
+[ "$(id -u)" -eq 0 ] || die "必须使用 root 执行：sudo bash $0 --portal-domain <门户域名> --game-domain <游戏域名>"
+if [ -n "$PORTAL_DOMAIN" ] || [ -n "$GAME_DOMAIN" ]; then
+    [ -z "$DOMAIN" ] || die "不要同时指定 --domain 与 --portal-domain/--game-domain（--domain 为旧单域名兼容模式）"
+    [ -n "$PORTAL_DOMAIN" ] && [ -n "$GAME_DOMAIN" ] || die "双域名模式需同时指定 --portal-domain 与 --game-domain"
+    for _domain in "$PORTAL_DOMAIN" "$GAME_DOMAIN"; do
+        case "$_domain" in
+            *[!A-Za-z0-9.-]*|.*|*.) die "域名格式非法：$_domain" ;;
+        esac
+        [ "${#_domain}" -le 253 ] || die "域名过长：$_domain"
+        if [[ "$_domain" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+            die "双域名模式需使用域名而非 IP：$_domain（测试机单域名兼容请用 --domain IP）"
+        fi
+    done
+    case "$PORTAL_DOMAIN" in
+        www.*) PORTAL_APEX="${PORTAL_DOMAIN#www.}" ;;
+        *)     PORTAL_APEX="$PORTAL_DOMAIN" ;;
+    esac
+    [ "${#PORTAL_APEX}" -gt 0 ] || die "门户域名非法：$PORTAL_DOMAIN"
+    [ "$GAME_DOMAIN" != "$PORTAL_APEX" ] || die "--game-domain 不能与门户主域名相同：$GAME_DOMAIN"
+    [ "$GAME_DOMAIN" != "www.${PORTAL_APEX}" ] || die "--game-domain 不能是门户 www 域名：$GAME_DOMAIN"
+    SITE_MODE="split"
+    SSL_DIR="/etc/nginx/ssl/${PORTAL_APEX}"
+    DOMAIN="$GAME_DOMAIN"  # 兼容旧字段语义：DOMAIN 指向游戏站点
+else
+    [ -n "$DOMAIN" ] || die "必须指定 --portal-domain 与 --game-domain（或旧单域名兼容模式 --domain <域名或IP>）"
+    case "$DOMAIN" in
+        *[!A-Za-z0-9.-]*|.*|*.) die "域名格式非法：$DOMAIN" ;;
+    esac
+    [ "${#DOMAIN}" -le 253 ] || die "域名过长：$DOMAIN"
+    SITE_MODE="single"
+    PORTAL_DOMAIN="$DOMAIN"
+    GAME_DOMAIN="$DOMAIN"
+    PORTAL_APEX="$DOMAIN"
+    SSL_DIR="/etc/nginx/ssl/${DOMAIN}"
+fi
 [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || die "--deploy-user 仅允许小写字母、数字、下划线与连字符"
 [ "$DEPLOY_USER" != "root" ] || die "--deploy-user 不能是 root"
 [[ "$REPO_DIR" =~ ^/[A-Za-z0-9_./-]+$ ]] || die "--repo-dir 必须是绝对路径且只含字母数字与 _./-：$REPO_DIR"
@@ -125,51 +202,136 @@ if [ "${MEM_MB:-0}" -lt 900 ]; then
 elif [ "${MEM_MB:-0}" -lt 1800 ]; then
     warn "检测到物理内存约 ${MEM_MB}MB，低于 2GB 推荐值；将依赖 swap 兜底，请控制在线人数"
 fi
-if [ ! -s "$TEMPLATE_NGINX" ]; then
-    die "找不到 Nginx 模板：$TEMPLATE_NGINX（请在仓库 dep 目录内执行脚本）"
+if [ "$SITE_MODE" = "split" ]; then
+    TEMPLATE_TO_USE="$TEMPLATE_NGINX"
+else
+    TEMPLATE_TO_USE="$TEMPLATE_NGINX_SINGLE"
+fi
+if [ ! -s "$TEMPLATE_TO_USE" ]; then
+    die "找不到 Nginx 模板：$TEMPLATE_TO_USE（请在仓库 dep 目录内执行脚本）"
+fi
+if [ -n "$SOURCE_DIR" ]; then
+    [[ "$SOURCE_DIR" =~ ^/[A-Za-z0-9_./-]+$ ]] || die "--source-dir 必须是绝对路径且只含字母数字与 _./-：$SOURCE_DIR"
+    for f in \
+        "nginx-${NGINX_VERSION}.tar.gz" \
+        "openssl-${OPENSSL_VERSION}.tar.gz" \
+        "pcre2-${PCRE2_VERSION}.tar.gz" \
+        "zlib-${ZLIB_VERSION}.tar.gz"; do
+        [ -s "${SOURCE_DIR}/${f}" ] || die "缺少 Nginx 源码包：${SOURCE_DIR}/${f}"
+    done
+fi
+if [ -n "$NODE_TARBALL" ]; then
+    [[ "$NODE_TARBALL" =~ ^/[A-Za-z0-9_./-]+$ ]] || die "--node-tarball 必须是绝对路径且只含字母数字与 _./-：$NODE_TARBALL"
+    [ -s "$NODE_TARBALL" ] || die "找不到 Node 源码包：$NODE_TARBALL"
 fi
 command -v apt-get >/dev/null 2>&1 || die "缺少 apt-get，非 Ubuntu 环境"
-log "开始初始化：domain=$DOMAIN deploy_user=$DEPLOY_USER repo=$REPO_DIR zone=$(date +%Z) 内存=${MEM_MB}MB 架构=$ARCH"
+if [ "$SITE_MODE" = "split" ]; then
+    log "开始初始化：mode=split portal=$PORTAL_DOMAIN(apex=$PORTAL_APEX,www=www.$PORTAL_APEX) game=$GAME_DOMAIN deploy_user=$DEPLOY_USER repo=$REPO_DIR zone=$(date +%Z) 内存=${MEM_MB}MB 架构=$ARCH"
+else
+    log "开始初始化：mode=single(兼容) domain=$DOMAIN deploy_user=$DEPLOY_USER repo=$REPO_DIR zone=$(date +%Z) 内存=${MEM_MB}MB 架构=$ARCH"
+fi
+if [ -n "$SOURCE_DIR" ]; then
+    log "Nginx 源码基线：Nginx ${NGINX_VERSION} + OpenSSL ${OPENSSL_VERSION} + PCRE2 ${PCRE2_VERSION} + zlib ${ZLIB_VERSION}"
+fi
 
 # ---------- 2. 基础软件包 ----------
-log "安装最小系统包（nginx/certbot/rsync/git/curl/gnupg/chrony/logrotate/openssl/sudo）"
+APT_PACKAGES=(
+    nginx certbot python3-certbot-nginx rsync git curl ca-certificates gnupg
+    chrony logrotate openssl sudo xz-utils
+)
+if [ -n "$SOURCE_DIR" ]; then
+    APT_PACKAGES+=(build-essential perl)
+fi
+log "检查并安装最小系统包（nginx/certbot/rsync/git/curl/gnupg/chrony/logrotate/openssl/sudo 等）"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -y
-apt-get install -y --no-install-recommends \
-    nginx certbot python3-certbot-nginx rsync git curl ca-certificates gnupg \
-    chrony logrotate openssl sudo
-if systemctl list-unit-files 2>/dev/null | grep -q '^chrony\.service'; then
+# 刚启动的云主机常被 unattended-upgrades/cloud-init 占用 dpkg 锁；已装齐时直接跳过，安装时最多等待 300s
+APT_LOCK_OPT=(-o "DPkg::Lock::Timeout=300")
+APT_MISSING=()
+for pkg in "${APT_PACKAGES[@]}"; do
+    PKG_STATUS="$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null || true)"
+    if [ "$PKG_STATUS" != "install ok installed" ]; then
+        APT_MISSING+=("$pkg")
+    fi
+done
+if [ "${#APT_MISSING[@]}" -eq 0 ]; then
+    log "基础软件包均已安装，跳过 apt-get"
+else
+    log "需要安装/补齐软件包：${APT_MISSING[*]}"
+    apt-get "${APT_LOCK_OPT[@]}" update -y
+    apt-get "${APT_LOCK_OPT[@]}" install -y --no-install-recommends "${APT_MISSING[@]}"
+fi
+UNIT_FILES="$(systemctl list-unit-files 2>/dev/null || true)"
+if grep -q '^chrony\.service' <<<"$UNIT_FILES"; then
     systemctl enable --now chrony >/dev/null 2>&1 || warn "chrony 启动失败，请手工检查时间同步"
-elif systemctl list-unit-files 2>/dev/null | grep -q '^chronyd\.service'; then
+elif grep -q '^chronyd\.service' <<<"$UNIT_FILES"; then
     systemctl enable --now chronyd >/dev/null 2>&1 || warn "chronyd 启动失败，请手工检查时间同步"
 fi
 
-# ---------- 3. Node.js 20 LTS（零 npm 依赖，只需 node 二进制） ----------
+# ---------- 3. Node.js 24 LTS（零 npm 依赖，只需 node 二进制；支持本地源码 tar） ----------
 CURRENT_NODE=""
 if command -v node >/dev/null 2>&1; then
     CURRENT_NODE="$(node -v 2>/dev/null || true)"
 fi
 NODE_MAJOR="$(printf '%s' "$CURRENT_NODE" | sed -E 's/^v([0-9]+).*/\1/' || true)"
-if [[ "$NODE_MAJOR" =~ ^[0-9]+$ ]] && [ "$NODE_MAJOR" -ge 20 ]; then
-    log "已存在 Node $CURRENT_NODE（>= 20），跳过 NodeSource 安装"
+
+install_node_tarball() {
+    local tar_path="$1" top target expected
+    top="$(basename "$tar_path")"
+    top="${top%.tar.xz}"
+    [[ "$top" =~ ^node-v[0-9]+\.[0-9]+\.[0-9]+-[A-Za-z0-9._-]+$ ]] \
+        || die "无法识别 Node 源码包名称（应类似 node-v24.22.0-linux-x64.tar.xz）：$tar_path"
+    target="/usr/local/lib/nodejs/${top}"
+    expected="$(printf '%s' "$top" | sed -E 's/^node-(v[0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
+    if [ -x "${target}/bin/node" ] && [ "$("${target}/bin/node" -v 2>/dev/null || true)" = "$expected" ]; then
+        log "本地 Node ${expected} 已安装（${target}），跳过解压"
+    else
+        install -d -m 0755 -o root -g root /usr/local/lib/nodejs
+        rm -rf "$target"
+        tar -xJf "$tar_path" -C /usr/local/lib/nodejs
+        [ -x "${target}/bin/node" ] || die "Node 源码包解压后缺少 bin/node（请检查包内顶层目录是否为 ${top}）：${target}"
+    fi
+    install -d -m 0755 -o root -g root /usr/local/bin
+    ln -sfn "$target" /usr/local/lib/nodejs/node
+    ln -sfn "${target}/bin/node" /usr/local/bin/node
+    ln -sfn "${target}/bin/npm" /usr/local/bin/npm
+    ln -sfn "${target}/bin/npx" /usr/local/bin/npx
+    if [ -e "${target}/bin/corepack" ]; then
+        ln -sfn "${target}/bin/corepack" /usr/local/bin/corepack
+    fi
+    hash -r
+    CURRENT_NODE="$(/usr/local/bin/node -v)"
+    NODE_MAJOR="$(printf '%s' "$CURRENT_NODE" | sed -E 's/^v([0-9]+).*/\1/')"
+}
+
+if [ -n "$NODE_TARBALL" ]; then
+    log "使用本地 Node 源码包：$NODE_TARBALL"
+    install_node_tarball "$NODE_TARBALL"
+elif [[ "$NODE_MAJOR" =~ ^[0-9]+$ ]] && [ "$NODE_MAJOR" -ge "$NODE_MIN_MAJOR" ]; then
+    log "已存在 Node $CURRENT_NODE（>= ${NODE_MIN_MAJOR}），跳过 NodeSource 安装"
 else
-    log "安装 Node.js 20 LTS（NodeSource 仓库）"
+    log "安装 Node.js ${NODE_LTS_MAJOR} LTS（NodeSource 仓库）"
     install -d -m 0755 /etc/apt/keyrings
     NODESOURCE_KEY="$(mktemp)"; TMP_FILES+=("$NODESOURCE_KEY")
     curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key -o "$NODESOURCE_KEY"
     gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg "$NODESOURCE_KEY"
     chmod 0644 /etc/apt/keyrings/nodesource.gpg
-    printf 'deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_20.x nodistro main\n' \
-        > /etc/apt/sources.list.d/nodesource.list
+    printf 'deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_%s.x nodistro main\n' \
+        "$NODE_LTS_MAJOR" > /etc/apt/sources.list.d/nodesource.list
     chmod 0644 /etc/apt/sources.list.d/nodesource.list
-    apt-get update -y
-    apt-get install -y --no-install-recommends nodejs
+    apt-get "${APT_LOCK_OPT[@]}" update -y
+    apt-get "${APT_LOCK_OPT[@]}" install -y --no-install-recommends nodejs
+    hash -r
     CURRENT_NODE="$(node -v)"
     NODE_MAJOR="$(printf '%s' "$CURRENT_NODE" | sed -E 's/^v([0-9]+).*/\1/')"
-    [[ "$NODE_MAJOR" =~ ^[0-9]+$ ]] && [ "$NODE_MAJOR" -ge 20 ] || die "Node 安装失败：当前 $CURRENT_NODE"
+    [[ "$NODE_MAJOR" =~ ^[0-9]+$ ]] && [ "$NODE_MAJOR" -ge "$NODE_MIN_MAJOR" ] || die "Node 安装失败：当前 $CURRENT_NODE"
 fi
-NODE_BIN="$(command -v node)"
+if [ -n "$NODE_TARBALL" ]; then
+    NODE_BIN="/usr/local/bin/node"
+else
+    NODE_BIN="$(command -v node)"
+fi
 [[ "$NODE_BIN" = /* ]] || die "无法定位 node 绝对路径"
+[ -x "$NODE_BIN" ] || die "node 不可执行：$NODE_BIN"
 log "Node 路径：$NODE_BIN（$("$NODE_BIN" -v)）"
 
 # ---------- 4. 账号、组与目录权限 ----------
@@ -302,54 +464,181 @@ if [ -f "$REPO_DIR/server.js" ]; then
 fi
 
 # ---------- 7. TLS 证书（缺失时生成 30 天自签名占位，不覆盖已有证书） ----------
-log "准备 TLS 证书目录 /etc/nginx/ssl/${DOMAIN}"
-SSL_DIR="/etc/nginx/ssl/${DOMAIN}"
+if [ "$SITE_MODE" = "split" ]; then
+    log "准备共享 TLS 证书目录 ${SSL_DIR}（SAN 覆盖门户 apex/www 与游戏子域名）"
+else
+    log "准备 TLS 证书目录 ${SSL_DIR}"
+fi
 install -d -m 0700 -o root -g root /etc/nginx/ssl "$SSL_DIR"
 if [ -s "$SSL_DIR/fullchain.pem" ] && [ -s "$SSL_DIR/privkey.pem" ]; then
     chmod 0700 "$SSL_DIR"
     chmod 0600 "$SSL_DIR/privkey.pem" 2>/dev/null || true
     chmod 0644 "$SSL_DIR/fullchain.pem" 2>/dev/null || true
+    if [ "$SITE_MODE" = "split" ]; then
+        log "复用已有证书：${SSL_DIR}（请确认 SAN/通配符覆盖 ${PORTAL_APEX}、www.${PORTAL_APEX}、${GAME_DOMAIN}）"
+    fi
 elif [ -e "$SSL_DIR/fullchain.pem" ] || [ -e "$SSL_DIR/privkey.pem" ]; then
     die "TLS 证书文件不完整（${SSL_DIR} 下 fullchain.pem/privkey.pem 仅存在其一或为空）；为避免覆盖已有证书，脚本中止，请先补齐或删除后重跑"
 else
+    if [ "$SITE_MODE" = "split" ]; then
+        CERT_CN="$PORTAL_APEX"
+        CERT_SAN="DNS:${PORTAL_APEX},DNS:www.${PORTAL_APEX},DNS:${GAME_DOMAIN},DNS:localhost,IP:127.0.0.1"
+    else
+        CERT_CN="$DOMAIN"
+        CERT_SAN="DNS:${DOMAIN},DNS:localhost,IP:127.0.0.1"
+        if [[ "$DOMAIN" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+            CERT_SAN="IP:${DOMAIN},DNS:localhost,IP:127.0.0.1"
+        fi
+    fi
     openssl req -x509 -nodes -newkey rsa:2048 -days 30 \
         -keyout "$SSL_DIR/privkey.pem" -out "$SSL_DIR/fullchain.pem" \
-        -subj "/CN=${DOMAIN}" -addext "subjectAltName=DNS:${DOMAIN}" >/dev/null 2>&1
+        -subj "/CN=${CERT_CN}" -addext "subjectAltName=${CERT_SAN}" >/dev/null 2>&1
     chmod 0600 "$SSL_DIR/privkey.pem"
     chmod 0644 "$SSL_DIR/fullchain.pem"
     CERT_GENERATED=1
     warn "未发现正式证书，已生成 30 天自签名占位证书；请尽快替换为阿里云证书或运行 certbot"
 fi
 
-# ---------- 8. Nginx（由 dep/nginx.conf 生成主配置，先备份） ----------
-log "生成 /etc/nginx/nginx.conf（基于 dep/nginx.conf 模板）"
+# ---------- 8. Nginx（可选源码编译，再由 dep/nginx.conf 生成主配置，先备份） ----------
+build_nginx_from_source() {
+    local build_dir src_root jobs cfg_log make_log
+    log "源码编译 Nginx ${NGINX_VERSION}（OpenSSL ${OPENSSL_VERSION}, PCRE2 ${PCRE2_VERSION}, zlib ${ZLIB_VERSION}），耗时较长请耐心等待"
+    build_dir="$(mktemp -d "${TMPDIR:-/tmp}/tractor-poker-nginx-build.XXXXXX")"
+    TMP_DIRS+=("$build_dir")
+    tar -xzf "${SOURCE_DIR}/nginx-${NGINX_VERSION}.tar.gz" -C "$build_dir" || die "解压 Nginx 源码失败"
+    tar -xzf "${SOURCE_DIR}/openssl-${OPENSSL_VERSION}.tar.gz" -C "$build_dir" || die "解压 OpenSSL 源码失败"
+    tar -xzf "${SOURCE_DIR}/pcre2-${PCRE2_VERSION}.tar.gz" -C "$build_dir" || die "解压 PCRE2 源码失败"
+    tar -xzf "${SOURCE_DIR}/zlib-${ZLIB_VERSION}.tar.gz" -C "$build_dir" || die "解压 zlib 源码失败"
+    src_root="${build_dir}/nginx-${NGINX_VERSION}"
+    [ -x "${src_root}/configure" ] || die "找不到 Nginx configure：${src_root}"
+    [ -d "${build_dir}/openssl-${OPENSSL_VERSION}" ] || die "找不到 OpenSSL 源码目录"
+    [ -d "${build_dir}/pcre2-${PCRE2_VERSION}" ] || die "找不到 PCRE2 源码目录"
+    [ -d "${build_dir}/zlib-${ZLIB_VERSION}" ] || die "找不到 zlib 源码目录"
+    cfg_log="${build_dir}/configure.log"
+    make_log="${build_dir}/make.log"
+    jobs="$(nproc 2>/dev/null || echo 2)"
+    [ "$jobs" -le 4 ] || jobs=4
+    if ! (cd "$src_root" && ./configure \
+        --prefix=/usr/local/nginx \
+        --sbin-path=/usr/sbin/nginx \
+        --conf-path=/etc/nginx/nginx.conf \
+        --pid-path=/run/nginx.pid \
+        --lock-path=/run/lock/nginx.lock \
+        --error-log-path=/var/log/nginx/error.log \
+        --http-log-path=/var/log/nginx/access.log \
+        --http-client-body-temp-path=/var/lib/nginx/body \
+        --http-proxy-temp-path=/var/lib/nginx/proxy \
+        --http-fastcgi-temp-path=/var/lib/nginx/fastcgi \
+        --http-uwsgi-temp-path=/var/lib/nginx/uwsgi \
+        --http-scgi-temp-path=/var/lib/nginx/scgi \
+        --user=www-data --group=www-data \
+        --with-threads \
+        --with-http_ssl_module \
+        --with-http_v2_module \
+        --with-http_realip_module \
+        --with-http_gzip_static_module \
+        --with-openssl="${build_dir}/openssl-${OPENSSL_VERSION}" \
+        --with-openssl-opt="no-tests no-docs" \
+        --with-pcre="${build_dir}/pcre2-${PCRE2_VERSION}" \
+        --with-pcre-jit \
+        --with-zlib="${build_dir}/zlib-${ZLIB_VERSION}" \
+        --with-cc-opt="-O2 -pipe" \
+        --with-ld-opt="-Wl,-z,relro -Wl,-z,now" >"$cfg_log" 2>&1); then
+        tail -n 80 "$cfg_log" >&2 || true
+        die "Nginx 源码 configure 失败（日志：$cfg_log）"
+    fi
+    if ! (cd "$src_root" && make -j"$jobs" >"$make_log" 2>&1); then
+        tail -n 120 "$make_log" >&2 || true
+        die "Nginx 源码 make 失败（日志：$make_log）"
+    fi
+    [ -x "${src_root}/objs/nginx" ] || die "源码编译未生成 ${src_root}/objs/nginx"
+    if [ -e /usr/sbin/nginx ] && [ ! -e /usr/sbin/nginx.upstream-backup ]; then
+        cp -a /usr/sbin/nginx /usr/sbin/nginx.upstream-backup
+    fi
+    install -m 0755 -o root -g root "${src_root}/objs/nginx" /usr/sbin/nginx.new
+    mv -f /usr/sbin/nginx.new /usr/sbin/nginx
+    # 与 Ubuntu nginx 包保持一致的临时目录布局（源码二进制仍使用 /etc/nginx/nginx.conf）
+    install -d -m 0755 -o root -g root /var/lib/nginx /var/log/nginx /run/lock
+    for d in body proxy fastcgi uwsgi scgi; do
+        install -d -m 0700 -o www-data -g www-data "/var/lib/nginx/${d}"
+    done
+    local nginx_v
+    nginx_v="$(/usr/sbin/nginx -V 2>&1 || true)"
+    [[ "$nginx_v" == *"nginx/${NGINX_VERSION}"* ]] || die "源码编译 Nginx 版本校验失败"
+    [[ "$nginx_v" == *"built with OpenSSL ${OPENSSL_VERSION}"* ]] || die "源码编译 OpenSSL 版本校验失败"
+    NGINX_BINARY_CHANGED=1
+    log "Nginx 源码编译安装完成：/usr/sbin/nginx（原发行版二进制备份为 /usr/sbin/nginx.upstream-backup）"
+}
+
+if [ -n "$SOURCE_DIR" ]; then
+    current_nginx_v=""
+    if [ -x /usr/sbin/nginx ]; then
+        current_nginx_v="$(/usr/sbin/nginx -V 2>&1 || true)"
+    fi
+    if [ "$FORCE_NGINX_BUILD" -eq 0 ] \
+        && [[ "$current_nginx_v" == *"nginx/${NGINX_VERSION}"* ]] \
+        && [[ "$current_nginx_v" == *"built with OpenSSL ${OPENSSL_VERSION}"* ]]; then
+        NGINX_BUILT_FROM_SOURCE=1
+        log "已检测到源码编译版本 Nginx ${NGINX_VERSION}（OpenSSL ${OPENSSL_VERSION}），跳过编译（如需重建加 --force-nginx-build）"
+    else
+        build_nginx_from_source
+        NGINX_BUILT_FROM_SOURCE=1
+    fi
+fi
+
+log "生成 /etc/nginx/nginx.conf（基于 dep/$(basename "$TEMPLATE_TO_USE") 模板）"
 NGINX_TMP="$(mktemp)"; TMP_FILES+=("$NGINX_TMP")
-sed \
-    -e "s|poker\.example\.com|${DOMAIN}|g" \
-    -e "s|/opt/tractor-poker|${REPO_DIR}|g" \
-    -e "s|^user nginx;|user www-data;|" \
+SED_ARGS=()
+if [ "$SITE_MODE" = "split" ]; then
+    SED_ARGS+=(-e "s|portal\.example\.com|${PORTAL_APEX}|g")
+    SED_ARGS+=(-e "s|poker\.example\.com|${GAME_DOMAIN}|g")
+else
+    SED_ARGS+=(-e "s|poker\.example\.com|${DOMAIN}|g")
+fi
+SED_ARGS+=(
+    -e "s|/opt/tractor-poker|${REPO_DIR}|g"
+    -e "s|^user nginx;|user www-data;|"
     -e "/^# 使用前请修改：/,/^# ============================================================$/c\\
-# 本文件由 dep/ecs-root-setup.sh 依据 dep/nginx.conf 模板生成，请勿手工改回占位值。" \
-    "$TEMPLATE_NGINX" > "$NGINX_TMP"
-grep -Fq "server_name ${DOMAIN};" "$NGINX_TMP" || die "Nginx 模板域名替换失败"
+# 本文件由 dep/ecs-root-setup.sh 依据 dep/$(basename "$TEMPLATE_TO_USE") 模板生成，请勿手工改回占位值。"
+)
+sed "${SED_ARGS[@]}" "$TEMPLATE_TO_USE" > "$NGINX_TMP"
+if [ "$NGINX_BUILT_FROM_SOURCE" -eq 1 ] && grep -Fq 'listen 443 ssl http2;' "$NGINX_TMP"; then
+    # Nginx 1.25.1+ 推荐 http2 on; 兼容模板在源码版本中自动升级，避免弃用告警
+    sed -i 's|^        listen 443 ssl http2;$|        listen 443 ssl;\n        http2 on;|g' "$NGINX_TMP"
+fi
+if [ "$SITE_MODE" = "split" ]; then
+    grep -Fq "server_name ${PORTAL_APEX} www.${PORTAL_APEX};" "$NGINX_TMP" || die "Nginx 模板门户域名替换失败"
+    grep -Fq "server_name ${GAME_DOMAIN};" "$NGINX_TMP" || die "Nginx 模板游戏域名替换失败"
+    grep -Fq "server_name ${PORTAL_APEX} www.${PORTAL_APEX} ${GAME_DOMAIN};" "$NGINX_TMP" || die "Nginx 模板 HTTP 域名替换失败"
+    grep -Fq "return 302 https://${GAME_DOMAIN}/;" "$NGINX_TMP" || die "Nginx 模板游戏入口跳转替换失败"
+else
+    grep -Fq "server_name ${DOMAIN};" "$NGINX_TMP" || die "Nginx 模板域名替换失败"
+fi
 grep -Fq "${SSL_DIR}/fullchain.pem" "$NGINX_TMP" || die "Nginx 模板证书路径替换失败"
 grep -Fq "alias ${REPO_DIR}/dep/welcome.html;" "$NGINX_TMP" || die "Nginx 模板欢迎页路径替换失败"
 grep -Fq 'user www-data;' "$NGINX_TMP" || die "Nginx 模板用户替换失败"
 if [ -f /etc/nginx/nginx.conf ] && ! cmp -s "$NGINX_TMP" /etc/nginx/nginx.conf; then
-    cp -a /etc/nginx/nginx.conf "/etc/nginx/nginx.conf.bak.${STAMP}"
-    log "已备份原配置：/etc/nginx/nginx.conf.bak.${STAMP}"
+    NGINX_BACKUP_PATH="/etc/nginx/nginx.conf.bak.${STAMP}"
+    cp -a /etc/nginx/nginx.conf "$NGINX_BACKUP_PATH"
+    log "已备份原配置：${NGINX_BACKUP_PATH}"
 fi
 if [ ! -f /etc/nginx/nginx.conf ] || ! cmp -s "$NGINX_TMP" /etc/nginx/nginx.conf; then
     install -m 0644 -o root -g root "$NGINX_TMP" /etc/nginx/nginx.conf
     NGINX_CHANGED=1
 fi
-nginx -t
-if systemctl is-active --quiet nginx; then
+/usr/sbin/nginx -t
+systemctl enable nginx >/dev/null 2>&1 || warn "systemctl enable nginx 失败"
+if [ "$NGINX_BINARY_CHANGED" -eq 1 ]; then
+    log "重启 Nginx 以加载源码编译二进制"
+    systemctl restart nginx || die "Nginx 重启失败，请检查 nginx -t 与 journalctl -u nginx"
+elif systemctl is-active --quiet nginx; then
     if [ "$NGINX_CHANGED" -eq 1 ]; then
-        systemctl reload nginx
+        systemctl reload nginx || die "Nginx reload 失败，请检查 nginx -t 与 journalctl -u nginx"
+    else
+        log "Nginx 配置未变化，跳过 reload"
     fi
 else
-    systemctl enable --now nginx
+    systemctl start nginx || die "Nginx 启动失败，请检查 nginx -t 与 journalctl -u nginx"
 fi
 
 # ---------- 9. journald 日志上限（约 200M） ----------
@@ -383,32 +672,62 @@ log "写入 /etc/tractor-poker/deploy.conf"
 CONF_TMP="$(mktemp)"; TMP_FILES+=("$CONF_TMP")
 cat > "$CONF_TMP" <<EOF
 # 由 dep/ecs-root-setup.sh 生成；普通用户部署脚本只读使用
-DOMAIN='${DOMAIN}'
+SITE_MODE='${SITE_MODE}'
+DOMAIN='${GAME_DOMAIN}'
+PORTAL_DOMAIN='${PORTAL_DOMAIN}'
+PORTAL_APEX='${PORTAL_APEX}'
+GAME_DOMAIN='${GAME_DOMAIN}'
+PORTAL_URL='https://${PORTAL_DOMAIN}'
+GAME_URL='https://${GAME_DOMAIN}'
+PUBLIC_URL='https://${GAME_DOMAIN}'
 DEPLOY_USER='${DEPLOY_USER}'
 APP_DIR='${REPO_DIR}'
 DATA_DIR='${DATA_DIR}'
 SERVICE_NAME='${SERVICE_NAME}'
 BACKUP_DIR='${BACKUP_DIR}'
-PUBLIC_URL='https://${DOMAIN}'
 EOF
 install -m 0644 -o root -g root "$CONF_TMP" /etc/tractor-poker/deploy.conf
 
 # ---------- 12. 汇总与下一步 ----------
 log "初始化完成"
-echo "  域名：${DOMAIN}    部署用户：${DEPLOY_USER}    代码目录：${REPO_DIR}"
+if [ "$SITE_MODE" = "split" ]; then
+    echo "  模式：双域名（门户 ${PORTAL_APEX} / www.${PORTAL_APEX} → 欢迎页；游戏 ${GAME_DOMAIN} → Node 游戏）"
+    echo "  门户：https://${PORTAL_DOMAIN}/    游戏：https://${GAME_DOMAIN}/"
+else
+    echo "  模式：单域名兼容（/ 游戏，/welcome.html 欢迎页）"
+    echo "  域名：${DOMAIN}    部署用户：${DEPLOY_USER}    代码目录：${REPO_DIR}"
+fi
+echo "  共享/站点证书目录：${SSL_DIR}（权限 700，私钥 600）"
 echo "  数据目录：${DATA_DIR}（tractor:tractor 0750，仅服务可写）"
 echo "  Node：${NODE_BIN} $("$NODE_BIN" -v)"
 echo "  systemd：${SERVICE_NAME}.service（User=tractor, MemoryHigh=768M, MemoryMax=1024M, LimitNOFILE=8192）"
 echo "  sudoers：${DEPLOY_USER} 可执行 systemctl start/restart/stop/status/is-active ${SERVICE_NAME}"
-echo "  Nginx 配置备份：/etc/nginx/nginx.conf.bak.${STAMP}（如原配置存在）"
+if [ "$NGINX_BUILT_FROM_SOURCE" -eq 1 ]; then
+    echo "  Nginx：源码编译 ${NGINX_VERSION}（OpenSSL ${OPENSSL_VERSION}, PCRE2 ${PCRE2_VERSION}, zlib ${ZLIB_VERSION}），二进制 /usr/sbin/nginx"
+else
+    echo "  Nginx：$(/usr/sbin/nginx -v 2>&1)（发行版包；如需源码基线请传 --source-dir）"
+fi
+if [ -n "$NGINX_BACKUP_PATH" ]; then
+    echo "  Nginx 配置备份：${NGINX_BACKUP_PATH}"
+else
+    echo "  Nginx 配置备份：无（配置未变化或首次生成）"
+fi
 if [ "$CERT_GENERATED" -eq 1 ]; then
-    CERTBOT_CMD=(certbot --nginx -d "$DOMAIN")
+    if [ "$SITE_MODE" = "split" ]; then
+        CERTBOT_CMD=(certbot --nginx -d "$PORTAL_APEX" -d "www.${PORTAL_APEX}" -d "$GAME_DOMAIN")
+    else
+        CERTBOT_CMD=(certbot --nginx -d "$DOMAIN")
+    fi
     if [ -n "$EMAIL" ]; then
         CERTBOT_CMD+=(--email "$EMAIL" --agree-tos)
     else
         CERTBOT_CMD+=(--register-unsafely-without-email)
     fi
     echo "  注意：当前为自签名占位证书（30 天）。请在 DNS 解析生效后："
+    if [ "$SITE_MODE" = "split" ]; then
+        echo "    推荐申请一张 SAN 共享证书，SAN 需覆盖 ${PORTAL_APEX}、www.${PORTAL_APEX}、${GAME_DOMAIN}；"
+        echo "    子域名较多时可改用 example.com + *.example.com 通配符证书（需 DNS-01 续期）。"
+    fi
     echo "    1) 阿里云数字证书服务下载 Nginx 格式，覆盖 ${SSL_DIR}/fullchain.pem 与 privkey.pem（私钥 600）"
     printf '    2) 或运行：'
     printf '%q ' "${CERTBOT_CMD[@]}"
@@ -429,6 +748,17 @@ cat <<EOF
      （也可用 scp/rsync 上传发布包到 ~/tractor-poker-src）
   2) 部署/备份/重启/探活：
        bash ~/tractor-poker-src/dep/ecs-user-deploy.sh --source ~/tractor-poker-src
-     也可先加 --check-public 在 DNS/证书就绪后校验 https://${DOMAIN}/welcome.html 与敏感路径 404。
+     也可先加 --check-public 在 DNS/证书就绪后校验：
+EOF
+if [ "$SITE_MODE" = "split" ]; then
+    cat <<EOF
+       https://${PORTAL_APEX}/（欢迎页）、https://${GAME_DOMAIN}/（游戏）与敏感路径 404。
+EOF
+else
+    cat <<EOF
+       https://${DOMAIN}/welcome.html（200）与敏感路径 404。
+EOF
+fi
+cat <<'EOF'
   3) 首次部署后按 OPERATIONS.md 第 6 节与第 14 章验证。
 EOF

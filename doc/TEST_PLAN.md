@@ -33,16 +33,17 @@
 
 ### 1.1 目标
 
-1. 验证 `REQUIREMENTS.md` 中 FR-01 至 FR-23 的规则、交互、在线协议、持久化、部署支持与欢迎页需求。
+1. 验证 `REQUIREMENTS.md` 中 FR-01 至 FR-25 的规则、交互、在线协议、持久化、部署支持、欢迎页、门户/游戏双域名与健康游戏忠告需求。
 2. 验证单机、双人同屏、在线多人三条业务流程在相同规则引擎下行为一致。
 3. 验证在线服务的权威性、快照脱敏、动作校验、WebSocket 心跳与重连、断线接管、同名回座与记录落盘。
-4. 验证响应式布局、无障碍基础与重复进入房间等易回归路径。
-5. 提供可重复执行的自动化基线与上线前人工验收清单。
+4. 验证每次游戏打开/刷新/BFCache 恢复的健康忠告 2 秒展示、真实输入拦截、无持久化抑制与 BFCache/可见性重放。
+5. 验证响应式布局、无障碍基础与重复进入房间等易回归路径。
+6. 提供可重复执行的自动化基线与上线前人工验收清单。
 
 ### 1.2 原则
 
 - **规则优先**：规则引擎是单机/在线共用核心，必须先通过 `rules`/`smoke`，再验证 UI 与在线层。
-- **分层测试**：单元规则 → 整局冒烟 → 策略/托管 → 服务端集成 → DOM 契约 → 真实服务 + jsdom 端到端 → 人工/部署验收。
+- **分层测试**：单元规则 → 整局冒烟 → 策略/托管 → 健康忠告时序/输入（无依赖） → 服务端集成 → DOM 契约 → 真实服务 + jsdom 端到端 → 人工/部署验收。
 - **确定性优先**：规则测试使用固定输入或注入 `rng`；整局测试使用受控随机源；在线/心跳测试使用缩短延时与必要的等待窗口。
 - **安全属性显式验证**：快照脱敏、动作轮次/权限校验、路径穿越、body 大小、WS 鉴权必须由服务端测试直接断言，而不是仅靠界面表现推断。
 - **零依赖底线**：站点与服务端运行/测试（除可选 jsdom）不引入 npm 包或构建步骤；测试脚本直接由 Node 执行。
@@ -62,7 +63,8 @@
 | 客户端通信 | `js/net.js`：会话/缓存、WS 重连、快照门面只读保护（与其他套件共同覆盖）。 |
 | 页面与交互 | `js/app.js`、`index.html`、`css/style.css`：渲染、弹窗、状态条、三栏/移动端布局契约、字号、叠放、拖拽分组、托管、评估、回顾、前几轮、双人同屏、定主思考。 |
 | 端到端在线流程 | 真实 `server.js` + 两个/多个 jsdom 页面：开桌、加入、大厅、转桌、看客、托管、退出接管、回顾、反复进出、定主两阶段。 |
-| 欢迎页与部署资产 | `dep/welcome.html` 的交互/可访问性/响应式布局人工验收；`dep/nginx.conf` 与 systemd/HTTPS/WSS 部署验收。 |
+| 健康游戏忠告 | `index.html` 静态遮罩、`css/health-notice.css`、`js/health-notice.js`：2 秒展示 + 180ms 淡出、真实输入拦截与程序化事件放行、BFCache/可见性重放、无 cookie/Storage 抑制、不延迟 `init()`、ARIA/降动效。 |
+| 欢迎页与部署资产 | `dep/welcome.html` 的交互/可访问性/响应式布局与 `/play/poker` 跳转；双域名 `dep/nginx.conf` 与旧单域名 `dep/nginx.single.conf`、共享证书 SAN、`ecs-root-setup.sh`/`ecs-user-deploy.sh`/`local-user-deploy.sh` 模式兼容与验收。 |
 | 文档一致性 | 需求/概设/详设/测试/运维文档与代码、命令、环境变量、链接一致。 |
 
 ### 2.2 范围外/人工补充
@@ -117,6 +119,8 @@
         ├─────────────────────────────────────────────┤
         │ server：REST / WS / 心跳 / 静态 / 落盘         │
         ├─────────────────────────────────────────────┤
+        │ health-notice：2 秒时序/输入/BFCache（无依赖） │
+        ├─────────────────────────────────────────────┤
         │ auto：机器人/托管策略合法性与整局             │
         ├─────────────────────────────────────────────┤
         │ smoke：整场比赛与规则守恒冒烟                 │
@@ -135,7 +139,8 @@
 | T-SMOKE | `test/smoke.js` | 整局冒烟 | 无 | 确定性整场比赛、分数守恒、底牌暗置/抠底、坐庄轮转、游戏结束、结算说明 | `node test/smoke.js` |
 | T-AUTO | `test/auto.js` | 策略与托管 | 无 | 六种策略出牌多样性/合法性、整局四家出完、分数守恒、候选评估 | `node test/auto.js` |
 | T-SERVER | `test/server.js` | 服务端/协议集成 | 无 | 房间大厅、动作校验、定主两阶段、快照脱敏、静态/缓存/gzip、WS/鉴权/心跳、记录持久化、命名 | `node test/server.js` |
-| T-DOM | `test/dom.js` | DOM/CSS/交互契约 | `jsdom`（缺失自动 SKIP） | 页面结构、三栏/响应式契约、状态条、评估、前几轮、规则/结算/托管、双人同屏、思考流程、无 JS 错误 | `node test/dom.js` |
+| T-HEALTH | `test/health-notice.js` | 健康忠告组件时序/输入 | 无 | 假 DOM/假时钟：首屏 2 秒、180ms 淡出、真实输入拦截、程序化事件放行、BFCache 重放、可见性暂停/恢复、无持久化访问 | `node test/health-notice.js` |
+| T-DOM | `test/dom.js` | DOM/CSS/交互契约 | `jsdom`（缺失自动 SKIP） | 页面结构、三栏/响应式契约、状态条、评估、前几轮、规则/结算/托管、双人同屏、思考流程、健康忠告静态契约、无 JS 错误 | `node test/dom.js` |
 | T-ONLINE | `test/online.js` | 端到端在线 | `jsdom`（缺失自动 SKIP） | 真实服务 + 多页面：开桌/落座/转桌、看客、托管与接管、回顾落盘、离开回单机、反复进出、定主两阶段 | `node test/online.js` |
 
 带本地 `jsdom` 的示例：
@@ -143,7 +148,7 @@
 ```bash
 cd /path/to/tractor-poker
 export NODE_PATH=/path/to/node_modules   # 例如 /tmp/opencode/jt/node_modules
-for t in rules smoke auto server dom online; do
+for t in rules smoke auto health-notice server dom online; do
   echo \"== $t ==\"
   node \"test/$t.js\" || exit 1
 done
@@ -163,10 +168,11 @@ done
 | T-SMOKE | 0 | `ALL SMOKE TESTS PASSED` | 完成整场比赛并输出各局比分/升级/最终级牌，总分守恒。 |
 | T-AUTO | 0 | `ALL AUTO STRATEGY TESTS PASSED` | 六种策略均完成整局且四家出完，示例输出含 `follow/grab/defend/team/control/random` 分数守恒。 |
 | T-SERVER | 0 | `server: passed=259 failed=0` | 25 个章节，覆盖大厅/裁剪/动作/定主两阶段/落盘/静态缓存压缩/房间 API/鉴权/WS 推送与鉴权/心跳回收。 |
-| T-DOM | 0 | `ALL DOM TESTS PASSED (722 passed, 0 failed)` | 18 个章节（含无 JS 运行时错误校验）。 |
-| T-ONLINE | 0 | `online: passed=197 failed=0` | 11 个端到端章节，真实服务 + jsdom 页面。 |
+| T-HEALTH | 0 | `health-notice: passed=45 failed=0` | 2026-12-28 新增：纯 Node 假 DOM/假时钟，覆盖 2 秒/180ms 时序、输入拦截、程序化放行、BFCache、可见性暂停/恢复、无持久化（无需 jsdom）。 |
+| T-DOM | 0 | `ALL DOM TESTS PASSED (722 passed, 0 failed + 新增健康忠告静态断言)` | 18 个章节（含无 JS 运行时错误校验）；本次新增健康忠告静态断言需在具备 jsdom 的环境实际执行（本地无 jsdom 时 SKIP；未执行静态断言已在 `health-notice.js`/`test/health-notice.js` 覆盖同类约束）。 |
+| T-ONLINE | 0 | `online: passed=197 failed=0` | 11 个端到端章节，真实服务 + jsdom 页面（需 jsdom 环境执行）。 |
 
-**基线判定**：6 套全部通过，共 259 + 722 + 197 = 1178 条带计数断言，另有 rules/smoke/auto 内部断言全部通过。若后续输出数字变化，应在提交说明/测试报告中记录原因（新增/调整用例），并保持 0 failed。
+**基线判定**：无依赖 5 套（rules/smoke/auto/health-notice/server）通过；具备 jsdom 的环境 7 套全部通过，带计数断言为 45 + 259 + 722 + 197 = 1223 条（T-DOM 健康静态断言会随实际执行增加少量条数），另有 rules/smoke/auto 内部断言全部通过。若后续输出数字变化，应在提交说明/测试报告中记录原因（新增/调整用例），并保持 0 failed。
 
 ---
 
@@ -259,6 +265,7 @@ done
 | 双人同屏·玩家2 | 对家切真人后玩家 2 独立手牌/工具栏/分组顺序/托管开关/操作流转；双方轮转正确。 | FR-07/12/15 |
 | 本地定主思考 | 思考倒计时显示、立即开始定主只影响本人、思考走满后机器人优先、无残留按钮/无未捕获错误；本地测试页错误捕获。 | FR-04 |
 | 无 JS 运行时错误 | 加载、交互、切页/弹窗全过程 `window.onerror` 无异常。 | NFR-04/05/06 |
+| 健康忠告静态契约（无 jsdom 时随 dom 套件 SKIP） | 公共 CSS/JS 已接入；遮罩位于 `body` 首屏顶栏前；标题与四句标准文案齐全；`role=alertdialog`/`aria-modal`/标题关联/`tabindex=-1`；`DURATION_MS=2000`、`pageshow.persisted`、`ev.isTrusted === false`、`visibilitychange`；无 cookie/localStorage/sessionStorage；全屏 fixed、z-index 100000、reduced-motion。 | FR-24 |
 
 ### 6.6 T-ONLINE：端到端在线流程（11 个章节）
 
@@ -276,6 +283,16 @@ done
 | 离开→单机/反复进出 | 离开后摘除 `online-mode/spec-mode`，本地单机牌局恢复；反复进出 4 轮大厅始终有内容、看客名单无重复/无同名幽灵、真正看客保留、右栏人员准确。 | FR-15/20 |
 | 在线定主两阶段 | 东家改思考时间=4000ms 同步；非东家修改被拒并回滚；开局双方进入思考倒计时但不自动弹窗；P1/P2 各自“立即开始定主”只开本人；P1 提前过后双方继续倒计时；思考结束后机器人先行动；P2 成为 pending 自动弹窗；提交后关闭且无残留按钮。 | FR-04/18/20 |
 
+### 6.7 T-HEALTH：健康忠告组件测试（`test/health-notice.js`，无需 jsdom）
+
+| 用例组 | 关键验证点 | 对应需求 |
+| --- | --- | --- |
+| 首屏展示与 2 秒时序 | 脚本加载即 active、遮罩可见、`is-counting`、移除 `aria-hidden`、遮罩获焦；1999ms 仍完整显示；2000ms 进入 `is-leaving`；再 180ms 隐藏并设 `aria-hidden=true`/释放焦点/无残留计时器。 | FR-24 |
+| 输入拦截与测试放行 | active 时真实 click/keydown/wheel 被 `preventDefault` + 传播阻断；`isTrusted === false` 程序化事件不被拦截；隐藏后不再拦截真实输入。 | FR-24 |
+| BFCache 重放 | 首次结束后 `pageshow.persisted=false` 不重放；`pageshow.persisted=true` 立即重新展示、恢复输入拦截并从 0 重新计满 2 秒 + 180ms。 | FR-24 |
+| 可见性暂停/恢复 | 计时 500ms 后切后台暂停并清除 timer；后台停留 5 秒不消失；恢复可见后按剩余约 1500ms 继续，到点淡出隐藏；后台调 `show()` 先显示不计时，前台恢复后计满 2 秒。 | FR-24 |
+| 重复 show/dismiss 与无持久化 | `show()` 重置完整 2 秒；`dismiss()` 立即隐藏并清计时器；源码（去注释）不访问 localStorage/sessionStorage/document.cookie，且常量 `DURATION_MS=2000`/`FADE_MS=180`。 | FR-24 |
+
 ---
 
 ## 7. 人工与部署验收测试
@@ -291,22 +308,29 @@ done
 | 大屏/高分辨率 | 1920×1080、2560×1440 | 牌桌 `--trick-scale` 放大合适；三栏对齐；不溢出。 |
 | 字号/全屏 | 切换 `Aa` 三档、进入/退出全屏、Esc | 字号与牌面等比；全屏滚动/触摸处理正常，退出恢复布局。 |
 | 叠放/拖拽 | 设置五个区域四档；鼠标拖拽整组；触屏长按 400ms 拖动 | 各区叠放变化且可读；分组顺序持久化；对子不拆散。 |
-| 欢迎页 `dep/welcome.html` | 桌面/平板/手机竖屏/横屏/矮屏打开；按钮/圆点/方向键/Home/End/滑动 | 主框 80% 居中；2 个 slide 循环；指示点/计数/ARIA 正确；无横向溢出；无脚本错误；备案占位存在。 |
-| 在线浏览器实测 | 两个浏览器/隐身窗口经 HTTPS 开桌/加入/转看客/断线刷新/同名回座 | 转桌视角正确；刷新先用缓存渲染再连上；断线后接管、同名回来恢复；WSS 101；回顾可读。 |
+| 欢迎页 `dep/welcome.html` | 桌面/平板/手机竖屏/横屏/矮屏打开；按钮/圆点/方向键/Home/End/滑动 | 主框 80% 居中；2 个 slide 循环；指示点/计数/ARIA 正确；无横向溢出；无脚本错误；备案占位存在；双升扑克卡片链接为 `/play/poker` 且指向正确（双域名到游戏子域名、旧单域名到 `/`）。 |
+| 健康忠告（首次打开） | 打开游戏页（或经部署后 `https://poker.example.com/`），观察首屏并尝试点击/键盘操作 | 全屏“健康游戏忠告”约 2 秒（再 180ms 淡出），显示清晰标准文案/进度；期间真实点击、键盘、滚轮、触摸不产生游戏操作；`init()` 不被阻塞；结束后正常操作。 |
+| 健康忠告（刷新与 BFCache） | 刷新页面；在游戏页跳转/返回或使用浏览器前进后退触发 BFCache；清除 cookie/localStorage/sessionStorage 后再次打开 | 刷新与 BFCache 返回均重新显示完整 2 秒且拦截真实输入；清 Storage 后不消失/不被抑制；普通返回非 BFCache 仍正常展示。 |
+| 健康忠告（可见性/无障碍） | 页面切到后台数秒再切回；开启系统“减少动态效果”；用 Tab/读屏检查遮罩 | 后台暂停计时、切回继续剩余时间；reduced-motion 下无动画但仍显示约 2 秒；`role=alertdialog`/标题描述关联/焦点在遮罩内且结束后释放。 |
+| 在线浏览器实测 | 两个浏览器/隐身窗口经 HTTPS 开桌/加入/转看客/断线刷新/同名回座 | 转桌视角正确；刷新先显示健康忠告再缓存渲染并连上；断线后接管、同名回来恢复；WSS 101；回顾可读。 |
 
 ### 7.2 部署验收
 
 | 检查项 | 命令/方法 | 期望 |
 | --- | --- | --- |
-| Node 服务 | `systemctl status tractor-poker`；`curl -i http://127.0.0.1:8080/api/rooms` | active (running)；HTTP 200 JSON；日志无启动错误。 |
-| Nginx 配置 | `nginx -t`；`systemctl reload nginx` | 语法通过；重载成功。 |
-| HTTP→HTTPS | `curl -I http://<域名>/` | 301/302 到 HTTPS。 |
-| HTTPS 页面 | `curl -I https://<域名>/`、`/welcome.html`、`/css/style.css` | 200；缓存头符合预期；证书链有效。 |
-| 欢迎页路由 | 打开 `https://<域名>/welcome.html`，访问 `/welcome` | 正常显示主题页；`/welcome` 302 到 `/welcome.html`。 |
-| 敏感路径屏蔽 | `curl -I https://<域名>/server.js`、`/README.md`、`/test/server.js`、`/.git/config`、`/data/` | 均 404（Nginx 层），不泄露文件内容。 |
+| Node 服务 | `systemctl status tractor-poker`；`curl -i http://127.0.0.1:8080/api/rooms` | active (running)；HTTP 200 JSON；日志无启动错误；部署目录含 `js/health-notice.js`、`css/health-notice.css`。 |
+| Nginx 配置与模板 | `nginx -t`；`systemctl reload nginx`；检查 `/etc/nginx/nginx.conf` 的 `server_name`/证书路径/模板来源 | 语法通过；重载成功；双域名含门户 apex/www 与游戏两个 443 server，共享 `/etc/nginx/ssl/<门户 apex>/`；旧单域名用 `nginx.single.conf`。 |
+| HTTP→HTTPS | `curl -I http://<门户 apex>/`、`http://www.<门户 apex>/`、`http://<游戏子域名>/`（单域名对 `<域名>`） | 均 301/302 到 HTTPS；ACME 校验目录保留。 |
+| 门户 apex/www 欢迎页 | `curl -I https://<门户 apex>/`、`/welcome.html`、`/welcome`、`/img/favicon.png`；对 `www.<门户 apex>` 重复 | `/`、`/welcome.html` 200 且含主题文案/双升扑克 `/play/poker`；`/welcome` 302 到 `/welcome.html`；favicon 200；证书链有效（自签联调阶段可用 `-k` + `--resolve`）。 |
+| 双升扑克入口 | `curl -I https://<门户 apex>/play/poker`（www 相同） | 302 到 `https://<游戏子域名>/`；单域名模式 302 到 `/`。 |
+| 门户最小暴露面 | `curl -I https://<门户 apex>/server.js`、`/dep/welcome.html`、`/test/server.js`、`/api/rooms` | 均 404；门户仅白名单路径可用。 |
+| 游戏子域名与健康标记 | `curl -s https://<游戏子域名>/`、`/css/health-notice.css`、`/js/health-notice.js`、`/css/style.css`、`/api/rooms` | `/` 200 且含 `id="healthGameNotice"` 与“健康游戏忠告”；公共 CSS/JS 200；`/api/rooms` 200 JSON；浏览器首次打开/刷新/BFCache 均展示约 2 秒。 |
+| 共享证书 SAN | `openssl x509 -in /etc/nginx/ssl/<门户 apex>/fullchain.pem -noout -subject -ext subjectAltName`；`openssl s_client -servername <主机名> -connect <主机名>:443` | 正式证书 SAN 覆盖门户 apex、www、游戏子域名（或 `example.com`+`*.example.com` 通配符）；自签占位含 apex/www/游戏/localhost/127.0.0.1；私钥 600。 |
+| 游戏敏感路径屏蔽 | `curl -I https://<游戏子域名>/welcome.html`、`/welcome`、`/server.js`、`/README.md`、`/test/server.js`、`/.git/config`、`/data/`、`/dep/welcome.html` | 均 404（Nginx 层），不泄露文件内容。 |
 | WSS 长连接 | 浏览器 DevTools → Network → WS `/api/stream?...` | 状态 101、协议为 `wss://`；心跳期间不断线；`hello`/`state` 正常。 |
-| 真实对局 | 两个浏览器开桌/设机器人/开始/完成一局 | 牌局推进、落盘到 `SS_DATA`、`/api/records` 可读；重启服务后记录仍可读。 |
+| 真实对局 | 两个浏览器经游戏子域名开桌/设机器人/开始/完成一局 | 牌局推进、落盘到 `SS_DATA`、`/api/records` 可读；重启服务后记录仍可读。 |
 | Token 不入访问日志 | 触发 `/api/stream` 后查看 Nginx access log | 日志中不出现 `token=` 查询串（模板已用 `$uri` 且不含 `$args`）。 |
+| 旧单域名兼容 | 以旧 `deploy.conf`（无 `SITE_MODE`）或 `--domain` 部署；执行 `ecs-user-deploy.sh --check-public` | `/` 游戏、`/welcome.html`/`/welcome` 欢迎页、`/play/poker` 302 到 `/`、`/api/rooms` 正常、`/server.js` 404；脚本不破坏旧配置，幂等重跑通过。 |
 | 防火墙 | 外网 `curl http://<公网IP>:8080/api/rooms` | 超时/拒绝；仅 80/443 可访问。 |
 | 备份/恢复 | 按运维方案备份 `SS_DATA` 到临时目录并恢复 | `/api/records` 能读取恢复后的记录；无权限错误。 |
 
@@ -323,11 +347,11 @@ done
 
 ### 8.2 退出/发布准则
 
-1. 6 套测试全部通过：`rules`、`smoke`、`auto`、`server` 必须执行并 0 failed；`dom`、`online` 必须在具备 `jsdom` 的环境执行并 0 failed（不允许以 SKIP 作为发布依据）。
+1. 7 套测试全部通过：`rules`、`smoke`、`auto`、`health-notice`、`server` 必须无额外依赖执行并 0 failed；`dom`、`online` 必须在具备 `jsdom` 的环境执行并 0 failed（不允许以 SKIP 作为发布依据）。
 2. 新增/修改功能有对应测试或人工验收记录；无 S1/S2 级未关闭缺陷。
-3. 人工界面检查与部署验收清单通过；欢迎页占位备案号在正式上线前已替换。
-4. 文档与代码/配置一致（环境变量、接口、路径、链接、测试命令）。
-5. 发布包不含临时测试数据/敏感令牌/证书私钥；备份已完成。
+3. 人工界面检查与部署验收清单通过；健康忠告首屏/刷新/BFCache 2 秒与输入拦截实测通过；双域名门户 apex/www、`/play/poker` 跳转、游戏子域名与共享证书 SAN 实测通过；欢迎页占位备案号在正式上线前已替换。
+4. 文档与代码/配置一致（环境变量、接口、路径、链接、测试命令、双/单域名行为）。
+5. 发布包含 `js/health-notice.js`/`css/health-notice.css` 且不含临时测试数据/敏感令牌/证书私钥；备份已完成。
 
 ### 8.3 缺陷分级
 
@@ -341,9 +365,9 @@ done
 ### 8.4 缺陷处理流程
 
 1. 记录复现步骤、环境、预期/实际、日志与截图；优先保留最小复现与失败断言。
-2. 定位所属层：规则（engine）、策略（bots）、房间（table）、传输（server/ws/net）、表现（app/css）。
-3. 修复后补充/调整自动化测试，确保先失败后通过；运行全部 6 套回归。
-4. 涉及协议/数据格式变更同步更新详细设计、运维方案与测试矩阵；S1/S2 需复盘根因。
+2. 定位所属层：规则（engine）、策略（bots）、房间（table）、传输（server/ws/net）、表现（app/css/health-notice）、部署（nginx/scripts）。
+3. 修复后补充/调整自动化测试，确保先失败后通过；运行全部 7 套回归（无 jsdom 环境至少运行 5 套无依赖测试并记录 SKIP）。
+4. 涉及协议/数据格式/部署路径变更同步更新详细设计、运维方案与测试矩阵；S1/S2 需复盘根因。
 
 ---
 
@@ -357,8 +381,11 @@ done
 | jsdom 无法验证真实布局/触摸 | 响应式或手势缺陷漏测 | 保留 DOM/CSS 契约测试，并在发布前进行 7.1 多视口人工检查；必要时补充浏览器自动化/截图对比。 |
 | 测试污染数据/端口冲突 | 干扰开发或真实记录 | 使用临时目录与测试注入；测试前后清理；不把默认 `data/` 当测试目录。 |
 | 仅测单机未测在线差异 | 在线状态机/脱敏/重连回归 | `server` 与 `online` 作为发布必跑；任何 `table.js`/`server.js`/`net.js` 改动必须同时跑两套。 |
-| 部署配置未实测 | HTTPS/WSS/屏蔽路径失效 | 按 7.2 在预发或生产低峰完整验收；证书到期前续期演练。 |
-| 欢迎页/备案信息占位遗漏 | 合规问题 | 上线检查清单逐项核对备案号、链接与品牌文案。 |
+| 部署配置未实测 | HTTPS/WSS/屏蔽路径失效 | 按 7.2 在预发或生产低峰完整验收；证书到期前续期演练；双域名额外核对门户 apex/www、`/play/poker` 302、共享证书 SAN 与旧单域名兼容。 |
+| 发布包过旧缺少健康忠告/双域名资产 | 游戏首屏无遮罩、部署脚本关键文件检查失败或仍为旧单域名配置 | 部署前重建/同步 `tractor-poker.tar.gz` 并确认含 `js/health-notice.js`/`css/health-notice.css`/`dep/nginx.single.conf`；`--check-public`/人工验证健康忠告与双域名路由。 |
+| 健康忠告计时/BFCache/输入拦截回归 | 遮罩过早点消失、刷新不重放或真实操作穿透 | `T-HEALTH` 无依赖时序测试 + `T-DOM` 静态断言必须运行；真实浏览器验证打开/刷新/BFCache、可见性切换、reduced-motion 与清 Storage；禁止用持久化存储抑制。 |
+| 共享证书 SAN 漏域名或续期遗漏 | 门户 apex/www 或游戏子域名证书告警/不可用 | 上线前 `openssl` 核对 SAN；多游戏子域名优先 DNS-01 通配符；续期后 `nginx -t && reload` 并复验三个入口。 |
+| 欢迎页/备案信息占位遗漏 | 合规问题 | 上线检查清单逐项核对备案号、`/play/poker` 链接与品牌文案。 |
 
 ---
 
@@ -388,7 +415,9 @@ done
 | FR-20 | T-SERVER 心跳/同名回来/WS 鉴权/主动拉快照；T-ONLINE 退出接管/反复进出 | 断网/刷新/代理超时实测 |
 | FR-21 | T-SERVER 完整一局记录/HTTP 记录/下一局；T-ONLINE 磁盘记录 | 重启后记录检查、备份恢复 |
 | FR-22 | T-SERVER 静态/缓存压缩/路径穿越/body 限制；T-SERVER 环境变量 | 7.2 部署验收全部项 |
-| FR-23 | 欢迎页 jsdom 交互检查（人工/脚本）、占位备案检查 | 7.1 欢迎页多尺寸；7.2 `/welcome.html` 路由 |
+| FR-23 | 欢迎页 jsdom 交互检查（人工/脚本）、占位备案检查、`/play/poker` 入口静态检查 | 7.1 欢迎页多尺寸；7.2 门户欢迎页与双升扑克跳转 |
+| FR-24 | T-HEALTH 全部用例组；T-DOM 健康忠告静态契约 | 7.1 健康忠告打开/刷新/BFCache/可见性/无障碍；7.2 游戏健康标记与公共资产 |
+| FR-25 | T-SERVER 静态/路径安全；`dep/nginx.conf`/`nginx.single.conf` 模板与脚本人工审查、`--dry-run` | 7.2 门户 apex/www、游戏子域名、共享证书 SAN、敏感路径 404、旧单域名兼容与 `--check-public` |
 | NFR-01 | T-SERVER 缓存压缩/广播去重/快照缓存；性能参考 | 上线前压测按需 |
 | NFR-02 | T-SERVER 心跳/落盘/坏文件；T-ONLINE 断线/接管/刷新 | 断网恢复演练 |
 | NFR-03 | T-SERVER 路径穿越/鉴权/裁剪/body 限制 | 7.2 屏蔽路径/日志/TLS 检查 |
@@ -409,16 +438,17 @@ done
 
 - 代码版本/提交：<git rev-parse HEAD 或工作区说明>
 - 环境：<OS / Node 版本 / jsdom 版本>
-- 执行范围：<rules / smoke / auto / server / dom / online / 人工 / 部署>
+- 执行范围：<rules / smoke / auto / health-notice / server / dom / online / 人工 / 部署>
 
 | 套件 | 退出码 | 通过数 | 失败数 | 备注 |
 | --- | --- | --- | --- | --- |
 | rules |  |  |  |  |
 | smoke |  |  |  |  |
 | auto |  |  |  |  |
+| health-notice |  | 45（基线） | 0 | 无额外依赖 |
 | server |  | 259（基线） | 0 |  |
-| dom |  | 722（基线） | 0 |  |
-| online |  | 197（基线） | 0 |  |
+| dom |  | 722（基线）+ 健康静态断言 | 0 | 需 jsdom |
+| online |  | 197（基线） | 0 | 需 jsdom |
 
 - 失败/跳过明细：<用例、日志、关联缺陷>
 - 人工/部署验收：<通过项、异常项>
@@ -431,15 +461,18 @@ done
 - [ ] `node test/rules.js` 通过
 - [ ] `node test/smoke.js` 通过
 - [ ] `node test/auto.js` 通过
+- [ ] `node test/health-notice.js` 输出 `failed=0`（当前基线 45 条，无需 jsdom）
 - [ ] `node test/server.js` 输出 `failed=0`（当前基线 259 条）
-- [ ] `node test/dom.js` 输出 `ALL DOM TESTS PASSED`（当前基线 722 条）
-- [ ] `node test/online.js` 输出 `failed=0`（当前基线 197 条）
+- [ ] `node test/dom.js` 输出 `ALL DOM TESTS PASSED`（当前基线 722 条 + 健康忠告静态断言；需 jsdom）
+- [ ] `node test/online.js` 输出 `failed=0`（当前基线 197 条；需 jsdom）
 - [ ] 检查日志无 `SKIP`、无未捕获异常、无端口/临时目录残留
 - [ ] 修改涉及界面时完成多视口人工检查
-- [ ] 修改涉及服务端/协议时完成 HTTPS/WSS 与敏感路径屏蔽检查
+- [ ] 修改涉及健康忠告时实测打开、刷新、BFCache 重放与真实输入拦截
+- [ ] 修改涉及服务端/协议时完成 HTTPS/WSS、门户/游戏双域名与敏感路径屏蔽检查
+- [ ] 修改涉及部署脚本/模板时运行 `bash -n`、单/双域名 `--dry-run` 与实机 `--check-public`（或记录阻塞）
 - [ ] 文档链接、环境变量、接口字段与代码一致
 
 ---
 
-*本文档基线数据来自 2026-12-27 在当前仓库实际执行 6 套测试的结果；后续执行以日志与最终输出为准。*
+*本文档基线数据来自 2026-12-27 在当前仓库实际执行无依赖与 jsdom 测试的结果，并在 2026-12-28 新增 `test/health-notice.js` 无依赖套件（45 条通过），合计 7 套（5 套无额外依赖 + 2 套需 jsdom）；本地无 jsdom 时 `dom`/`online` 仅打印 SKIP，后续执行以日志与最终输出为准。*
 "})

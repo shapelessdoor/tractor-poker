@@ -5,7 +5,7 @@
 | 文档编号 | SS-DD-001 |
 | 版本 | v1.1 |
 | 编制日期 | 2026-12-27 |
-| 对应代码基线 | `js/engine.js`、`js/bots.js`、`js/naming.js`、`js/table.js`、`js/ws.js`、`server.js`、`js/net.js`、`js/app.js`、`index.html`、`css/style.css`、`dep/welcome.html` |
+| 对应代码基线 | `js/engine.js`、`js/bots.js`、`js/naming.js`、`js/table.js`、`js/ws.js`、`server.js`、`js/net.js`、`js/health-notice.js`、`js/app.js`、`index.html`、`css/style.css`、`css/health-notice.css`、`dep/welcome.html`、`dep/nginx.conf`、`dep/nginx.single.conf` |
 | 相关文档 | [`REQUIREMENTS.md`](./REQUIREMENTS.md)、[`HIGH_LEVEL_DESIGN.md`](./HIGH_LEVEL_DESIGN.md)、[`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`OPERATIONS.md`](./OPERATIONS.md) |
 
 > 本文档面向开发、测试与维护人员，描述当前实现中的模块字段、状态机、接口格式、算法、脱敏与持久化细节。文档以源码为准；若调整实现，应同步更新本文件与测试。
@@ -39,9 +39,10 @@
 | `js/table.js` | CommonJS（Node） | `module.exports = Table` | 不加载 | 仅依赖 fs/path/crypto |
 | `js/ws.js` | CommonJS（Node） | `module.exports = {upgrade, fail, encode, acceptKey, MAX_MESSAGE}` | 不加载 | 否 |
 | `server.js` | CommonJS（Node） | 导出 server/rooms/常量/函数 | 不加载 | 否 |
+| `js/health-notice.js` | IIFE 浏览器脚本 | — | `window.HealthGameNotice` | 否 |
 | `js/app.js` | IIFE 浏览器脚本 | — | 内部 `G`，不暴露全局 | 否 |
 
-- 页面按顺序加载 `engine.js`、`bots.js`、`naming.js`、`net.js`、`app.js`（以 `index.html` 实际顺序为准）。
+- 页面按顺序加载 `health-notice.js`、`engine.js`、`bots.js`、`naming.js`、`net.js`、`app.js`（以 `index.html` 实际顺序为准）；健康忠告脚本不依赖游戏模块，也不延迟 `app.js` 的 `init()`。
 - 领域层使用 ES5 风格函数/原型，无构建、无 ES Modules，可直接浏览器打开或用任意静态服务器访问。
 - 代码注释与用户界面主要使用中文。
 
@@ -730,6 +731,17 @@
   - 初始 `update()` 渲染。新增链接只需复制 `<article class="slide">` 并更新内容/装饰，自动生成指示点与计数。
 - **备案占位**：页脚含“京ICP备XXXXXXXX号-1”与“京公网安备 XXXXXXXXXXXXXX 号”占位链接，分别指向 `https://beian.miit.gov.cn/` 与 `https://beian.mps.gov.cn/`；上线前必须替换为真实备案号（并在 Nginx 中按需处理图标/链接）。
 - **验证契约**：jsdom 检查标题/品牌/文案/2 个 slide/2 个指示点/循环计数/无脚本错误；人工截图检查桌面、手机竖屏、横屏、小屏布局及无横向溢出。
+- **双升扑克入口与双域名**：双升扑克 `.slide` 的 CTA 使用域名无关路径 `/play/poker`（门户 Nginx 双域名模式 302 到 `https://<游戏子域名>/`；旧单域名模板 302 到 `/`）。未来游戏只需新增 `.slide` 卡片并指向新的域名无关路径，由 Nginx 增加对应跳转，不改欢迎页结构。
+
+### 6.3.1 健康游戏忠告公共组件（`index.html` + `css/health-notice.css` + `js/health-notice.js`）
+
+- **目标与边界**：游戏每次打开、刷新或从 BFCache 恢复都先展示全屏“健康游戏忠告”2 秒并阻止真实操作；组件完全属于游戏前端，不在 Nginx/Lua 实现，不使用 cookie/localStorage/sessionStorage 抑制，也不延迟游戏 `init()`。
+- **DOM 与 CSS**：`index.html` 的 `body` 最前静态放置 `<div class="health-notice" id="healthGameNotice" role="alertdialog" aria-modal="true" aria-labelledby="healthGameNoticeTitle" aria-describedby="healthGameNoticeText">`，包含标题“健康游戏忠告”、忠告正文、2 秒进度条与“请稍候 2 秒…”提示；独立 `css/health-notice.css` 在 `css/style.css` 之后加载，固定全屏高 z-index 遮罩覆盖游戏界面；`@media (prefers-reduced-motion: reduce)` 下关闭动画/过渡。
+- **JS API 与时序**：`js/health-notice.js` 暴露 `window.HealthGameNotice = { durationMs: 2000, show, dismiss, isActive }`。`show()` 清除旧计时、显示遮罩（移除 `hidden`/`aria-hidden`、加 `is-counting`）、开始 `2000ms` 计时；计时结束 `finish()` 进入 `is-leaving`，`FADE_MS = 180ms` 后 `hideNow()` 隐藏并恢复 ARIA/释放焦点。重复 `show()`/刷新重入均重新计时。
+- **输入拦截**：遮罩处于 active 时，对 `click`、`pointerdown`、`mousedown`、`touchstart`、`keydown`、`wheel` 等捕获阶段监听；`ev.isTrusted` 为真的真实输入调用 `preventDefault()`/`stopImmediatePropagation()` 并阻止操作，程序化测试事件（`isTrusted === false`）放行，保证自动化测试可驱动游戏。遮罩内元素不可穿透点击。
+- **BFCache 与可见性**：监听 `pageshow`，当 `event.persisted` 为真时调用 `show()` 重放完整 2 秒；监听 `visibilitychange`，页面隐藏时暂停计时并记录 `remainingMs`，恢复可见时继续剩余时间（不因切后台而直接消失）；首次绑定在 `DOMContentLoaded`（若脚本加载时 DOM 未就绪）或立即绑定（`readyState` 已就绪）。
+- **可访问性**：使用 `role="alertdialog"`、`aria-modal`、`aria-labelledby`/`aria-describedby`；显示时聚焦遮罩/对话框，隐藏时释放；`prefers-reduced-motion` 降动效；计时器与淡出定时器统一清理，避免重复重放泄漏。
+- **测试契约**：`test/dom.js` 检查静态遮罩位于 `body` 首部、文案/ARIA、`2 秒`/BFCache/无持久化、独立样式与 z-index/reduced-motion；`test/health-notice.js` 用纯 Node 假 DOM/假时钟验证初始 2 秒显示、180ms 淡出隐藏、真实输入拦截与程序化事件放行、`pageshow.persisted` 重放、`visibilitychange` 暂停/恢复，以及不访问 cookie/localStorage/sessionStorage。
 
 ### 6.4 数据/辅助展示
 
@@ -846,6 +858,7 @@
 
 ```text
 body（状态类：fs-large / fs-xl / online-mode / spec-mode / pev-l1..l3 / pev-measure；行内 --stack-*）
+├─ #healthGameNotice.health-notice[role="alertdialog"]（首屏静态健康忠告遮罩；独立 css/health-notice.css + js/health-notice.js）
 ├─ header.topbar
 │  ├─ .brand（主题品牌 + 双升扑克标题；≤360px 隐藏 .title）
 │  ├─ .tb-actions
@@ -878,7 +891,8 @@ body（状态类：fs-large / fs-xl / online-mode / spec-mode / pev-l1..l3 / pev
 │  ├─ #modalDeclare、#modalKitty、#modalResult、#modalGameOver
 │  ├─ #modalCounter、#modalRecent、#modalReplay
 │  └─ #modalOnline、#modalLobby
-└─ script：js/engine.js、js/bots.js、js/naming.js、js/net.js、js/app.js（按顺序加载）
+└─ script：js/health-notice.js、js/engine.js、js/bots.js、js/naming.js、js/net.js、js/app.js（按顺序加载）
+   样式：css/style.css、css/health-notice.css（独立健康遮罩样式）
 ```
 
 | 元素/区域 | 语义与约束 | 关键交互或状态 |
@@ -1134,6 +1148,7 @@ body（状态类：fs-large / fs-xl / online-mode / spec-mode / pev-l1..l3 / pev
 - `server.js` 被 `require` 时不监听端口；测试可设置 `process.env.SS_DATA`、`SS_BOT_DELAY_MS`、`SS_PLAY_DELAY_MS`、`SS_TRICK_MS`、`SS_HEARTBEAT_MS` 后引入并自行在测试端口监听/关闭。
 - `E.Round` 接受 `rng`、`dealStyle`、`determineZhuang`、`kittyFaceDown` 强制值，用于确定性测试。
 - `server.js` 导出 `makeCode`、`roomSummary`、`listRooms`、`WENYA_*` 等供断言；`ws.js` 导出 `encode/acceptKey/upgrade/MAX_MESSAGE` 供协议测试。
+- `health-notice.js` 暴露 `window.HealthGameNotice.show/dismiss/isActive`，内部提供 2000ms 展示与 180ms 淡出常量；`test/health-notice.js` 以假 DOM、假时钟和受控 `visibilityState` 验证时序/输入/BFCache，无需 jsdom；`test/dom.js` 另作静态标记断言。
 
 ### 9.3 关键常量速查
 
@@ -1149,6 +1164,7 @@ body（状态类：fs-large / fs-xl / online-mode / spec-mode / pev-l1..l3 / pev
 | `NEXT_ROUND_AUTO_MS` | 120000ms | `table.js` |
 | 底牌暗置提示延时 | 900ms + 1400ms | `table.js` |
 | 看客离线清理阈值 | 5 分钟 | `table.js` |
+| 健康忠告展示 / 淡出 | 2000ms / 180ms | `health-notice.js` |
 | WS 单帧上限 | 1MB | `ws.js` |
 | HTTP body 上限 | 64KB | `server.js` |
 | 客户端自动重连 | 5 次，1/2/4/8/15s | `net.js` |

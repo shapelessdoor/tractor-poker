@@ -32,13 +32,14 @@
 | 在线玩法 | 开桌/加入、房间列表、落座大厅、自选方位、东家设机器人、看客、本房人员名单 |
 | 在线稳定性 | WebSocket 双向推送、业务/协议双心跳、指数退避重连、断线宽限、机器人接管、同名回座 |
 | 数据与展示 | 在线回顾服务端 JSON 落盘；桌面/手机响应式布局；牌局自动缩放；字号与叠放设置持久化 |
+| 门户与健康忠告 | 门户主域名展示 `welcome.html`，`/play/poker` 进入游戏子域名；每次打开/刷新/BFCache 恢复先展示 2 秒全屏“健康游戏忠告”，不使用 cookie/Storage 抑制、不延迟游戏初始化 |
 
 ## 快速开始
 
 ### 环境要求
 
 - 浏览器：支持 HTML5、CSS Grid、ES5+ 与现代 WebSocket 的桌面或手机浏览器。
-- Node.js：运行在线服务端与测试建议使用 **Node.js 20 LTS 或更高版本**（开发环境实测 Node.js 24）。
+- Node.js：运行在线服务端与测试建议使用 **Node.js 20 LTS 或更高版本**（开发环境实测 Node.js 24；ECS 脚本部署基线为 `v24.22.0`）。
 - 在线服务端**零 npm 依赖**；只有 `test/dom.js`、`test/online.js` 需要本地可解析 `jsdom`（未安装时会自动跳过）。
 
 ### 单机模式（纯静态）
@@ -96,6 +97,7 @@ PORT=3000 node server.js      # 指定端口
 tractor-poker/
 ├── index.html              页面骨架、弹窗、脚本装载
 ├── css/style.css           三栏响应式布局、移动端适配、牌面与弹窗样式
+├── css/health-notice.css   首屏“健康游戏忠告”全屏遮罩样式（独立于主样式）
 ├── img/
 │   ├── favicon.png         浏览器标签页图标
 │   ├── appleicon.png       移动端“添加到主屏幕”图标
@@ -107,12 +109,17 @@ tractor-poker/
 │   ├── net.js              在线客户端：fetch + WebSocket、重连、快照缓存、快照门面
 │   ├── table.js            在线对局驱动：房间大厅、阶段机、服务端机器人/托管、快照脱敏、落盘
 │   ├── ws.js               零依赖 WebSocket 服务端（RFC 6455 握手、帧编解码、心跳）
+│   ├── health-notice.js    游戏公共组件：2 秒健康忠告计时、输入拦截、BFCache/可见性重放
 │   └── app.js              前端应用层：渲染、交互、单机流程、在线编排、移动端布局
 ├── server.js               在线服务端：静态站 + REST API + WebSocket 推送
 ├── dep/
-│   ├── nginx.conf          Nginx HTTPS/WSS 反向代理配置模板（含注释）
-│   └── welcome.html        主题（topic）品牌欢迎/导航页（含双升扑克入口与备案信息占位）
-├── test/                   规则、冒烟、托管、服务端、DOM、在线端到端测试
+│   ├── local-user-deploy.sh 操作机侧一键部署脚本（上传源码包、调用远端 root/ecs-user 脚本、验收）
+│   ├── ecs-root-setup.sh  目标机 root 初始化脚本（含 Node tar 安装与 Nginx 源码编译支持）
+│   ├── ecs-user-deploy.sh 目标机 ecs-user 常规部署/备份/回滚/探活脚本
+│   ├── nginx.conf         双域名 Nginx 模板：门户欢迎页 + 游戏子域名反向代理（共享证书）
+│   ├── nginx.single.conf   旧单域名兼容 Nginx 模板（/ 为游戏，/welcome.html 为欢迎页）
+│   └── welcome.html        主题（topic）品牌欢迎/导航页（含双升扑克 `/play/poker` 入口与备案信息占位）
+├── test/                   规则、冒烟、托管、健康忠告、服务端、DOM、在线端到端测试
 ├── doc/
 │   ├── ARCHITECTURE.md     架构、协议、数据模型与部署指南
 │   ├── REQUIREMENTS.md     需求说明
@@ -136,6 +143,7 @@ cd tractor-poker
 node test/rules.js
 node test/smoke.js
 node test/auto.js
+node test/health-notice.js
 node test/server.js
 
 # 需要 jsdom：可本地安装，或通过 NODE_PATH 指向已有 node_modules
@@ -148,11 +156,12 @@ node test/online.js
 | `test/rules.js` | 主牌大小、常主 2、牌型、拖拉机、抠底倍数、升级分档、定主资格与两种形式、定主/扣牌/出牌评估、理牌、发牌牌风、底牌暗置等 |
 | `test/smoke.js` | 机器人整局自对弈、分数守恒、分牌明细、末轮抠底、首出坐庄人、升级与发牌牌风整局跑通 |
 | `test/auto.js` | 6 种托管策略合法性、出牌评估多样性下限、整局运行 |
+| `test/health-notice.js` | 无依赖假 DOM/假时钟：健康忠告 2 秒展示 + 180ms 淡出、真实输入拦截与程序化事件放行、BFCache 重放、可见性暂停/恢复、无持久化抑制 |
 | `test/server.js` | 房名/取名策略、开桌加入、房间列表、落座、机器人、动作随机校验、WebSocket 推送/心跳/泄漏、静态资源与回顾落盘、大厅兜底、定主两阶段协议 |
-| `test/dom.js` | jsdom 真实 DOM：界面渲染、弹窗、定主/扣牌/出牌评估、布局契约、移动端、规则文案、回顾与统计 |
+| `test/dom.js` | jsdom 真实 DOM：界面渲染、弹窗、定主/扣牌/出牌评估、布局契约、移动端、规则文案、回顾与统计、健康忠告静态断言 |
 | `test/online.js` | 真实 `server.js` + jsdom 页面端到端：大厅、看客、房间列表、转桌、断线接管、在线定主两阶段、回顾持久化等 |
 
-> 站点与 `server.js` 不依赖任何 npm 包；`test/dom.js` 与 `test/online.js` 若找不到 `jsdom` 会打印 `SKIP` 并正常退出。`test/online.js` 耗时较长，偶发整局等待超时时可直接重跑。
+> 站点与 `server.js` 不依赖任何 npm 包；`test/dom.js` 与 `test/online.js` 若找不到 `jsdom` 会打印 `SKIP` 并正常退出。`test/online.js` 耗时较长，偶发整局等待超时时可直接重跑。共 7 套测试：5 套无额外依赖 + 2 套需 jsdom。
 
 ## 游戏规则
 
@@ -299,16 +308,39 @@ node test/online.js
 
 ## 生产部署
 
-生产环境推荐 **Nginx（HTTPS/WSS、HTTP/2、反向代理）在前，Node.js `server.js` 在后**，同时不要把 Node 端口直接暴露到公网。完整的阿里云部署拓扑、systemd 服务、Nginx 配置、证书申请、安全组与备份建议见 [ARCHITECTURE.md 的“部署架构”章节](doc/ARCHITECTURE.md#8-部署架构阿里云--nginx-https-反向代理)。
+推荐 **门户 + 游戏双域名** 拓扑，Nginx（HTTPS/WSS、HTTP/2、反向代理）在前，Node.js `server.js` 在后，不要把 Node 端口直接暴露到公网：
 
-最小提示：
+- **门户主域名**（示例 `example.com` 与 `www.example.com`）：`/`、`/welcome.html`、`/welcome` 直接返回 `dep/welcome.html`；`/play/poker` 以 302 跳到 `https://<游戏子域名>/`；`/img/favicon.png` 提供图标；其余路径默认 404。欢迎页双升扑克卡片链接使用域名无关路径 `/play/poker`，后续通过新增 `.slide` 卡片扩展更多入口。
+- **游戏子域名**（示例 `poker.example.com`）：`/` 进入游戏，`/api/*` 与 `/api/stream` WebSocket 反向代理到 Node；保留敏感路径 404 屏蔽。
+- **健康游戏忠告**：游戏前端公共组件 `js/health-notice.js` + `css/health-notice.css`，遮罩静态位于 `index.html` 的 `body` 最前。每次打开、刷新或从 BFCache 恢复先展示 2 秒（再 180ms 淡出）并阻止真实操作；不使用 cookie/localStorage/sessionStorage 抑制，也不延迟游戏 `init()`。该组件不在 Nginx/Lua 实现。
+- **共享证书**：双域名默认使用 `/etc/nginx/ssl/<门户 apex>/` 下的同一张证书；自签占位证书 SAN 覆盖门户 apex、`www.<apex>`、游戏子域名、`localhost`、`127.0.0.1`。正式环境推荐覆盖这些域名的 SAN 证书；子域名较多时使用 `example.com` + `*.example.com` 的 DNS-01 通配符证书。
+- **旧单域名兼容**：`--domain <域名或IP>` 继续使用 `dep/nginx.single.conf`（`/` 为游戏、`/welcome.html` 为欢迎页、`/play/poker` 302 到 `/`），旧 `deploy.conf` 未提供 `SITE_MODE` 时自动按单域名处理。
 
-- `tractor-poker` 目录部署到服务器（如 `/opt/tractor-poker`），使用 systemd 启动 `node server.js`。
-- 可直接使用 `dep/nginx.conf` 作为 HTTPS/WSS 反向代理配置模板（记得替换域名、证书路径与 `/opt/tractor-poker`）；`dep/welcome.html` 是可直接部署的主题（topic）品牌欢迎/导航页，后续可在滑动框中继续添加其他链接（上线前请把页脚占位备案号替换为实际备案号）。
-- `SS_DATA` 指向 Web 根目录之外的持久化目录（如 `/var/lib/tractor-poker/data`）。
-- Nginx 必须支持并透传 `Upgrade` / `Connection` 头，WebSocket 路径为 `/api/stream`，代理读超时需大于心跳周期。
-- 在阿里云安全组/防火墙只开放 80/443（以及受限的 SSH），不要开放 8080；HTTPS 下客户端会自动使用 `wss://`。
-- 中国大陆地域的域名接入需完成 ICP 备案，并按需申请/续期 SSL 证书。
+完整的阿里云部署拓扑、systemd 服务、Nginx 配置、证书申请、安全组与备份建议见 [ARCHITECTURE.md 的“部署架构”章节](doc/ARCHITECTURE.md#8-部署架构阿里云--nginx-https-反向代理)；操作机与生产/测试机按时序执行的上线流程、源码基线、脚本分工与故障处理见 [OPERATIONS.md 第 14 章](doc/OPERATIONS.md)。
+
+ECS 脚本化部署推荐流程（操作机执行，详见 `doc/OPERATIONS.md` 14.3；`<TEST_HOST>`、`<PROD_HOST>`、`example.com` 等均为占位，真实 IP/密码/私钥不得写入仓库）：
+
+```bash
+# 操作机：仓库上一级 ../source/ 放置六个源码包；主机名与域名用参数传入
+# 交互执行会提示输入 SSH 私钥路径（如 aliyunecs.pem），等价 ssh -i，免 SSH 密码；
+# 留空则回退默认 SSH 密钥/密码登录。
+bash dep/local-user-deploy.sh --host <TEST_HOST> \
+  --portal-domain example.com --game-domain poker.example.com
+
+# 非交互指定 SSH 私钥路径（私钥权限需为 600/400，切勿放入仓库）
+bash dep/local-user-deploy.sh --host <TEST_HOST> \
+  --portal-domain example.com --game-domain poker.example.com \
+  --ssh-key /path/to/aliyunecs.pem
+
+# 旧单域名兼容模式（/ 为游戏，/welcome.html 为欢迎页）
+bash dep/local-user-deploy.sh --host <TEST_HOST> --domain <TEST_HOST>
+```
+
+- 源码版本基线：Nginx `1.31.11`（源码编译，静态 OpenSSL `4.1.1` + PCRE2 `10.50` JIT + zlib `1.4`）、Node `v24.22.0`（官方 `node-v24.22.0-linux-x64.tar.xz`）；`dep/local-user-deploy.sh` 负责操作机侧校验/上传/发起远端部署/验收，目标机由 `dep/ecs-root-setup.sh`（root）与 `dep/ecs-user-deploy.sh`（`ecs-user`）分权执行；支持交互输入或 `--ssh-key`/`-i`/`SSH_KEY` 指定 `aliyunecs.pem` 私钥登录，检测到 `ecs-user` 支持免密 sudo 时会自动用它完成 root 初始化。
+- 目标机默认为 Ubuntu 22.04 64 位 2 核 2GB ECS；root SSH 密码直连不可用时使用 `ecs-user` SSH 登录后 `su`/`sudo`，不要为此开启 root SSH 密码登录。
+- 一键脚本默认源码目录为仓库上一级 `source/`，可用 `--source-dir` 指定；`--dry-run` 可只检查本地源码包并打印计划；正式证书就绪后用 `--verify-tls` 做严格验收。`ecs-user-deploy.sh --check-public` 会校验门户 apex/www 欢迎页、游戏健康忠告标记、`/api/rooms` 与敏感路径 404。
+- `tractor-poker` 目录部署到服务器（如 `/opt/tractor-poker`），使用 systemd 启动 `node server.js`；`SS_DATA` 指向 Web 根目录之外的持久化目录（如 `/var/lib/tractor-poker/data`）。
+- 上线前请替换 `dep/welcome.html` 页脚占位备案号；在阿里云安全组/防火墙只开放 80/443（以及受限的 SSH），不要开放 8080；HTTPS 下客户端会自动使用 `wss://`；中国大陆地域域名需完成 ICP 备案并按需申请/续期 SSL 证书。
 
 ## 许可
 

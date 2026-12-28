@@ -44,8 +44,9 @@
 - 在线多人模式：房间、落座大厅、看客、服务端权威对局、断线重连与机器人接管、回顾落盘。
 - 规则引擎、三档机器人、六种托管/评估策略、定主/扣牌/出牌辅助、记牌与回顾。
 - 零依赖 Node.js 服务端：静态资源服务、REST API、手写 WebSocket 协议实现。
-- 品牌欢迎/导航页 `dep/welcome.html`（主题 / topic / 中文寓意）。
-- 生产部署支持：Nginx HTTPS/WSS 反向代理模板、环境变量配置、文件备份与运维约束。
+- 品牌欢迎/导航页 `dep/welcome.html`（主题 / topic / 中文寓意，双升扑克 `/play/poker` 入口与未来 `.slide` 卡片扩展）。
+- 游戏前端公共组件：每次打开/刷新/BFCache 恢复先展示 2 秒全屏“健康游戏忠告”，不使用持久化抑制、不延迟 `init()`。
+- 生产部署支持：门户/游戏双域名与旧单域名兼容 Nginx 模板、共享证书与 SAN/通配符策略、一键脚本与 `--check-public` 验收、环境变量配置、文件备份与运维约束。
 
 **范围外：**
 
@@ -114,7 +115,7 @@
 
 ### 3.3 成功衡量
 
-- 6 套自动化测试在支持环境中通过，规则/冒烟/托管/服务端套件无失败。
+- 7 套自动化测试在支持环境中通过（无额外依赖：规则/冒烟/托管/健康忠告/服务端；jsdom：DOM/在线），规则/冒烟/托管/健康忠告/服务端套件无失败。
 - 一名新用户无需阅读文档即可通过页面完成单机开局与在线开桌/加入。
 - 在线对局在刷新页面、短暂断网、真人离开后仍可继续，不泄露其他玩家手牌。
 - 生产环境可通过 HTTPS/WSS 正常建立长连接，重启后已落盘记录可查询。
@@ -228,12 +229,14 @@
 | FR-20 | 网络、心跳、重连与异常接管 | MUST | WebSocket `/api/stream` 推送 `hello`/`state`/`ping`，客户端回 `pong`；协议级 ping/pong 与业务心跳双重保活，两轮无响应回收；客户端断线指数退避最多 5 次（约 30 秒），失败可点击状态条手动重连；真人断线/离开保留座位，超过 8 秒宽限（可配）由机器人接管；同名再次加入可回到原座位并收回出牌权；看客掉线超 5 分钟清理。验收：`server` WS/心跳/泄漏/定主阶段；`online` 断线接管与重连测试。 |
 | FR-21 | 服务端记录与房间回收 | MUST | 每局结束同步写 `SS_DATA/<房间名>/round-NNN.json`；`GET /api/records` 读取历史列表，`GET /api/record?code=&round=` 读取指定局；并发/坏文件容错；无人在线且最后活动超过 30 分钟的房间由每 10 分钟扫描回收，回收时关闭残留连接（记录文件仍在磁盘）。验收：`server` 落盘/查询/回收测试；磁盘存在 JSON 文件。 |
 
-### 5.4 部署支持与欢迎页
+### 5.4 部署支持、双域名入口与健康忠告
 
 | 编号 | 名称 | 优先级 | 需求描述与验收要点 |
 | --- | --- | --- | --- |
-| FR-22 | 运行时配置与部署支持 | SHOULD | 服务端读取 `PORT`、`SS_DATA`、`SS_BOT_DELAY_MS`、`SS_DECLARE_THINK_MS`、`SS_PLAY_DELAY_MS`、`SS_TRICK_MS`、`SS_ABSENT_GRACE_MS`、`SS_HEARTBEAT_MS`；提供 Nginx HTTPS/WSS 反向代理模板与 systemd 示例；静态服务具备 gzip、ETag/304、入口页 no-store、路径穿越防护与 64KB 请求体限制。验收：部署后 HTTPS 页面、WSS 房间对局、记录落盘与 `/api/rooms` 探活正常。 |
-| FR-23 | 主题欢迎/导航页 | SHOULD | `dep/welcome.html` 以“主题 / topic / 中文寓意”为品牌：主框居中占桌面视口 80%，包含品牌区、链接滑动框与备案页脚；滑动框当前含“双升扑克”入口和“更多链接”预留页，新增 `.slide` 自动生成指示点与页码；支持按钮/圆点/键盘方向键/触摸滑动与循环；适配桌面、平板、手机竖屏/横屏及矮屏；页脚保留 ICP 与公安备案占位并在上线前替换。验收：jsdom 交互检查、多尺寸截图人工检查、占位备案信息存在。 |
+| FR-22 | 运行时配置与部署支持 | SHOULD | 服务端读取 `PORT`、`SS_DATA`、`SS_BOT_DELAY_MS`、`SS_DECLARE_THINK_MS`、`SS_PLAY_DELAY_MS`、`SS_TRICK_MS`、`SS_ABSENT_GRACE_MS`、`SS_HEARTBEAT_MS`；提供 Nginx HTTPS/WSS 反向代理模板（双域名与单域名兼容）与 systemd 示例；静态服务具备 gzip、ETag/304、入口页 no-store、路径穿越防护与 64KB 请求体限制。验收：部署后 HTTPS 页面、WSS 房间对局、记录落盘与 `/api/rooms` 探活正常。 |
+| FR-23 | 主题欢迎/导航页 | SHOULD | `dep/welcome.html` 以“主题 / topic / 中文寓意”为品牌：主框居中占桌面视口 80%，包含品牌区、链接滑动框与备案页脚；滑动框当前含“双升扑克”入口（域名无关路径 `/play/poker`）和“更多链接”预留页，新增 `.slide` 自动生成指示点与页码；支持按钮/圆点/键盘方向键/触摸滑动与循环；适配桌面、平板、手机竖屏/横屏及矮屏；页脚保留 ICP 与公安备案占位并在上线前替换。验收：jsdom 交互检查、多尺寸截图人工检查、占位备案信息存在、双升扑克入口正确跳转游戏子域名。 |
+| FR-24 | 游戏首屏健康游戏忠告 | MUST | 游戏每次打开、刷新或从 BFCache 恢复时，在游戏可操作前展示全屏“健康游戏忠告”2 秒（随后 180ms 淡出）并阻止真实点击/键盘/指针操作；不得使用 cookie/localStorage/sessionStorage 抑制，不得延迟游戏 `init()`；由前端公共组件 `index.html` 静态遮罩 + `css/health-notice.css` + `js/health-notice.js` 实现，不在 Nginx/Lua 实现；支持 `pageshow.persisted` 重放、`visibilitychange` 暂停/恢复、`prefers-reduced-motion`、`role="alertdialog"` 与焦点管理；程序化测试事件放行。验收：`test/health-notice.js` 时序/输入/BFCache 测试、`test/dom.js` 静态断言、真实浏览器验证打开/刷新/BFCache 均展示约 2 秒。 |
+| FR-25 | 门户与游戏双域名部署 | SHOULD | 门户主域名 apex 与 `www.<apex>` 的 `/` 直接展示 `welcome.html`，`/play/poker` 302 到游戏子域名，仅开放欢迎入口与 favicon，其余默认 404；游戏子域名 `/` 反向代理 Node 直接进入游戏并屏蔽敏感路径；双域名共享 `/etc/nginx/ssl/<门户 apex>/` 证书，自签占位 SAN 覆盖 apex、www、游戏、localhost、127.0.0.1，文档推荐 SAN/通配符证书；保留旧 `--domain` 单域名兼容（`/` 游戏、`/welcome.html` 欢迎页）；脚本幂等、脱敏且不写入真实内网 IP/密码/私钥。验收：双域名部署后门户 apex/www、游戏、跳转、favicon、证书 SAN、健康忠告标记、`/api/rooms`、敏感路径 404 与 HTTP/2 均通过；旧 `deploy.conf` 与单域名模式兼容。 |
 
 ---
 
@@ -315,11 +318,11 @@
 
 ### 9.1 版本验收标准
 
-1. **功能完成**：FR-01 至 FR-23 中 MUST 项全部实现，SHOULD 项无阻塞缺陷。
+1. **功能完成**：FR-01 至 FR-25 中 MUST 项全部实现，SHOULD 项无阻塞缺陷。
 2. **规则正确**：`rules`、`smoke`、`auto` 套件全部通过，分数守恒、升级、抠底、定主、牌风、托管策略无失败。
 3. **服务与协议**：`server` 套件通过（房间、动作校验、脱敏、WS、心跳、落盘、静态安全、定主两阶段）。
-4. **界面与端到端**：安装 `jsdom` 后 `dom`、`online` 套件通过；未安装时允许打印 SKIP，但发布前应在具备 `jsdom` 的环境执行。
-5. **人工验收**：真实桌面与手机浏览器完成单机、双人同屏、在线开桌/加入/接管/回顾；欢迎页多尺寸截图与键盘/滑动切换正常；Nginx 后 WSS 与 HTTPS 正常。
+4. **界面与端到端**：无依赖 `health-notice` 套件通过；安装 `jsdom` 后 `dom`、`online` 套件通过；未安装时允许打印 SKIP，但发布前应在具备 `jsdom` 的环境执行。
+5. **人工验收**：真实桌面与手机浏览器完成单机、双人同屏、在线开桌/加入/接管/回顾；游戏打开/刷新/BFCache 均先展示 2 秒健康忠告并阻止真实操作；欢迎页多尺寸截图与键盘/滑动切换正常；双域名门户 apex/www 展示欢迎页、`/play/poker` 进入游戏子域名，Nginx 后 WSS 与 HTTPS 正常。
 6. **文档一致**：需求、概设、详设、测试、运维文档与当前代码/配置一致；工作区无意外改动。
 
 ### 9.2 需求追踪矩阵（摘要）
@@ -332,7 +335,8 @@
 | FR-07/12/13/14/15 | `js/app.js`、`css/style.css`、`index.html`、`js/net.js` | `dom`、`online` |
 | FR-09/10/11 | `js/bots.js`、`js/engine.js`、`js/table.js`、`js/app.js` | `rules`、`auto`、`smoke`、`dom`、`server` |
 | FR-16/17/18/19/20/21 | `server.js`、`js/table.js`、`js/net.js`、`js/ws.js`、`js/naming.js` | `server`、`online` |
-| FR-22/23 | `server.js`、`dep/nginx.conf`、`dep/welcome.html`、`doc/ARCHITECTURE.md` | 部署验收、jsdom 交互、截图检查 |
+| FR-22/23/25 | `server.js`、`dep/nginx.conf`、`dep/nginx.single.conf`、`dep/welcome.html`、`dep/ecs-root-setup.sh`、`dep/ecs-user-deploy.sh`、`dep/local-user-deploy.sh`、`doc/ARCHITECTURE.md` | 部署验收、`--check-public`、jsdom 交互、截图检查、单/双域名 dry-run 与实机验收 |
+| FR-24 | `index.html`、`css/health-notice.css`、`js/health-notice.js` | `test/health-notice.js`、`test/dom.js`、真实浏览器 BFCache/可见性检查 |
 | NFR-01/02/03/08 | `server.js`、`js/table.js`、`js/ws.js`、`js/net.js`、Nginx 模板 | `server`、`online`、部署压测与演练 |
 | NFR-04/05/06 | `index.html`、`css/style.css`、`js/app.js`、`dep/welcome.html`、UMD 模块 | `dom`、截图与兼容性检查、代码审查 |
 

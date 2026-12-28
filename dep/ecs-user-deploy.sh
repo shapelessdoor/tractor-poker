@@ -40,8 +40,8 @@ usage() {
   --skip-restart           仅同步并做语法检查，不重启服务、不探活
   --no-backup             跳过部署前备份当前代码
   --rollback <备份包>     从 $HOME/tractor-poker-backups/code-*.tar.gz 回滚代码
-  --check-public          额外校验 PUBLIC_URL（deploy.conf 或 https://域名）的
-                          /welcome.html 可访问、/server.js 返回 404
+  --check-public          额外校验公网入口：双域名模式校验门户 apex/www 欢迎页、游戏健康忠告标记、
+                          /api/rooms 与敏感路径 404；旧单域名模式校验 /welcome.html 200 与 /server.js 404
   --help, -h              显示本帮助
 
 典型用法：
@@ -81,11 +81,24 @@ done
 # shellcheck disable=SC1090
 . "$CONF_FILE"
 : "${DOMAIN:?deploy.conf 缺少 DOMAIN}"
+: "${PORTAL_DOMAIN:=$DOMAIN}"
+: "${GAME_DOMAIN:=$DOMAIN}"
+: "${PORTAL_APEX:=}"
+: "${SITE_MODE:=}"
+: "${PORTAL_URL:=https://${PORTAL_DOMAIN}}"
+: "${GAME_URL:=https://${GAME_DOMAIN}}"
+: "${PUBLIC_URL:=https://${GAME_DOMAIN}}"
+if [ -z "$SITE_MODE" ]; then
+    if [ "$PORTAL_DOMAIN" != "$GAME_DOMAIN" ]; then
+        SITE_MODE="split"
+    else
+        SITE_MODE="single"
+    fi
+fi
 : "${DEPLOY_USER:=ecs-user}"
 : "${APP_DIR:?deploy.conf 缺少 APP_DIR}"
 : "${DATA_DIR:?deploy.conf 缺少 DATA_DIR}"
 : "${SERVICE_NAME:=tractor-poker}"
-: "${PUBLIC_URL:=}"
 
 CURRENT_USER="$(id -un)"
 [ "$CURRENT_USER" = "$DEPLOY_USER" ] || die "请使用 $DEPLOY_USER 运行本脚本（当前用户：$CURRENT_USER）"
@@ -93,11 +106,11 @@ CURRENT_USER="$(id -un)"
 [ -w "$APP_DIR" ] || die "部署目录不可写：$APP_DIR（请确认属主为 $DEPLOY_USER:tractor 且权限 0755）"
 getent passwd tractor >/dev/null 2>&1 || die "系统用户 tractor 不存在；请重新执行 root 初始化脚本"
 [ -d "$DATA_DIR" ] || die "数据目录不存在：$DATA_DIR"
-command -v node >/dev/null 2>&1 || die "未找到 node；请确认 root 初始化已安装 Node 20 LTS"
+command -v node >/dev/null 2>&1 || die "未找到 node；请确认 root 初始化已安装 Node（源码部署基线 v24.22.0，>=20 可用）"
 NODE_BIN="$(command -v node)"
 NODE_VER="$("$NODE_BIN" -v)"
 NODE_MAJOR="$(printf '%s' "$NODE_VER" | sed -E 's/^v([0-9]+).*/\1/')"
-[[ "$NODE_MAJOR" =~ ^[0-9]+$ ]] && [ "$NODE_MAJOR" -ge 20 ] || die "需要 Node.js 20 LTS 或更高，当前：$NODE_VER"
+[[ "$NODE_MAJOR" =~ ^[0-9]+$ ]] && [ "$NODE_MAJOR" -ge 20 ] || die "需要 Node.js 20 LTS 或更高（源码部署基线 v24.22.0），当前：$NODE_VER"
 command -v rsync >/dev/null 2>&1 || die "未找到 rsync"
 command -v curl >/dev/null 2>&1 || die "未找到 curl"
 command -v tar >/dev/null 2>&1 || die "未找到 tar"
@@ -253,21 +266,77 @@ local_health_check() {
 
 check_public_url() {
     [ "$CHECK_PUBLIC" -eq 1 ] || return 0
-    local base="${PUBLIC_URL:-https://${DOMAIN}}"
-    base="${base%/}"
-    [ -n "$base" ] || die "PUBLIC_URL 为空，无法执行 --check-public"
-    log "公网校验：$base/welcome.html（200）与 $base/server.js（404）"
-    if ! curl -fsS --max-time 10 "$base/welcome.html" -o /dev/null; then
-        echo "公网校验失败：$base/welcome.html 不可访问（请确认 DNS、证书与 Nginx）" >&2
-        return 1
+    local code path rooms page
+    if [ "$SITE_MODE" = "split" ]; then
+        local portal="${PORTAL_URL:-https://${PORTAL_DOMAIN}}"
+        local game="${GAME_URL:-https://${GAME_DOMAIN}}"
+        local portal_apex="${PORTAL_APEX:-}"
+        local portal_base portal_host page
+        portal="${portal%/}"
+        game="${game%/}"
+        if [ -z "$portal_apex" ]; then
+            portal_apex="$(printf '%s' "$portal" | sed -E 's#^https?://##; s#/.*$##; s#^www\.##')"
+        fi
+        [ -n "$portal" ] && [ -n "$game" ] && [ -n "$portal_apex" ] || die "PORTAL_URL/GAME_URL/PORTAL_APEX 为空，无法执行 --check-public"
+        log "公网校验（双域名）：门户 ${portal_apex}/ 与 www.${portal_apex}/（200）、游戏 $game/（200）、/api/rooms、敏感路径 404"
+        for portal_host in "$portal_apex" "www.${portal_apex}"; do
+            portal_base="https://${portal_host}"
+            if ! page="$(curl -fsS --max-time 10 "$portal_base/" 2>/dev/null)"; then
+                echo "公网校验失败：$portal_base/ 不可访问（主域名应直接展示欢迎页；请确认 DNS、证书与 Nginx）" >&2
+                return 1
+            fi
+            if [[ "$page" != *"主题 · topic"* ]]; then
+                echo "公网校验失败：$portal_base/ 内容异常（未看到欢迎页标记）" >&2
+                return 1
+            fi
+            for path in /server.js /dep/welcome.html /api/rooms; do
+                code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$portal_base${path}" || true)"
+                if [ "$code" != "404" ]; then
+                    echo "公网校验失败：门户 $portal_base${path} 期望 404，实际 $code" >&2
+                    return 1
+                fi
+            done
+        done
+        if ! page="$(curl -fsS --max-time 10 "$game/" 2>/dev/null)"; then
+            echo "公网校验失败：$game/ 不可访问（游戏子域名应直接进入游戏；请确认 DNS、证书与 Nginx）" >&2
+            return 1
+        fi
+        if [[ "$page" != *'id="healthGameNotice"'* || "$page" != *"健康游戏忠告"* ]]; then
+            echo "公网校验失败：$game/ 缺少首屏健康游戏忠告遮罩标记" >&2
+            return 1
+        fi
+        rooms="$(curl -fsS --max-time 10 "$game/api/rooms" 2>/dev/null)" || {
+            echo "公网校验失败：$game/api/rooms 不可访问" >&2
+            return 1
+        }
+        if [[ "$rooms" != *'"rooms"'* ]]; then
+            echo "公网校验失败：$game/api/rooms 返回内容异常" >&2
+            return 1
+        fi
+        for path in /server.js /welcome.html /welcome /dep/welcome.html; do
+            code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$game${path}" || true)"
+            if [ "$code" != "404" ]; then
+                echo "公网校验失败：游戏 $game${path} 期望 404，实际 $code（存在源码泄露或欢迎页串域风险！）" >&2
+                return 1
+            fi
+        done
+        echo "公网校验通过：门户 apex/www / 200、游戏 / 与 /api/rooms 正常、健康忠告标记存在、敏感路径 404"
+    else
+        local base="${PUBLIC_URL:-https://${DOMAIN}}"
+        base="${base%/}"
+        [ -n "$base" ] || die "PUBLIC_URL 为空，无法执行 --check-public"
+        log "公网校验（单域名兼容）：$base/welcome.html（200）与 $base/server.js（404）"
+        if ! curl -fsS --max-time 10 "$base/welcome.html" -o /dev/null; then
+            echo "公网校验失败：$base/welcome.html 不可访问（请确认 DNS、证书与 Nginx）" >&2
+            return 1
+        fi
+        code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$base/server.js" || true)"
+        if [ "$code" != "404" ]; then
+            echo "公网校验失败：$base/server.js 期望 404，实际 $code（存在源码泄露风险！）" >&2
+            return 1
+        fi
+        echo "公网校验通过：/welcome.html 200，/server.js 404"
     fi
-    local code
-    code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$base/server.js" || true)"
-    if [ "$code" != "404" ]; then
-        echo "公网校验失败：$base/server.js 期望 404，实际 $code（存在源码泄露风险！）" >&2
-        return 1
-    fi
-    echo "公网校验通过：/welcome.html 200，/server.js 404"
     return 0
 }
 
@@ -312,7 +381,7 @@ fi
 # ---------- 4. 常规部署：校验源目录 ----------
 [ -d "$SRC_DIR" ] || die "源目录不存在：$SRC_DIR"
 SRC_DIR="$(cd "$SRC_DIR" && pwd -P)"
-for f in server.js index.html js/app.js css/style.css dep/welcome.html; do
+for f in server.js index.html js/app.js js/health-notice.js css/style.css css/health-notice.css dep/welcome.html; do
     [ -s "$SRC_DIR/$f" ] || die "源目录缺少关键文件：$SRC_DIR/$f"
 done
 log "身份：$CURRENT_USER；源目录：$SRC_DIR；部署目录：$APP_DIR；Node：$NODE_VER"
@@ -344,6 +413,16 @@ cat <<EOF
   1) 服务状态：sudo $SYSTEMCTL_BIN status $SERVICE_NAME --no-pager
   2) 最近日志：sudo journalctl -u $SERVICE_NAME -n 80 --no-pager
   3) 本机接口：curl -fsS http://127.0.0.1:8080/api/rooms
+EOF
+if [ "$SITE_MODE" = "split" ]; then
+    cat <<EOF
+  4) 公网验收：curl -I https://${PORTAL_DOMAIN}/（门户欢迎页 200，主域名根路径）；
+     curl -I https://${GAME_DOMAIN}/（游戏 200，含 2 秒健康游戏忠告）；curl -I https://${GAME_DOMAIN}/server.js（应 404）
+  5) 完整验收请按 doc/OPERATIONS.md 第 6 节与第 14 章执行；可选 --check-public 校验门户与游戏公网入口
+EOF
+else
+    cat <<EOF
   4) 公网验收：curl -I https://${DOMAIN}/welcome.html；curl -I https://${DOMAIN}/server.js（应 404）
   5) 完整验收请按 doc/OPERATIONS.md 第 6 节与第 14 章执行；可选 --check-public 校验公网入口
 EOF
+fi

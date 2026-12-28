@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>双升扑克</title>
   <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/health-notice.css" />
   <link rel="icon" href="img/favicon.png" type="image/png" />
   <!-- 移动端「保存到主屏幕」时用的图标与名字：
        · apple-touch-icon（iOS Safari / Android Chrome 添加到主屏幕都用它）用主屏幕专用图
@@ -19,6 +20,24 @@
   <meta name="mobile-web-app-capable" content="yes" />
 </head>
 <body>
+  <!-- 健康游戏忠告：公共首屏遮罩，每次打开/刷新展示 2 秒后消失（无 cookie/storage 抑制）。
+       静态标记置于 body 最前并配独立样式，避免游戏界面先闪现；逻辑见 js/health-notice.js。 -->
+  <div class="health-notice" id="healthGameNotice" role="alertdialog" aria-modal="true"
+       aria-labelledby="healthGameNoticeTitle" aria-describedby="healthGameNoticeText" tabindex="-1">
+    <div class="health-notice-card">
+      <div class="health-notice-kicker" aria-hidden="true">HEALTH GAMING NOTICE</div>
+      <h2 class="health-notice-title" id="healthGameNoticeTitle">健康游戏忠告</h2>
+      <div class="health-notice-text" id="healthGameNoticeText">
+        <p>抵制不良游戏，拒绝盗版游戏。</p>
+        <p>注意自我保护，谨防受骗上当。</p>
+        <p>适度游戏益脑，沉迷游戏伤身。</p>
+        <p>合理安排时间，享受健康生活。</p>
+      </div>
+      <div class="health-notice-progress" aria-hidden="true"><span></span></div>
+      <p class="health-notice-tip">请稍候 2 秒…</p>
+    </div>
+  </div>
+
   <!-- 顶部栏 -->
   <header class="topbar">
     <div class="brand">
@@ -532,6 +551,7 @@
     </div>
   </div>
 
+  <script src="js/health-notice.js"></script>
   <script src="js/engine.js"></script>
   <script src="js/bots.js"></script>
   <script src="js/naming.js"></script>

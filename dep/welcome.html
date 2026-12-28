@@ -577,7 +577,9 @@
               <div class="tags" aria-label="玩法特点">
                 <span>单机</span><span>双人同屏</span><span>在线多人</span>
               </div>
-              <a class="cta" href="/">进入牌局 <span aria-hidden="true">→</span></a>
+              <!-- 门户 Nginx 将 /play/poker 302 到游戏子域名（见 dep/nginx.conf）；
+                   旧单域名模式 302 到同域 /；静态页面无需写死实际域名。 -->
+              <a class="cta" href="/play/poker">进入牌局 <span aria-hidden="true">→</span></a>
             </div>
             <div class="slide-art cards" aria-hidden="true">
               <div class="mini-card back"></div>
