@@ -3,9 +3,9 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | SS-DD-001 |
-| 版本 | v1.1 |
-| 编制日期 | 2026-12-27 |
-| 对应代码基线 | `js/engine.js`、`js/bots.js`、`js/naming.js`、`js/table.js`、`js/ws.js`、`server.js`、`js/net.js`、`js/health-notice.js`、`js/app.js`、`index.html`、`css/style.css`、`css/health-notice.css`、`dep/welcome.html`、`dep/nginx.conf.tmpl`、`dep/lib/*.sh`、`dep/ecs-only-user-deploy.sh`、`dep/tls-cert.sh` |
+| 版本 | v1.2 |
+| 编制日期 | 2026-12-29 |
+| 对应代码基线 | `main` 分支当前实现（2026-12-29）：`js/engine.js`、`js/bots.js`、`js/naming.js`、`js/table.js`、`js/ws.js`、`server.js`、`js/net.js`、`js/health-notice.js`、`js/app.js`、`index.html`、`css/style.css`、`css/health-notice.css`、`dep/welcome.html`、`dep/nginx.conf.tmpl`、`dep/lib/*.sh`、`dep/ecs-only-user-deploy.sh`、`dep/tls-cert.sh` |
 | 相关文档 | [`REQUIREMENTS.md`](./REQUIREMENTS.md)、[`HIGH_LEVEL_DESIGN.md`](./HIGH_LEVEL_DESIGN.md)、[`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`OPERATIONS.md`](./OPERATIONS.md) |
 
 > 本文档面向开发、测试与维护人员，描述当前实现中的模块字段、状态机、接口格式、算法、脱敏与持久化细节。文档以源码为准；若调整实现，应同步更新本文件与测试。

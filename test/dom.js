@@ -420,19 +420,26 @@ for (const st of ['on', 'off', 'left', 'auto', 'takeover', 'bot', 'me']) {
 
 /* ---------- 把 <script src> 内联，便于 jsdom 直接执行 ---------- */
 const html0 = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-const inlined = html0.replace(/<script src="([^"]+)"><\/script>/g, (m, src) =>
-  '<script>\n' + fs.readFileSync(path.join(ROOT, src), 'utf8').replace(/<\/script>/gi, '<\\/script>') + '\n</script>')
-  // 测试注入：只要有定主资格就定主，便于稳定验证「定主」徽章（在 init() 之前执行）
-  .replace('</body>', '<script>\n' +
-    '(function () {\n' +
-    '  var E = window.ShuangShengEngine;\n' +
-    '  window.ShuangShengBots.botDeclare = function (hand, trumpRank, currentBest) {\n' +
-    '    var o = E.possibleDeclarations(hand, trumpRank);\n' +
-    '    var u = o.filter(function (x) { return !currentBest || x.strength > currentBest.strength; });\n' +
-    '    return u.length ? u[0] : null;\n' +
-    '  };\n' +
-    '})();\n' +
-    '</script>\n</body>');
+const inlinedScripts = html0.replace(/<script src="([^"]+)"><\/script>/g, (m, src) =>
+  '<script>\n' + fs.readFileSync(path.join(ROOT, src), 'utf8').replace(/<\/script>/gi, '<\\/script>') + '\n</script>');
+// 测试注入：只要有定主资格就定主，便于稳定验证「定主」徽章（在 init() 之前执行）。
+// 必须替换页面末尾的 </body>；健康忠告脚本注释中也出现过 "</body>" 字样。
+const bodyCloseIdx = inlinedScripts.lastIndexOf('</body>');
+if (bodyCloseIdx === -1) {
+  console.error('注入定主补丁失败（index.html 缺少 </body>）');
+  process.exit(1);
+}
+const injected = '<script>\n' +
+  '(function () {\n' +
+  '  var E = window.ShuangShengEngine;\n' +
+  '  window.ShuangShengBots.botDeclare = function (hand, trumpRank, currentBest) {\n' +
+  '    var o = E.possibleDeclarations(hand, trumpRank);\n' +
+  '    var u = o.filter(function (x) { return !currentBest || x.strength > currentBest.strength; });\n' +
+  '    return u.length ? u[0] : null;\n' +
+  '  };\n' +
+  '})();\n' +
+  '</script>\n';
+const inlined = inlinedScripts.slice(0, bodyCloseIdx) + injected + inlinedScripts.slice(bodyCloseIdx);
 if (inlined.indexOf('ShuangShengBots.botDeclare') === -1) {
   console.error('注入定主补丁失败（index.html 缺少 </body>）');
   process.exit(1);

@@ -3,8 +3,9 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | SS-HLD-001 |
-| 版本 | v1.1 |
-| 编制日期 | 2026-12-27 |
+| 版本 | v1.2 |
+| 编制日期 | 2026-12-29 |
+| 对应代码基线 | `main` 分支当前实现（2026-12-29） |
 | 对应需求 | [`REQUIREMENTS.md`](./REQUIREMENTS.md) |
 | 相关文档 | [`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`OPERATIONS.md`](./OPERATIONS.md) |
 
@@ -788,7 +789,7 @@ sequenceDiagram
 | FR-16、FR-17、FR-18 | 联网弹窗、房间列表、落座/看客/机器人、房主设置与开始 |
 | FR-19、FR-20、FR-21 | 服务端权威动作、快照刷新、断线重连与同名回座、结算记录与回顾 |
 
-> **实现差异说明**：[`REQUIREMENTS.md`](./REQUIREMENTS.md) NFR-04 提到“弹窗可用 Esc 关闭”，当前 `js/app.js` 未注册全局 Esc 关闭弹窗（仅全屏模式拦截 Esc）；带 `[data-close]` 的弹窗通过 × 关闭，定主/扣底/结算等流程弹窗由按钮或服务端快照推进。本文与详细设计按当前实现描述；若验收必须满足 NFR-04，应另行补充实现并同步测试与需求文档。
+> **实现口径说明**：[`REQUIREMENTS.md`](./REQUIREMENTS.md) NFR-04 已按当前实现更新：当前 `js/app.js` 未注册全局 Esc 关闭弹窗（仅全屏模式拦截 Esc 防止误退），带 `[data-close]` 的弹窗通过 ×/按钮关闭，定主/扣底/结算等流程弹窗由按钮或服务端快照推进。本文与详细设计按当前实现描述；若未来验收要求全局 Esc 关闭，应补充实现、测试并同步更新需求与架构文档。
 
 ---
 

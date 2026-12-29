@@ -1,10 +1,13 @@
 # 双升扑克（tractor-poker）应用架构与部署指南
 
-> 更新时间：2026-12-26
->
-> 代码基线：`tractor-poker` 仓库 `main`（当前功能实现）
->
-> 技术形态：零构建静态前端 + 零 npm 运行时依赖的 Node.js 服务端
+| 项目 | 内容 |
+| --- | --- |
+| 文档编号 | SS-ARCH-001 |
+| 版本 | v2.1 |
+| 编制日期 | 2026-12-29 |
+| 对应代码基线 | `tractor-poker` 仓库 `main` 分支当前实现（2026-12-29） |
+| 技术形态 | 零构建静态前端 + 零 npm 运行时依赖的 Node.js 服务端 |
+| 相关文档 | [`README.md`](../README.md)、[`REQUIREMENTS.md`](./REQUIREMENTS.md)、[`HIGH_LEVEL_DESIGN.md`](./HIGH_LEVEL_DESIGN.md)、[`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`OPERATIONS.md`](./OPERATIONS.md) |
 
 本文档描述项目的当前架构、模块边界、在线协议、数据模型、前端布局约束，以及在阿里云上使用 **Nginx（HTTPS）反向代理 Node.js `server.js`** 的部署建议。
 
@@ -391,7 +394,8 @@ lobby ──开始──▶ declare ──定主完成──▶ kitty ──扣�
 ### 7.3 已知限制与后续方向
 
 - 在线房间状态在进程内存，**不支持多进程水平扩展**；如需更大并发需引入房间分片（如按房名一致性哈希）与跨进程广播（如 Redis pub/sub）。
-- 单进程事件循环是 CPU 上限；详情见部署容量估算。
+- 单进程事件循环是 CPU 上限；详情见 [§8.7 容量参考](#87-容量参考历史压测)。
+- 弹窗未注册全局 Esc 关闭（仅全屏模式拦截 Esc 防止误退），带 `[data-close]` 的弹窗通过 ×/按钮关闭；口径见 [`REQUIREMENTS.md`](./REQUIREMENTS.md) NFR-04。
 - `app.js` 仍是较大的表现层/编排层单文件，后续可按 `state` / `selectors` / `views` 拆分；单机与在线两套阶段机需通过行为测试保持一致。
 - `/api/records`、`/api/record` 仅凭房间名即可读取，没有账号体系；房间名为短词，生产部署应限制敏感数据写入，并可在 Nginx 层限制访问频率/记录日志。
 - WebSocket 令牌当前在查询参数中，Nginx 默认访问日志可能记录完整 URL；生产建议自定义日志格式不记录查询串，或后续改为首帧/子协议传递令牌。
@@ -593,6 +597,20 @@ sudo bash dep/tls-cert.sh renew --conf /etc/tractor-poker/deploy.conf --dry-run
 | 证书续期 | Let's Encrypt 由 `tls-cert.sh` 登记与 deploy hook 自动部署/reload/失败回滚 `.prev`；manual 证书替换后校验并重载；定期用 `status`/openssl 核对 SAN 与到期时间 |
 | 发布包与仓库 | 不得提交真实内网 IP、密码、私钥、DNS 凭据或玩家记录；`tractor-poker.tar.gz` 发布前从仓库重建并包含新 `dep/` |
 
+### 8.7 容量参考（历史压测）
+
+以下为历史压测/运维观察（SSE 时代为主，WebSocket 改造后量级相同），供容量规划参考；实际容量受牌局活跃度、看客数量、机器人/托管速度、快照大小与网络影响，正式上线前应按实际规格实测确认。
+
+| 场景 | 观察/估算 | 建议 |
+| --- | --- | --- |
+| gzip 开启 | 下行带宽约降为原来的 1/6 | 保持 Nginx gzip 开启并清空上游 `Accept-Encoding` 避免双重压缩 |
+| 720 条长连接 | 单核事件循环约 30%，RSS 约 109MB | 小规模/试运行可用 2 vCPU / 4GB ECS 或轻量应用服务器 |
+| 2 核 2GB（Ubuntu 22.04） | Node 单进程 + Nginx + 系统共享约 2GB 内存，建议 **约 200–400 条长连接** 作为保守起点并实测确认；超过 500–600 条应重点观察内存、Swap、事件循环延迟与 OOM | 启用 2G swap、`MemoryHigh=768M`/`MemoryMax=1024M`、关闭不必要服务、限制看客/房间规模；达到瓶颈后升级到 4 vCPU / 8GB |
+| 约 2000 并发（外推） | 接近单核 80–90%，RSS 约 250–350MB | 建议 4 vCPU / 8GB、按流量计费、100GB 级 ESSD；上线前实测确认 |
+| 更高并发/高可用 | 单进程内存房间限制 | 需架构改造分片/共享广播后再多实例 + SLB |
+
+> 容量数据不是自动化测试门禁；超出容量参考模型的压力/长时间浸泡测试需在上线前按实际规格补充。
+
 ## 9. 测试与质量保障
 
 ### 9.1 测试套件
@@ -607,7 +625,10 @@ node test/health-notice.js   # 健康忠告 2 秒/输入拦截/BFCache，无依�
 node test/server.js
 node test/dom.js      # 需要 jsdom；否则自动 SKIP
 node test/online.js   # 需要 jsdom；真实 server.js + jsdom 页面，耗时较长
+node test/docs-links.js  # 文档相对链接检查，无额外依赖
 ```
+
+CI（`.github/workflows/ci.yml`）在 Node 20/24 上运行 5 套无依赖测试，并在临时安装 `jsdom` 后运行 `dom`/`online`；判定以成功标记 + 日志无 `SKIP`/`FAIL` 为准，不能只看退出码。
 
 覆盖重点：
 
@@ -620,6 +641,7 @@ node test/online.js   # 需要 jsdom；真实 server.js + jsdom 页面，耗时�
 | `server` | 房名/取名、开桌加入、房间列表、落座/机器人、动作校验、WebSocket 推送与心跳、静态/路径穿越、回顾落盘、大厅字段、定主两阶段拒绝/改定主 |
 | `dom` | 真实 DOM 渲染与交互、弹窗、评估按钮、布局断点/状态条/PEV 缩减、移动端、回顾/记牌/统计、规则文案、健康忠告静态契约 |
 | `online` | 真实服务端 + 两个/多个 jsdom 页面：大厅、看客、转桌、断线接管、房间列表、在线设置同步、定主两阶段、回顾持久化 |
+| `docs-links` | 文档相对链接目标存在性（零依赖） |
 
 ### 9.2 开发注意事项
 

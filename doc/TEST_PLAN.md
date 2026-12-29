@@ -3,11 +3,11 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | SS-TP-001 |
-| 版本 | v1.0 |
-| 编制日期 | 2026-12-27 |
+| 版本 | v1.1 |
+| 编制日期 | 2026-12-29 |
 | 对应需求 | [`REQUIREMENTS.md`](./REQUIREMENTS.md) |
 | 相关文档 | [`HIGH_LEVEL_DESIGN.md`](./HIGH_LEVEL_DESIGN.md)、[`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)、[`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`OPERATIONS.md`](./OPERATIONS.md) |
-| 测试对象 | 当前 `main` 分支实现（静态前端、Node 服务端、共享领域模块、欢迎页及部署配置模板） |
+| 测试对象 | `main` 分支当前实现（静态前端、Node 服务端、共享领域模块、欢迎页及部署配置模板，2026-12-29） |
 
 > 本文档定义测试范围、测试策略、环境、用例矩阵、通过标准与回归机制，并记录当前可复现的测试基线。具体断言实现以 `test/*.js` 为准；新增或修改功能时应同步补充测试用例并更新本文件。
 
@@ -71,7 +71,7 @@
 
 - 真实手机/桌面浏览器的视觉与手势体验、系统全屏、软键盘、横竖屏切换：jsdom 不能执行布局和真实触摸，需人工补充。
 - Nginx TLS 证书签发/续期、阿里云安全组、systemd 实际部署：属于部署验收与运维演练，自动化测试不覆盖外部云资源。
-- 超出容量参考模型的压力/长时间浸泡测试：当前仅有历史压测参考（见 `ARCHITECTURE.md` 8.7），正式上线前按实际规格补充压测。
+- 超出容量参考模型的压力/长时间浸泡测试：当前仅有历史压测参考（见 [`ARCHITECTURE.md` §8.7](./ARCHITECTURE.md#87-容量参考历史压测)），正式上线前按实际规格补充压测。
 - 第三方浏览器差异（Safari/iOS/微信内置等）不纳入自动化，需发布前抽查。
 
 ---
@@ -85,7 +85,7 @@
 | 操作系统 | Linux/macOS/Windows 均可运行 Node 脚本 | Linux |
 | Node.js | 建议 20 LTS 或更高（README 基线） | Node.js 24 系列（开发环境实测） |
 | 浏览器 | 支持 HTML5、CSS Grid、ES5+、现代 WebSocket | 发布前以 Chrome/Edge/Safari/移动端浏览器抽查 |
-| 可选测试依赖 | `jsdom`（`test/dom.js`、`test/online.js`） | 已安装，`dom`、`online` 均完整执行 |
+| 可选测试依赖 | `jsdom`（`test/dom.js`、`test/online.js`） | 本地通过仓库外临时安装 jsdom 26.1.0 + `NODE_PATH` 执行；CI 自动临时安装，不写入仓库依赖 |
 | 运行时依赖 | 无（站点和 `server.js` 零 npm 依赖） | 满足 |
 | 部署相关 | Nginx、systemd、TLS 证书（仅部署验收） | 按运维方案检查 |
 
@@ -158,21 +158,22 @@ done
 
 ---
 
-## 5. 当前测试基线
+## 5. 测试基线判定
 
-**执行时间**：2026-12-27。**环境**：Linux、Node.js（开发机版本），已配置 `jsdom`。
+**最近核对**：2026-12-29。**环境**：Linux、Node.js v24.22.0；jsdom 通过仓库外临时目录（26.1.0）+ `NODE_PATH` 提供。具体通过数随用例增删变化，本文档不再把固定计数作为门禁。
 
-| 套件 | 退出码 | 结果摘要 | 说明 |
+| 套件 | 命令 | 通过标准 | 覆盖说明 |
 | --- | --- | --- | --- |
-| T-RULES | 0 | `ALL RULE UNIT TESTS PASSED` | 末尾包含庄位轮转、5 种牌风统计、理牌分组键与 4 组序×2 方向排序校验。 |
-| T-SMOKE | 0 | `ALL SMOKE TESTS PASSED` | 完成整场比赛并输出各局比分/升级/最终级牌，总分守恒。 |
-| T-AUTO | 0 | `ALL AUTO STRATEGY TESTS PASSED` | 六种策略均完成整局且四家出完，示例输出含 `follow/grab/defend/team/control/random` 分数守恒。 |
-| T-SERVER | 0 | `server: passed=259 failed=0` | 25 个章节，覆盖大厅/裁剪/动作/定主两阶段/落盘/静态缓存压缩/房间 API/鉴权/WS 推送与鉴权/心跳回收。 |
-| T-HEALTH | 0 | `health-notice: passed=45 failed=0` | 2026-12-28 新增：纯 Node 假 DOM/假时钟，覆盖 2 秒/180ms 时序、输入拦截、程序化放行、BFCache、可见性暂停/恢复、无持久化（无需 jsdom）。 |
-| T-DOM | 0 | `ALL DOM TESTS PASSED (722 passed, 0 failed + 新增健康忠告静态断言)` | 18 个章节（含无 JS 运行时错误校验）；本次新增健康忠告静态断言需在具备 jsdom 的环境实际执行（本地无 jsdom 时 SKIP；未执行静态断言已在 `health-notice.js`/`test/health-notice.js` 覆盖同类约束）。 |
-| T-ONLINE | 0 | `online: passed=197 failed=0` | 11 个端到端章节，真实服务 + jsdom 页面（需 jsdom 环境执行）。 |
+| T-RULES | `node test/rules.js` | 退出码 0，输出 `ALL RULE UNIT TESTS PASSED` | 规则引擎、定主/评估、理牌分组、发牌牌风等。 |
+| T-SMOKE | `node test/smoke.js` | 退出码 0，输出 `ALL SMOKE TESTS PASSED` | 机器人整局自对弈、分数守恒、抠底/升级/牌风。 |
+| T-AUTO | `node test/auto.js` | 退出码 0，输出 `ALL AUTO STRATEGY TESTS PASSED` | 6 种托管策略合法性、评估多样性、整局运行。 |
+| T-HEALTH | `node test/health-notice.js` | 退出码 0，输出 `health-notice: passed=<N> failed=0` | 纯 Node 假 DOM/假时钟：2 秒/180ms 时序、输入拦截、BFCache、可见性、无持久化。 |
+| T-SERVER | `node test/server.js` | 退出码 0，输出 `server: passed=<N> failed=0` | 大厅/裁剪/动作/定主两阶段/落盘/静态缓存压缩/房间 API/鉴权/WS 推送与心跳。 |
+| T-DOM | `node test/dom.js`（需 jsdom） | 退出码 0，输出 `ALL DOM TESTS PASSED` 且日志无 `SKIP`/`FAIL` | 18 个章节：DOM/CSS 契约、弹窗、布局、移动端、双人同屏、规则文案、无 JS 运行时错误。 |
+| T-ONLINE | `node test/online.js`（需 jsdom） | 退出码 0，输出 `online: passed=<N> failed=0` 且日志无 `SKIP`/`FAIL` | 11 个端到端章节：真实 `server.js` + jsdom 页面。 |
+| T-DOCS | `node test/docs-links.js` | 退出码 0，输出 `broken=0` | 文档相对链接目标存在性。 |
 
-**基线判定**：无依赖 5 套（rules/smoke/auto/health-notice/server）通过；具备 jsdom 的环境 7 套全部通过，带计数断言为 45 + 259 + 722 + 197 = 1223 条（T-DOM 健康静态断言会随实际执行增加少量条数），另有 rules/smoke/auto 内部断言全部通过。若后续输出数字变化，应在提交说明/测试报告中记录原因（新增/调整用例），并保持 0 failed。
+**判定规则**：退出码 0 + 对应成功标记 + 日志无 `FAIL`；`dom.js`/`online.js` 必须确认不是 `SKIP`（缺 jsdom 时仍以 0 退出）。当前全部 7 套 JS 测试与文档链接检查均通过。若通过数明显变化，应在提交说明/测试报告中记录新增或调整的用例，但不要把固定数字写死为门禁。
 
 ---
 
@@ -258,7 +259,7 @@ done
 | 状态条药丸缩减 + 重连 | 状态条完整/缩减文案与 `sb-compact` 类；在线重连药丸 `.reconnect` 光标/点击重连语义；`chipRoom` 显隐。 | FR-12/14/20 |
 | 出牌评估 | 六策略列表、最佳标记、推荐轮换、PEV 三级缩减、移动端仅缩减版、量测期间关闭过渡。 | FR-09/14 |
 | 前几轮出牌 | 默认/切换 1/2/3/5/全部；两行×两家布局；①②③④顺序；无记录空态。 | FR-13 |
-| 规则弹窗 | 规则文案包含定主、牌型、计分、升级、简化边界；弹窗开关与 Esc。 | FR-12 |
+| 规则弹窗 | 规则文案包含定主、牌型、计分、升级、简化边界；弹窗可通过关闭按钮/× 开关（未注册全局 Esc 关闭）。 | FR-12 |
 | 托管整局 + 结算 | 托管开/关、进度、整局运行至结算；结算/统计弹窗内容与得分明细。 | FR-07/11/13 |
 | 本局得分分牌明细 + 侧栏回顾 | 得分卡与分牌列表、回顾入口、暗置/抠底分支显示正确。 | FR-05/06/13 |
 | 定主弹窗/抠底分支 | 资格不足/可定主/被压选项/形式二锁定提示；扣底弹窗/策略评估/一键套用；底牌暗置分支不取不扣。 | FR-03/04/05/09 |
@@ -293,14 +294,16 @@ done
 | 可见性暂停/恢复 | 计时 500ms 后切后台暂停并清除 timer；后台停留 5 秒不消失；恢复可见后按剩余约 1500ms 继续，到点淡出隐藏；后台调 `show()` 先显示不计时，前台恢复后计满 2 秒。 | FR-24 |
 | 重复 show/dismiss 与无持久化 | `show()` 重置完整 2 秒；`dismiss()` 立即隐藏并清计时器；源码（去注释）不访问 localStorage/sessionStorage/document.cookie，且常量 `DURATION_MS=2000`/`FADE_MS=180`。 | FR-24 |
 
-### 6.8 T-DEPLOY：部署脚本、模板与证书工具（无外部依赖/桩测试）
+### 6.8 T-DEPLOY：部署脚本、模板与证书工具（桩测试脚本待入库）
+
+> 说明：部署脚本的模板渲染 smoke、`--dry-run` 矩阵与 `tls-cert.sh` 端到端桩测试当前尚未随仓库提供（后续阶段迁入）；以下为人工/目标机验收清单，不由当前 CI 覆盖。CI 仅执行 `bash -n dep/*.sh dep/lib/*.sh`。
 
 | 验证项 | 关键验证点 | 对应需求 |
 | --- | --- | --- |
 | 脚本语法 | `bash -n dep/*.sh dep/lib/*.sh` 全部通过；旧 `dep/nginx.conf`/`dep/nginx.single.conf` 不存在。 | FR-22/25 |
 | 模板渲染 smoke | 模拟 single/split 配置调用 `tp_render_nginx`，渲染结果无残留 `@@KEY@@`/条件标记；主域名/门户 `/` 内部重写返回 welcome，`/welcome` 302 `/welcome.html`，`/play/poker` 目标正确；single 含根 `/api/` 反代、`GAME_BASE_PATH` 301/302 与新旧敏感路径 404；split 游戏 server 与门户默认 404 正确。 | FR-22/25 |
 | 操作机 dry-run 正反例 | 验证 test IP+single+自签（system/user）、production system single/split、production user single、test user split、自定义端口与 `--game-base-path`；拒绝 production IP、user letsencrypt、production selfsigned 未 `--allow-selfsigned`、user 低端口、user 自定义路径/服务名、旧 `--domain`、缺 `--site-mode`/split 缺 game、保留 `/api/` 路径。 | FR-22/25 |
-| `tls-cert.sh` 端到端桩测试 | unshare fake root + stub certbot/nginx/systemctl：参数校验与非 root 拒绝；webroot/DNS/manual 认证与登记复用；`issue`/`renew`/`--lineage`/`--update-domains`/`--dry-run`/`--force`；deploy-hook 过滤与未知 lineage 忽略返回 0；证书原子部署、`.prev`、nginx 失败回滚；status 的 live 缺失/登记域名不一致/SAN 不覆盖失败并返回非零；不输出私钥/凭据。基线 103 项全部通过。 | FR-25 |
+| `tls-cert.sh` 端到端桩测试（待入库） | unshare fake root + stub certbot/nginx/systemctl：参数校验与非 root 拒绝；webroot/DNS/manual 认证与登记复用；`issue`/`renew`/`--lineage`/`--update-domains`/`--dry-run`/`--force`；deploy-hook 过滤与未知 lineage 忽略返回 0；证书原子部署、`.prev`、nginx 失败回滚；status 的 live 缺失/登记域名不一致/SAN 不覆盖失败并返回非零；不输出私钥/凭据。 | FR-25 |
 | 验收库静态/桩检查 | HTTP→HTTPS `Location` 精确目标、多主机名 `--resolve`/`--connect-to`、`--verify-tls`/`--insecure`、`--skip-verify` 跳过全部验收、single/split 与高端口 URL 生成（静态审查，真实 Nginx/HTTPS 需目标机验证）。 | FR-22/25 |
 
 ---
@@ -431,7 +434,7 @@ done
 | NFR-01 | T-SERVER 缓存压缩/广播去重/快照缓存；性能参考 | 上线前压测按需 |
 | NFR-02 | T-SERVER 心跳/落盘/坏文件；T-ONLINE 断线/接管/刷新 | 断网恢复演练 |
 | NFR-03 | T-SERVER 路径穿越/鉴权/裁剪/body 限制 | 7.2 屏蔽路径/日志/TLS 检查 |
-| NFR-04 | T-DOM 弹窗/Esc/字号/叠放；欢迎页键盘/ARIA | 欢迎页减少动效检查 |
+| NFR-04 | T-DOM 弹窗关闭按钮/字号/叠放；欢迎页键盘/ARIA；全屏 Esc 拦截 | 全局 Esc 关闭弹窗当前未实现，欢迎页减少动效检查 |
 | NFR-05 | T-DOM 无 JS 错误；T-ONLINE jsdom | 主流浏览器抽查 |
 | NFR-06 | 全部套件；代码结构审查 | 文档链接/目录检查 |
 | NFR-07/08 | T-SERVER 静态与记录；启动控制 | 7.2 systemd/Nginx/探活/备份 |
@@ -455,10 +458,11 @@ done
 | rules |  |  |  |  |
 | smoke |  |  |  |  |
 | auto |  |  |  |  |
-| health-notice |  | 45（基线） | 0 | 无额外依赖 |
-| server |  | 259（基线） | 0 |  |
-| dom |  | 722（基线）+ 健康静态断言 | 0 | 需 jsdom |
-| online |  | 197（基线） | 0 | 需 jsdom |
+| health-notice |  |  |  | 无额外依赖 |
+| server |  |  |  |  |
+| dom |  |  |  | 需 jsdom，确认无 SKIP |
+| online |  |  |  | 需 jsdom，确认无 SKIP |
+| docs-links |  |  |  | 无额外依赖 |
 
 - 失败/跳过明细：<用例、日志、关联缺陷>
 - 人工/部署验收：<通过项、异常项>
@@ -468,21 +472,22 @@ done
 
 ### 11.2 最小回归清单
 
-- [ ] `node test/rules.js` 通过
-- [ ] `node test/smoke.js` 通过
-- [ ] `node test/auto.js` 通过
-- [ ] `node test/health-notice.js` 输出 `failed=0`（当前基线 45 条，无需 jsdom）
-- [ ] `node test/server.js` 输出 `failed=0`（当前基线 259 条）
-- [ ] `node test/dom.js` 输出 `ALL DOM TESTS PASSED`（当前基线 722 条 + 健康忠告静态断言；需 jsdom）
-- [ ] `node test/online.js` 输出 `failed=0`（当前基线 197 条；需 jsdom）
+- [ ] `node test/rules.js` 输出 `ALL RULE UNIT TESTS PASSED`
+- [ ] `node test/smoke.js` 输出 `ALL SMOKE TESTS PASSED`
+- [ ] `node test/auto.js` 输出 `ALL AUTO STRATEGY TESTS PASSED`
+- [ ] `node test/health-notice.js` 输出 `passed=<N> failed=0`（无需 jsdom）
+- [ ] `node test/server.js` 输出 `passed=<N> failed=0`
+- [ ] `node test/dom.js` 输出 `ALL DOM TESTS PASSED`（需 jsdom，确认非 `SKIP`）
+- [ ] `node test/online.js` 输出 `passed=<N> failed=0`（需 jsdom，确认非 `SKIP`）
+- [ ] `node test/docs-links.js` 输出 `broken=0`
 - [ ] 检查日志无 `SKIP`、无未捕获异常、无端口/临时目录残留
 - [ ] 修改涉及界面时完成多视口人工检查
 - [ ] 修改涉及健康忠告时实测打开、刷新、BFCache 重放与真实输入拦截
 - [ ] 修改涉及服务端/协议时完成 HTTPS/WSS、single/split 路由、根 `/api/` 与敏感路径屏蔽检查
-- [ ] 修改涉及部署脚本/模板/证书工具时运行 `bash -n`、模板渲染 smoke、`local-user-deploy.sh --dry-run` 矩阵、`tls-cert.sh` 桩测试与实机 `--check-public`（或记录阻塞）
+- [ ] 修改涉及部署脚本/模板/证书工具时运行 `bash -n`、模板渲染 smoke、`local-user-deploy.sh --dry-run` 矩阵、`tls-cert.sh` 桩测试与实机 `--check-public`（自动化脚本待入库，未入库前按人工验收并记录阻塞）
 - [ ] 文档链接、环境变量、接口字段与代码一致
 
 ---
 
-*本文档基线数据来自 2026-12-27/29 在当前仓库实际执行结果：无依赖套件 `rules`/`smoke`/`auto`/`health-notice`（45 条）/`server`（259 条）均通过；`tls-cert.sh` 端到端桩测试 103 项通过；`local-user-deploy.sh --dry-run` 矩阵与模板渲染 smoke 通过；`dom`/`online` 需 jsdom，本地缺失时仅打印 SKIP，需在具备依赖环境补齐后作为发布依据。*
+*最近一次核对：2026-12-29，Linux + Node.js v24.22.0，jsdom 26.1.0 通过仓库外临时目录 `NODE_PATH` 提供。`rules`/`smoke`/`auto`/`health-notice`/`server`/`dom`/`online` 七套 JS 测试与 `docs-links` 均实际执行并通过；判定以成功标记 + 无 `SKIP`/`FAIL` 为准，不记录固定计数。部署模板 smoke、`local-user-deploy.sh --dry-run` 矩阵与 `tls-cert.sh` 桩测试的自动化脚本尚未随仓库提供（后续阶段迁入），当前不得视为 CI 已覆盖；真实 Nginx/HTTPS/实机部署与浏览器人工验收仍需在目标环境完成。*
 "})

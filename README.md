@@ -18,7 +18,8 @@
 7. [机器人与自动评估](#机器人与自动评估)
 8. [在线多人](#在线多人)
 9. [生产部署](#生产部署)
-10. [许可](#许可)
+10. [参与贡献](#参与贡献)
+11. [许可](#许可)
 
 ## 功能概览
 
@@ -121,15 +122,23 @@ tractor-poker/
 │   ├── nginx.conf.tmpl    唯一统一 Nginx 模板（按 single|split 渲染；主域名 / 始终 return welcome.html）
 │   ├── lib/               common.sh（配置/环境/权限校验）、nginx-render.sh（模板渲染）、verify.sh（HTTP/HTTPS/路由验收）
 │   └── welcome.html       主题（topic）品牌欢迎/导航页（含双升扑克 `/play/poker` 入口与备案信息占位）
-├── test/                   规则、冒烟、托管、健康忠告、服务端、DOM、在线端到端测试
+├── test/                   规则、冒烟、托管、健康忠告、服务端、DOM、在线端到端与文档链接检查
 ├── doc/
-│   ├── ARCHITECTURE.md     架构、协议、数据模型与部署指南
+│   ├── ARCHITECTURE.md     架构、协议、数据模型、容量参考与部署指南
 │   ├── REQUIREMENTS.md     需求说明
 │   ├── HIGH_LEVEL_DESIGN.md 概要设计
 │   ├── DETAILED_DESIGN.md  详细设计
-│   ├── TEST_PLAN.md        测试方案
-│   └── OPERATIONS.md       运维方案
-├── AGENTS.md / CLAUDE.md   项目代理/AI 协作说明
+│   ├── TEST_PLAN.md        测试方案与验收清单
+│   └── OPERATIONS.md       运维与部署操作手册
+├── .github/
+│   ├── PULL_REQUEST_TEMPLATE.md PR 检查清单
+│   └── workflows/ci.yml    最小 CI（无依赖测试 + jsdom + 文档链接）
+├── .claude/skills/         GitNexus 生成的标准技能说明（不手改）
+├── AGENTS.md               项目/AI 协作规则正本
+├── CLAUDE.md               单行指针 @AGENTS.md
+├── .gitnexusrc             禁止 GitNexus 改写 AGENTS.md / CLAUDE.md
+├── CONTRIBUTING.md         贡献流程与本地门禁
+├── SECURITY.md             安全策略与漏洞报告
 ├── LICENSE                 Apache License 2.0
 ├── README.md               本文件
 ├── data/                   运行时默认落盘目录（已加入 .gitignore）
@@ -148,6 +157,9 @@ node test/auto.js
 node test/health-notice.js
 node test/server.js
 
+# 文档相对链接检查（无额外依赖）
+node test/docs-links.js
+
 # 需要 jsdom：可本地安装，或通过 NODE_PATH 指向已有 node_modules
 node test/dom.js
 node test/online.js
@@ -163,7 +175,7 @@ node test/online.js
 | `test/dom.js` | jsdom 真实 DOM：界面渲染、弹窗、定主/扣牌/出牌评估、布局契约、移动端、规则文案、回顾与统计、健康忠告静态断言 |
 | `test/online.js` | 真实 `server.js` + jsdom 页面端到端：大厅、看客、房间列表、转桌、断线接管、在线定主两阶段、回顾持久化等 |
 
-> 站点与 `server.js` 不依赖任何 npm 包；`test/dom.js` 与 `test/online.js` 若找不到 `jsdom` 会打印 `SKIP` 并正常退出。`test/online.js` 耗时较长，偶发整局等待超时时可直接重跑。共 7 套测试：5 套无额外依赖 + 2 套需 jsdom。
+> 站点与 `server.js` 不依赖任何 npm 包；`test/dom.js` 与 `test/online.js` 若找不到 `jsdom` 会打印 `SKIP` 并正常退出，**不能把 `SKIP` 当作通过**。`test/online.js` 耗时较长，偶发整局等待超时时可直接重跑。共 7 套 JS 测试（5 套无额外依赖 + 2 套需 jsdom）与 1 套文档链接检查；CI 会在 Node 20/24 上运行无依赖测试，并在仓库外临时安装 `jsdom` 运行完整套件，同时检查日志中的成功标记与 `SKIP`/`FAIL`。
 
 ## 游戏规则
 
@@ -362,6 +374,13 @@ bash dep/local-user-deploy.sh --host <PROD_HOST> \
 - 交互执行会提示输入 SSH 私钥路径（等价 `ssh -i`，权限 600/400，切勿放入仓库）；非交互可用 `--ssh-key/-i`、`SSH_KEY` 或环境变量 `REMOTE_PASS`/`REMOTE_ROOT_PASS`。目标机默认 Ubuntu 22.04 64 位 2 核 2GB ECS；源码基线 Nginx `1.31.11`（静态 OpenSSL `4.1.1`+PCRE2 `10.50` JIT+zlib `1.4`）、Node `v24.22.0`。
 - `--dry-run` 仅检查本地并打印计划；`--rollback <备份包>`、`--reconfigure`、`--force-nginx-build`、`--verify-tls/--insecure/--skip-verify`、`--game-base-path`、自定义端口与 cert 目录等见 `--help` 与 OPERATIONS。
 - 上线前替换 `dep/welcome.html` 页脚占位备案号；安全组/防火墙仅开放 80/443（user 模式按实际高端口）及受限 SSH，不要开放 Node 端口；HTTPS 下客户端自动使用 `wss://`；中国大陆地域域名需 ICP 备案并按要求续期证书。
+
+## 参与贡献
+
+- 贡献流程、本地门禁与提交约定见 [CONTRIBUTING.md](CONTRIBUTING.md)；行为、接口或部署改动需同步更新对应文档。
+- 安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要公开提交利用细节或真实凭据。
+- AI/协作者请先阅读 [AGENTS.md](AGENTS.md)（唯一规则正本；`CLAUDE.md` 仅通过 `@AGENTS.md` 指向它）。
+- GitNexus 是可选本地代码分析工具，不是贡献门槛；`.gitnexusrc` 已设置 `skipAgentsMd: true`，禁止 GitNexus 改写 `AGENTS.md` 或重新生成 `CLAUDE.md`。
 
 ## 许可
 

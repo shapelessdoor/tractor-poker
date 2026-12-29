@@ -3,8 +3,9 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | SS-OPS-001 |
-| 版本 | v2.0 |
+| 版本 | v2.1 |
 | 编制日期 | 2026-12-29 |
+| 对应代码基线 | `main` 分支当前实现（2026-12-29） |
 | 适用系统 | `tractor-poker` Web 版双升扑克（静态前端 + 零依赖 Node.js 在线服务） |
 | 相关文档 | [`REQUIREMENTS.md`](./REQUIREMENTS.md)、[`HIGH_LEVEL_DESIGN.md`](./HIGH_LEVEL_DESIGN.md)、[`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`../README.md`](../README.md) |
 
@@ -733,7 +734,7 @@ sudo find /opt/tractor-poker -maxdepth 2 \( -name '.git' -o -name '*.key' -o -na
 - **不能直接多开进程**：房间状态与 WebSocket 连接仅在单进程内存；多进程/多实例不会共享房间。若需更高并发/高可用，需先改造为按房名分片 + 共享状态/广播，再配合负载均衡。
 - **每连接快照独立序列化**：服务端按观看者裁剪；已通过同一同步段广播合并、`seq` 去重、1 秒快照缓存与 gzip 降低消耗。
 
-### 11.2 参考数据（来自 `ARCHITECTURE.md` 8.7 历史压测）
+### 11.2 参考数据（来自 [`ARCHITECTURE.md` §8.7](./ARCHITECTURE.md#87-容量参考历史压测) 历史压测）
 
 | 场景 | 观察/估算 | 建议 |
 | --- | --- | --- |
@@ -1118,8 +1119,8 @@ sudo bash dep/tls-cert.sh deploy-hook --lineage split-example.com
 ### 14.8 版本验收与脚本测试现状
 
 - 脚本语法：`bash -n dep/*.sh dep/lib/*.sh`；模板渲染 smoke 校验 single/split 无残留 `@@KEY@@`；`local-user-deploy.sh --dry-run` 覆盖测试/生产、system/user、single/split、各证书模式、custom 端口/路径与拒绝用例。
-- `tls-cert.sh` 端到端桩测试（unshare fake root、stub certbot/nginx/systemctl）覆盖 103 项：参数校验、签发/复用登记、DNS/manual、更新域名、续期、`--lineage` 过滤、deploy-hook、证书原子部署/失败回滚、状态检查、非 root 拒绝等。
-- JS 测试基线：`rules.js`、`smoke.js`、`auto.js`、`health-notice.js`（45 项）、`server.js`（259 项）均零失败；`dom.js`/`online.js` 依赖 jsdom，在无 jsdom 环境会 SKIP（需在具备依赖环境补跑）；真实 Nginx/HTTPS/实机部署与浏览器健康忠告人工验收需在目标环境完成。
+- `tls-cert.sh` 端到端桩测试（unshare fake root、stub certbot/nginx/systemctl）、模板渲染 smoke 与 `--dry-run` 矩阵的自动化脚本当前尚未随仓库提供（后续阶段迁入）；历史执行范围包括参数校验、签发/复用登记、DNS/manual、更新域名、续期、`--lineage` 过滤、deploy-hook、证书原子部署/失败回滚、状态检查、非 root 拒绝等。迁入前这些项按人工/目标机验收执行，不计入 CI 覆盖。
+- JS 测试：`rules.js`、`smoke.js`、`auto.js`、`health-notice.js`、`server.js`、`docs-links.js` 无需额外依赖；`dom.js`/`online.js` 依赖 jsdom（缺失时会 `SKIP` 且退出码 0，不能当作通过）。CI（`.github/workflows/ci.yml`）在 Node 20/24 运行无依赖套件，并在临时安装 jsdom 后执行 `dom`/`online`，以成功标记 + 日志无 `SKIP`/`FAIL` 为通过标准；真实 Nginx/HTTPS/实机部署与浏览器健康忠告人工验收需在目标环境完成。
 
 ### 14.9 常见失败处理（脚本场景）
 
