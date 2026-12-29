@@ -13,8 +13,9 @@
  *     「每主机 6 条 HTTP/1.1 连接」的池子占满（SSE 会，曾导致新页面开不出来）；
  *   · 双向：服务端能 ping、能感知对端死活；将来要上行也无需另开通道。
  *
- * 启动：  node server.js            （默认 8080 端口）
+ * 启动：  node server.js            （默认 127.0.0.1:8080 端口）
  *         PORT=3000 node server.js
+ *         HOST=127.0.0.1 PORT=8080 node server.js
  * ============================================================ */
 'use strict';
 
@@ -30,6 +31,7 @@ const Naming = require('./js/naming.js');   // 玩家取名策略（二字文雅
 const ws = require('./js/ws.js');           // 零依赖 WebSocket（握手 + 帧编解码）
 
 const PORT = Number(process.env.PORT) || 8080;
+const HOST = process.env.HOST || '127.0.0.1';
 const ROOT = __dirname;
 const DATA_DIR = process.env.SS_DATA || path.join(ROOT, 'data');
 
@@ -565,9 +567,10 @@ if (sweep.unref) sweep.unref();
 
 /* 只有直接运行时才监听端口；被 require（测试）时由调用方决定 */
 if (require.main === module) {
-  server.listen(PORT, () => {
+  server.listen(PORT, HOST, () => {
+    const shownHost = HOST.includes(':') ? '[' + HOST + ']' : HOST;
     console.log('双升 · 在线多人服务端已启动');
-    console.log('  本机:  http://localhost:' + PORT);
+    console.log('  监听:  http://' + shownHost + ':' + PORT);
     console.log('  数据:  ' + DATA_DIR);
     console.log('  (Ctrl+C 退出)');
   });

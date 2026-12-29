@@ -3,8 +3,8 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | SS-REQ-001 |
-| 版本 | v1.0 |
-| 编制日期 | 2026-12-27 |
+| 版本 | v2.0 |
+| 编制日期 | 2026-12-29 |
 | 对应代码基线 | `tractor-poker` 仓库 `main` 分支当前实现（含 `doc/` 文档重组工作区） |
 | 关联文档 | [`README.md`](../README.md)、[`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`HIGH_LEVEL_DESIGN.md`](./HIGH_LEVEL_DESIGN.md)、[`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`OPERATIONS.md`](./OPERATIONS.md) |
 
@@ -46,7 +46,7 @@
 - 零依赖 Node.js 服务端：静态资源服务、REST API、手写 WebSocket 协议实现。
 - 品牌欢迎/导航页 `dep/welcome.html`（主题 / topic / 中文寓意，双升扑克 `/play/poker` 入口与未来 `.slide` 卡片扩展）。
 - 游戏前端公共组件：每次打开/刷新/BFCache 恢复先展示 2 秒全屏“健康游戏忠告”，不使用持久化抑制、不延迟 `init()`。
-- 生产部署支持：门户/游戏双域名与旧单域名兼容 Nginx 模板、共享证书与 SAN/通配符策略、一键脚本与 `--check-public` 验收、环境变量配置、文件备份与运维约束。
+- 生产部署支持：`DEPLOY_ENV=production|test`、`RUNTIME_MODE=system|user`、`SITE_MODE=single|split`、`TLS_MODE=selfsigned|letsencrypt|manual` 四维正交配置；统一模板 `dep/nginx.conf.tmpl` 与公共验收库；system 最小提权运维、user 全用户态高端口流程；`dep/tls-cert.sh` 证书维护；操作机一键脚本与 `--check-public`/`--rollback`/`--dry-run` 验收；环境变量配置、文件备份与运维约束。旧 `--domain`/旧模板/旧 `deploy.conf` 推断不兼容。
 
 **范围外：**
 
@@ -233,10 +233,10 @@
 
 | 编号 | 名称 | 优先级 | 需求描述与验收要点 |
 | --- | --- | --- | --- |
-| FR-22 | 运行时配置与部署支持 | SHOULD | 服务端读取 `PORT`、`SS_DATA`、`SS_BOT_DELAY_MS`、`SS_DECLARE_THINK_MS`、`SS_PLAY_DELAY_MS`、`SS_TRICK_MS`、`SS_ABSENT_GRACE_MS`、`SS_HEARTBEAT_MS`；提供 Nginx HTTPS/WSS 反向代理模板（双域名与单域名兼容）与 systemd 示例；静态服务具备 gzip、ETag/304、入口页 no-store、路径穿越防护与 64KB 请求体限制。验收：部署后 HTTPS 页面、WSS 房间对局、记录落盘与 `/api/rooms` 探活正常。 |
-| FR-23 | 主题欢迎/导航页 | SHOULD | `dep/welcome.html` 以“主题 / topic / 中文寓意”为品牌：主框居中占桌面视口 80%，包含品牌区、链接滑动框与备案页脚；滑动框当前含“双升扑克”入口（域名无关路径 `/play/poker`）和“更多链接”预留页，新增 `.slide` 自动生成指示点与页码；支持按钮/圆点/键盘方向键/触摸滑动与循环；适配桌面、平板、手机竖屏/横屏及矮屏；页脚保留 ICP 与公安备案占位并在上线前替换。验收：jsdom 交互检查、多尺寸截图人工检查、占位备案信息存在、双升扑克入口正确跳转游戏子域名。 |
+| FR-22 | 运行时配置与部署支持 | SHOULD | 服务端读取 `HOST`（默认 `127.0.0.1`）、`PORT`、`SS_DATA`、`SS_BOT_DELAY_MS`、`SS_DECLARE_THINK_MS`、`SS_PLAY_DELAY_MS`、`SS_TRICK_MS`、`SS_ABSENT_GRACE_MS`、`SS_HEARTBEAT_MS`；统一模板 `dep/nginx.conf.tmpl` 渲染 single/split HTTPS/WSS 反向代理配置；部署配置正交拆分为环境/权限形态/拓扑/证书方式，system 采用 systemd+受限免密 sudo 服务控制，user 采用用户态 Nginx/Node 进程脚本+`crontab @reboot` 回退且禁止 root/sudo/apt/系统 systemd；静态服务具备 gzip、ETag/304、入口页 no-store、路径穿越防护与 64KB 请求体限制。验收：`local-user-deploy.sh --dry-run` 矩阵、`bash -n`、`tls-cert.sh` 桩测试、部署后 HTTPS 页面、WSS 房间对局、记录落盘与 `/api/rooms` 探活正常。 |
+| FR-23 | 主题欢迎/导航页 | SHOULD | `dep/welcome.html` 以“主题 / topic / 中文寓意”为品牌：主框居中占桌面视口 80%，包含品牌区、链接滑动框与备案页脚；滑动框当前含“双升扑克”入口（域名无关路径 `/play/poker`）和“更多链接”预留页，新增 `.slide` 自动生成指示点与页码；支持按钮/圆点/键盘方向键/触摸滑动与循环；适配桌面、平板、手机竖屏/横屏及矮屏；页脚保留 ICP 与公安备案占位并在上线前替换。验收：jsdom 交互检查、多尺寸截图人工检查、占位备案信息存在、双升扑克入口 `/play/poker` 在 single 跳转 `GAME_BASE_PATH`（默认 `/poker/`）、在 split 跳转游戏子域名。 |
 | FR-24 | 游戏首屏健康游戏忠告 | MUST | 游戏每次打开、刷新或从 BFCache 恢复时，在游戏可操作前展示全屏“健康游戏忠告”2 秒（随后 180ms 淡出）并阻止真实点击/键盘/指针操作；不得使用 cookie/localStorage/sessionStorage 抑制，不得延迟游戏 `init()`；由前端公共组件 `index.html` 静态遮罩 + `css/health-notice.css` + `js/health-notice.js` 实现，不在 Nginx/Lua 实现；支持 `pageshow.persisted` 重放、`visibilitychange` 暂停/恢复、`prefers-reduced-motion`、`role="alertdialog"` 与焦点管理；程序化测试事件放行。验收：`test/health-notice.js` 时序/输入/BFCache 测试、`test/dom.js` 静态断言、真实浏览器验证打开/刷新/BFCache 均展示约 2 秒。 |
-| FR-25 | 门户与游戏双域名部署 | SHOULD | 门户主域名 apex 与 `www.<apex>` 的 `/` 直接展示 `welcome.html`，`/play/poker` 302 到游戏子域名，仅开放欢迎入口与 favicon，其余默认 404；游戏子域名 `/` 反向代理 Node 直接进入游戏并屏蔽敏感路径；双域名共享 `/etc/nginx/ssl/<门户 apex>/` 证书，自签占位 SAN 覆盖 apex、www、游戏、localhost、127.0.0.1，文档推荐 SAN/通配符证书；保留旧 `--domain` 单域名兼容（`/` 游戏、`/welcome.html` 欢迎页）；脚本幂等、脱敏且不写入真实内网 IP/密码/私钥。验收：双域名部署后门户 apex/www、游戏、跳转、favicon、证书 SAN、健康忠告标记、`/api/rooms`、敏感路径 404 与 HTTP/2 均通过；旧 `deploy.conf` 与单域名模式兼容。 |
+| FR-25 | 单/双域名统一部署、证书与权限模式 | SHOULD | 主域名/门户域名 `/` 所有模式均内部重写直接展示 `welcome.html`（200），`/welcome` 302 `/welcome.html`，入口固定 `/play/poker`。split：门户 apex 与 `www.<apex>`（强制包含）展示欢迎页，`/play/poker` 302 到游戏子域名，仅开放欢迎入口与 favicon，其余默认 404；游戏子域名 `/` 为游戏并屏蔽敏感路径。single：`/` 与 `/welcome.html` 欢迎页，`/play/poker` 与无尾斜杠游戏路径 302 到 `GAME_BASE_PATH`（默认 `/poker/`），`<GAME_BASE_PATH>` 反代 Node `/`，根 `/api/` 反代 Node 以兼容 `js/net.js`，根与游戏前缀敏感路径 404。证书由 `dep/tls-cert.sh`（root）维护：单域名独立证书，多域名默认合并 SAN（`SSL_DIR`），`PORTAL_CERT_DIR`/`GAME_CERT_DIR` 不同时分离；支持 Let's Encrypt（webroot/DNS/manual hooks）与 manual 证书，原子部署保留 `.prev`、`nginx -t`/reload 失败回滚，不使用 `--nginx` 自动改配置。环境默认：production 禁止 IP、默认严格校验、自签需显式 `--allow-selfsigned`，system production 默认 `letsencrypt`、user production 默认 `manual` 且禁止 `letsencrypt`；test 默认自签+`curl -k`，允许单域名 IP，split 测试用测试域名+`--resolve`/hosts。权限：system root 仅首次/配置/模板 hash/证书目录变更时初始化，配置匹配自动跳过 root，日常普通用户仅受限 sudo 服务控制；user 全程普通用户、高端口（默认 8080/8443/18080，均 >=1024）、`$HOME/tractor-poker-runtime`，脚本名固定 `ecs-only-user-deploy.sh`。旧 `--domain`、旧 `deploy.conf` 推断、旧 `nginx.conf`/`nginx.single.conf` 不兼容并移除；脚本幂等、脱敏且不写入真实内网 IP/密码/私钥。验收：dry-run 正反例、模板渲染无残留占位、single/split 主域名 `/` 欢迎页、入口跳转、游戏、`/api/`、敏感路径 404、HTTP/2、证书状态检查与 `tls-cert.sh` 103 项桩测试通过。 |
 
 ---
 
@@ -246,7 +246,7 @@
 | --- | --- | --- | --- |
 | NFR-01 | 性能 | 单进程 Node 事件循环；静态资源开启 gzip 与 ETag 缓存；状态广播合并同一同步段内的多次变更，同一 `seq` 不重复推送，同一 `(seq, token)` 快照序列化缓存 1 秒；减少移动端下行流量。 | 代码审查；静态资源响应头检查；容量参考见 `ARCHITECTURE.md` 8.7：720 长连接约单核 30%、RSS 约 109MB，2000 并发建议 4 vCPU / 8GB 并以实测为准。 |
 | NFR-02 | 可靠性 | WebSocket 双心跳、断线指数退避重连、8 秒宽限与机器人接管、同名回座、房间闲置回收、每局落盘、坏记录文件跳过。刷新页面会通过 `sessionStorage` 自动重连并先用 `ss-cache:last` 快照渲染。 | `server` 心跳/泄漏/落盘测试；`online` 断线与接管测试；手工刷新验证。 |
-| NFR-03 | 安全与隐私 | 服务端权威且按视角脱敏；静态路径规范化并阻止目录穿越；JSON body ≤ 64KB；WS 单消息 ≤ 1MB 且校验握手/掩码/帧；入口页 `no-store`、其余 `no-cache + ETag`；生产通过 Nginx 屏蔽 `data/test/.git/.gitnexus/.claude/dep`、源码 `server.js` 与说明文档；HTTPS 下使用 `wss://`；Nginx 日志不记录查询串以避免 WS token 入日志。 | `server` 路径穿越/脱敏测试；部署验收检查 Nginx 屏蔽与日志格式。 |
+| NFR-03 | 安全与隐私 | 服务端权威且按视角脱敏；静态路径规范化并阻止目录穿越；JSON body ≤ 64KB；WS 单消息 ≤ 1MB 且校验握手/掩码/帧；入口页 `no-store`、其余 `no-cache + ETag`；生产通过 Nginx 在门户默认 404、在 single 根/游戏前缀与 split 游戏 server 屏蔽 `data/test/doc/.git/.gitnexus/.claude/dep`、源码 `server.js` 与说明文档；HTTPS 下使用 `wss://`；Nginx 日志不记录查询串以避免 WS token 入日志。 | `server` 路径穿越/脱敏测试；部署验收检查 Nginx 屏蔽与日志格式。 |
 | NFR-04 | 可用性与无障碍 | 中文界面、按钮标题提示；弹窗可用 Esc 关闭；欢迎页支持键盘（←/→/Home/End）、`aria` 标签、指示点选中态、非当前 slide 链接不可聚焦、`prefers-reduced-motion` 降动效；字号三档与全屏便于阅读。 | `dom` 布局/交互契约；欢迎页 jsdom 与键盘测试；人工检查。 |
 | NFR-05 | 兼容性 | 浏览器支持 HTML5、CSS Grid、ES5+ 与现代 WebSocket；服务端建议 Node.js 20 LTS 或更高（开发实测 Node 24）；不使用 ES Modules，页面可直接双击或任意静态服务器打开。 | 环境检查；主流桌面/手机浏览器抽查；README 环境要求。 |
 | NFR-06 | 可维护性 | 领域逻辑（engine/bots/naming）为纯 UMD 模块，浏览器与 Node 共用；不破坏性重命名全局名 `ShuangSheng*`；`server.js` 零 npm 依赖；测试可独立运行。文档按需求/概设/详设/测试/运维组织。 | 代码结构审查；全部测试通过；文档与源码一致。 |
@@ -322,7 +322,7 @@
 2. **规则正确**：`rules`、`smoke`、`auto` 套件全部通过，分数守恒、升级、抠底、定主、牌风、托管策略无失败。
 3. **服务与协议**：`server` 套件通过（房间、动作校验、脱敏、WS、心跳、落盘、静态安全、定主两阶段）。
 4. **界面与端到端**：无依赖 `health-notice` 套件通过；安装 `jsdom` 后 `dom`、`online` 套件通过；未安装时允许打印 SKIP，但发布前应在具备 `jsdom` 的环境执行。
-5. **人工验收**：真实桌面与手机浏览器完成单机、双人同屏、在线开桌/加入/接管/回顾；游戏打开/刷新/BFCache 均先展示 2 秒健康忠告并阻止真实操作；欢迎页多尺寸截图与键盘/滑动切换正常；双域名门户 apex/www 展示欢迎页、`/play/poker` 进入游戏子域名，Nginx 后 WSS 与 HTTPS 正常。
+5. **人工验收**：真实桌面与手机浏览器完成单机、双人同屏、在线开桌/加入/接管/回顾；游戏打开/刷新/BFCache 均先展示 2 秒健康忠告并阻止真实操作；欢迎页多尺寸截图与键盘/滑动切换正常；single 主域名 `/` 展示欢迎页、`/play/poker` 进入 `/poker/`，split 门户 apex/www 展示欢迎页、`/play/poker` 进入游戏子域名，Nginx 后 WSS 与 HTTPS 正常。
 6. **文档一致**：需求、概设、详设、测试、运维文档与当前代码/配置一致；工作区无意外改动。
 
 ### 9.2 需求追踪矩阵（摘要）
@@ -335,7 +335,7 @@
 | FR-07/12/13/14/15 | `js/app.js`、`css/style.css`、`index.html`、`js/net.js` | `dom`、`online` |
 | FR-09/10/11 | `js/bots.js`、`js/engine.js`、`js/table.js`、`js/app.js` | `rules`、`auto`、`smoke`、`dom`、`server` |
 | FR-16/17/18/19/20/21 | `server.js`、`js/table.js`、`js/net.js`、`js/ws.js`、`js/naming.js` | `server`、`online` |
-| FR-22/23/25 | `server.js`、`dep/nginx.conf`、`dep/nginx.single.conf`、`dep/welcome.html`、`dep/ecs-root-setup.sh`、`dep/ecs-user-deploy.sh`、`dep/local-user-deploy.sh`、`doc/ARCHITECTURE.md` | 部署验收、`--check-public`、jsdom 交互、截图检查、单/双域名 dry-run 与实机验收 |
+| FR-22/23/25 | `server.js`、`dep/nginx.conf.tmpl`、`dep/lib/*.sh`、`dep/welcome.html`、`dep/ecs-root-setup.sh`、`dep/ecs-user-deploy.sh`、`dep/ecs-only-user-deploy.sh`、`dep/local-user-deploy.sh`、`dep/tls-cert.sh`、`doc/ARCHITECTURE.md` | 部署验收、`--check-public`、dry-run 矩阵、模板 smoke、`tls-cert.sh` 桩测试、jsdom 交互、截图检查与实机验收 |
 | FR-24 | `index.html`、`css/health-notice.css`、`js/health-notice.js` | `test/health-notice.js`、`test/dom.js`、真实浏览器 BFCache/可见性检查 |
 | NFR-01/02/03/08 | `server.js`、`js/table.js`、`js/ws.js`、`js/net.js`、Nginx 模板 | `server`、`online`、部署压测与演练 |
 | NFR-04/05/06 | `index.html`、`css/style.css`、`js/app.js`、`dep/welcome.html`、UMD 模块 | `dom`、截图与兼容性检查、代码审查 |

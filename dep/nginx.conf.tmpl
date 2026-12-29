@@ -1,0 +1,326 @@
+# ============================================================
+# tractor-poker 统一 Nginx 模板（由 dep/lib/nginx-render.sh 渲染）
+# 结构：浏览器/手机 --HTTPS/WSS--> Nginx --HTTP/WebSocket--> Node.js server.js
+#
+# 站点主域名（单域名唯一主机 / 多域名门户 apex+www）的 / 永远内部重写为
+# welcome.html 并直接返回 200；welcome.html 中“进入牌局”固定链接 /play/poker：
+#   - split：门户 /play/poker 302 到游戏子域名 /
+#   - single：/play/poker 302 到同域 GAME_BASE_PATH（默认 /poker/）
+#
+# 不要手工修改本模板中的占位符；由脚本按 deploy.conf 渲染。
+# ============================================================
+
+@@USER_DIRECTIVE@@
+
+worker_processes auto;
+worker_rlimit_nofile 8192;
+
+error_log @@ERROR_LOG@@ warn;
+pid @@PID_FILE@@;
+
+events {
+    worker_connections 4096;
+    multi_accept on;
+}
+
+http {
+    include       @@MIME_TYPES@@;
+    default_type  application/octet-stream;
+
+    client_body_temp_path @@TMP_DIR@@/client_body;
+    proxy_temp_path       @@TMP_DIR@@/proxy;
+    fastcgi_temp_path     @@TMP_DIR@@/fastcgi;
+    uwsgi_temp_path       @@TMP_DIR@@/uwsgi;
+    scgi_temp_path        @@TMP_DIR@@/scgi;
+
+    sendfile on;
+    tcp_nopush on;
+    tcp_nodelay on;
+    keepalive_timeout 65;
+    types_hash_max_size 2048;
+
+    # 不在响应头与错误页暴露 Nginx 版本号
+    server_tokens off;
+
+    # 访问日志不记录查询串（$args）：
+    # /api/stream?code=...&token=... 的令牌在查询参数里，避免写入 Nginx 日志。
+    log_format main_no_query '$remote_addr - $remote_user [$time_local] '
+                             '"$request_method $uri $server_protocol" $status $body_bytes_sent '
+                             '"$http_referer" "$http_user_agent" $request_time';
+    access_log @@ACCESS_LOG@@ main_no_query;
+
+    # 由 Nginx 统一 gzip，并在反代位置清空上游 Accept-Encoding，避免双重压缩。
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_types
+        text/plain
+        text/css
+        text/javascript
+        application/javascript
+        application/json
+        application/xml
+        image/svg+xml;
+
+    # WebSocket 升级映射：普通请求 close，握手请求 upgrade。
+    map $http_upgrade $connection_upgrade {
+        default upgrade;
+        ''      close;
+    }
+
+    # ============================================================
+    # HTTP：ACME HTTP-01 校验 + 其余请求跳转 HTTPS
+    # ============================================================
+    server {
+        listen @@HTTP_PORT@@;
+        server_name @@HTTP_SERVER_NAMES@@;
+
+        location /.well-known/acme-challenge/ {
+            root @@ACME_ROOT@@;
+        }
+
+        location / {
+            return 301 https://@@HTTPS_REDIRECT_AUTHORITY@@$request_uri;
+        }
+    }
+
+# @@IF:SINGLE@@
+    # ============================================================
+    # HTTPS · single：主域名 / 永远欢迎页；游戏挂载在 GAME_BASE_PATH
+    # ============================================================
+    server {
+        listen @@HTTPS_PORT@@ ssl@@HTTP2_LISTEN_SUFFIX@@;
+        @@HTTP2_DIRECTIVE@@
+        server_name @@SINGLE_HOST@@;
+
+        ssl_certificate     @@SINGLE_CERT_DIR@@/fullchain.pem;
+        ssl_certificate_key @@SINGLE_CERT_DIR@@/privkey.pem;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+        ssl_prefer_server_ciphers off;
+        ssl_session_cache shared:SSL:10m;
+        ssl_session_timeout 1d;
+        ssl_session_tickets off;
+
+        # add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+        client_max_body_size 128k;
+
+        # 主域名根路径：始终直接 200 展示 welcome.html（内部重写，地址栏不变）
+        location = / {
+            rewrite ^ /welcome.html last;
+        }
+
+        location = /welcome.html {
+            alias @@APP_DIR@@/dep/welcome.html;
+            default_type text/html;
+            charset utf-8;
+            expires -1;
+        }
+
+        location = /welcome {
+            return 302 /welcome.html;
+        }
+
+        # 欢迎页固定入口：单域名进入同域游戏挂载路径（相对跳转保留端口）
+        location = /play/poker {
+            return 302 @@GAME_BASE_PATH@@;
+        }
+
+        location = @@GAME_BASE_NO_SLASH@@ {
+            return 302 @@GAME_BASE_PATH@@;
+        }
+
+        # 欢迎页图标（仅门户根静态资源白名单）
+        location = /img/favicon.png {
+            alias @@APP_DIR@@/img/favicon.png;
+            default_type image/png;
+            expires 7d;
+        }
+
+        # 屏蔽源码、数据、依赖、测试、文档与隐藏目录（根路径和游戏子路径都覆盖）
+        location ~ ^(@@GAME_PREFIX_RE@@)?/server\.js(/|$) {
+            return 404;
+        }
+        location ~ ^(@@GAME_PREFIX_RE@@)?/(data|dep|doc|test|source|node_modules|backups|backup|\.git|\.gitnexus|\.claude)(/|$) {
+            return 404;
+        }
+        location ~ ^(@@GAME_PREFIX_RE@@)?/(README|ARCHITECTURE|AGENTS|CLAUDE|LICENSE)(\.md|\.txt)?$ {
+            return 404;
+        }
+        location ~ ^(@@GAME_PREFIX_RE@@)?/(package\.json|package-lock\.json|\.gitignore|\.env)$ {
+            return 404;
+        }
+        location ~ ^@@GAME_PREFIX_RE@@/welcome(\.html)?$ {
+            return 404;
+        }
+
+        # 游戏挂载路径：剥离 GAME_BASE_PATH 前缀后反代到 Node 根路径，
+        # 使游戏 index.html 中的相对 css/js/img 路径继续工作。
+        location @@GAME_BASE_PATH@@ {
+            proxy_pass http://@@NODE_HOST@@:@@NODE_PORT@@/;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $connection_upgrade;
+            proxy_set_header Accept-Encoding "";
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
+            proxy_connect_timeout 5s;
+            proxy_buffering off;
+        }
+
+        # 根 /api/ 反代 Node：js/net.js 使用绝对 /api/... 与 /api/stream。
+        location /api/ {
+            proxy_pass http://@@NODE_HOST@@:@@NODE_PORT@@;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $connection_upgrade;
+            proxy_set_header Accept-Encoding "";
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
+            proxy_connect_timeout 5s;
+            proxy_buffering off;
+        }
+
+        # 其余根路径不提供游戏静态资源或门户白名单之外的内容
+        location / {
+            return 404;
+        }
+    }
+# @@ENDIF@@
+
+# @@IF:SPLIT@@
+    # ============================================================
+    # HTTPS · 门户主域名：仅欢迎页与入口跳转（最小暴露面）
+    # ============================================================
+    server {
+        listen @@HTTPS_PORT@@ ssl@@HTTP2_LISTEN_SUFFIX@@;
+        @@HTTP2_DIRECTIVE@@
+        server_name @@PORTAL_HOSTS@@;
+
+        ssl_certificate     @@PORTAL_CERT_DIR@@/fullchain.pem;
+        ssl_certificate_key @@PORTAL_CERT_DIR@@/privkey.pem;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+        ssl_prefer_server_ciphers off;
+        ssl_session_cache shared:SSL:10m;
+        ssl_session_timeout 1d;
+        ssl_session_tickets off;
+
+        # add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+        client_max_body_size 16k;
+
+        # 门户根路径：始终直接 200 展示 welcome.html（内部重写，地址栏不变）
+        location = / {
+            rewrite ^ /welcome.html last;
+        }
+
+        location = /welcome.html {
+            alias @@APP_DIR@@/dep/welcome.html;
+            default_type text/html;
+            charset utf-8;
+            expires -1;
+        }
+
+        location = /welcome {
+            return 302 /welcome.html;
+        }
+
+        # 欢迎页固定入口：跳到游戏子域名根路径
+        location = /play/poker {
+            return 302 @@GAME_ENTRY_URL@@;
+        }
+
+        location = /img/favicon.png {
+            alias @@APP_DIR@@/img/favicon.png;
+            default_type image/png;
+            expires 7d;
+        }
+
+        # 门户白名单之外全部 404
+        location / {
+            return 404;
+        }
+    }
+
+    # ============================================================
+    # HTTPS · 游戏子域名：反代 Node 游戏、/api/* 与 /api/stream
+    # ============================================================
+    server {
+        listen @@HTTPS_PORT@@ ssl@@HTTP2_LISTEN_SUFFIX@@;
+        @@HTTP2_DIRECTIVE@@
+        server_name @@GAME_DOMAIN@@;
+
+        ssl_certificate     @@GAME_CERT_DIR@@/fullchain.pem;
+        ssl_certificate_key @@GAME_CERT_DIR@@/privkey.pem;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+        ssl_prefer_server_ciphers off;
+        ssl_session_cache shared:SSL:10m;
+        ssl_session_timeout 1d;
+        ssl_session_tickets off;
+
+        # add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+        client_max_body_size 128k;
+
+        # 游戏子域名不提供门户欢迎页
+        location = /welcome.html {
+            return 404;
+        }
+        location = /welcome {
+            return 404;
+        }
+        # 屏蔽源码、数据、依赖、测试、文档与隐藏目录
+        location ~ ^/server\.js(/|$) {
+            return 404;
+        }
+        location ~ ^/(data|dep|doc|test|source|node_modules|backups|backup|\.git|\.gitnexus|\.claude)(/|$) {
+            return 404;
+        }
+        location ~ ^/(README|ARCHITECTURE|AGENTS|CLAUDE|LICENSE)(\.md|\.txt)?$ {
+            return 404;
+        }
+        location ~ ^/(package\.json|package-lock\.json|\.gitignore|\.env)$ {
+            return 404;
+        }
+
+        # 游戏首页、/api/* 与 WebSocket /api/stream 全部反代 Node
+        location / {
+            proxy_pass http://@@NODE_HOST@@:@@NODE_PORT@@;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $connection_upgrade;
+            proxy_set_header Accept-Encoding "";
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
+            proxy_connect_timeout 5s;
+            proxy_buffering off;
+        }
+    }
+# @@ENDIF@@
+}

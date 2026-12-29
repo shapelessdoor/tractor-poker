@@ -577,8 +577,8 @@
               <div class="tags" aria-label="玩法特点">
                 <span>单机</span><span>双人同屏</span><span>在线多人</span>
               </div>
-              <!-- 门户 Nginx 将 /play/poker 302 到游戏子域名（见 dep/nginx.conf）；
-                   旧单域名模式 302 到同域 /；静态页面无需写死实际域名。 -->
+              <!-- /play/poker 的跳转目标由统一模板 dep/nginx.conf.tmpl 按拓扑决定：
+                   split 跳到游戏子域名，single 跳到同域 GAME_BASE_PATH；静态页面无需写死实际域名。 -->
               <a class="cta" href="/play/poker">进入牌局 <span aria-hidden="true">→</span></a>
             </div>
             <div class="slide-art cards" aria-hidden="true">

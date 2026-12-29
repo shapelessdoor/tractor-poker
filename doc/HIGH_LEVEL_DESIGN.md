@@ -135,7 +135,7 @@
 │   浏览器 localStorage / sessionStorage                               │
 └─────────────────────────────────────────────────────────────────────┘
 
-部署与交付资产：dep/nginx.conf（双域名门户+游戏模板）、dep/nginx.single.conf（单域名兼容）、dep/welcome.html（品牌欢迎页）、css/health-notice.css + js/health-notice.js（游戏首屏健康忠告公共组件）
+部署与交付资产：dep/nginx.conf.tmpl（唯一统一模板，渲染 single/split）、dep/lib/{common.sh,nginx-render.sh,verify.sh}、dep/local-user-deploy.sh、dep/ecs-root-setup.sh、dep/ecs-user-deploy.sh、dep/ecs-only-user-deploy.sh、dep/tls-cert.sh、dep/welcome.html（品牌欢迎页）、css/health-notice.css + js/health-notice.js（游戏首屏健康忠告公共组件）
 质量资产：test/*.js（7 套自动化测试）、doc/*.md（阶段文档）
 ```
 
@@ -156,8 +156,8 @@
 | `css/health-notice.css` | 浏览器 | 健康忠告全屏遮罩、层级、进度与淡出、`prefers-reduced-motion` | 无 |
 | `js/health-notice.js` | 浏览器 | 每次打开/刷新/BFCache 恢复展示 2 秒健康忠告、拦截真实输入、可见性暂停/恢复、焦点管理；不使用持久化、不延迟 `init()` | DOM API |
 | `dep/welcome.html` | 浏览器（静态） | 主题/topic 品牌欢迎页、`.slide` 链接滑动框、双升扑克 `/play/poker` 入口与备案占位 | 无 |
-| `dep/nginx.conf` | Nginx | 双域名：门户 apex/www 欢迎页与 `/play/poker` 跳转、游戏子域名反向代理、共享证书、HTTP→HTTPS、敏感路径 404、gzip、日志去查询串 | — |
-| `dep/nginx.single.conf` | Nginx | 旧单域名兼容：`/` 为游戏、`/welcome.html` 欢迎页、`/play/poker` 302 到 `/` | — |
+| `dep/nginx.conf.tmpl` | Nginx | 统一模板：通过 `@@IF:SINGLE@@`/`@@IF:SPLIT@@` 条件块渲染 single/split；主域名/门户 `/` 始终返回 `welcome.html`，`/welcome` 302，`/play/poker` 按拓扑跳转，游戏与根 `/api/` 反代 Node，敏感路径 404，TLS/HTTP2/gzip/日志去查询串 | — |
+| `dep/lib/*.sh` + `dep/*.sh` + `dep/tls-cert.sh` | Bash/部署机 | 配置/模板/验收公共库，操作机驱动，system 分权初始化/发布，user 全流程，证书签发/续期/部署/状态 | — |
 
 ### 3.3 依赖方向与约束
 
@@ -866,7 +866,7 @@ sequenceDiagram
 
 ### 10.6 欢迎页界面
 
-`dep/welcome.html` 作为门户欢迎/导航页，与主应用共用“主题/topic”品牌语言：桌面主框居中并约占 `80vw × 80vh`，含品牌区、链接滑动框与 ICP/公安备案页脚；手机与矮屏使用专用媒体查询。滑动框支持按钮、圆点、方向键、Home/End、指针滑动和循环切换，并维护 `aria-hidden`、`tabindex` 与 `inert`，降动效偏好下关闭过渡。双升扑克卡片 CTA 使用域名无关路径 `/play/poker`：双域名模式由门户 Nginx 302 到游戏子域名，旧单域名模式 302 到 `/`；未来更多游戏通过新增 `.slide` 卡片扩展，无需改动 Nginx。部署脚本只读取该文件，不修改其品牌文案，上线前由运维替换占位备案号。
+`dep/welcome.html` 作为门户欢迎/导航页，与主应用共用“主题/topic”品牌语言：桌面主框居中并约占 `80vw × 80vh`，含品牌区、链接滑动框与 ICP/公安备案页脚；手机与矮屏使用专用媒体查询。滑动框支持按钮、圆点、方向键、Home/End、指针滑动和循环切换，并维护 `aria-hidden`、`tabindex` 与 `inert`，降动效偏好下关闭过渡。双升扑克卡片 CTA 使用域名无关路径 `/play/poker`：双域名 split 由门户 Nginx 302 到游戏子域名，单域名 single 302 到 `GAME_BASE_PATH`（默认 `/poker/`）；未来更多游戏通过新增 `.slide` 卡片扩展，由 Nginx 按拓扑路由。部署脚本只读取该文件，不修改其品牌文案，上线前由运维替换占位备案号。
 
 ### 10.6.1 游戏首屏健康游戏忠告
 
@@ -884,32 +884,41 @@ sequenceDiagram
 
 ## 11. 部署架构概览
 
+部署维度正交：`DEPLOY_ENV=production|test`、`RUNTIME_MODE=system|user`、`SITE_MODE=single|split`、`TLS_MODE=selfsigned|letsencrypt|manual`。生产/测试共享模板、业务代码、路由语义与部署/回滚/探活流程，仅默认值、端口、证书和验收严格度不同。
+
 ```text
-Internet
-  ├─ https://example.com / https://www.example.com（门户主域名）
-  │    └─ Nginx 门户 server：/、/welcome.html、/welcome 返回欢迎页；
-  │       /play/poker → 302 https://poker.example.com/；/img/favicon.png；其余 404
-  │
-  └─ https://poker.example.com（游戏子域名，80/443 安全组仅放行 80/443 与受限 SSH）
-       ▼
-Nginx 游戏 server（共享证书 /etc/nginx/ssl/<门户 apex>/，TLS、HTTP/2、gzip、安全头）
-   ├─ /、/api/*、/api/stream（WS） → proxy_pass http://127.0.0.1:8080
-   └─ 屏蔽 /welcome.html、/welcome、/server.js、/(data|dep|test|.git|.gitnexus|.claude)、说明文档
-       ▼
-Node.js server.js（systemd: tractor-poker.service，用户 tractor）
-   ├─ 游戏静态资源（首屏健康忠告遮罩 + health-notice.js/css）+ REST + WS
-   ├─ 内存 rooms/streams
-   └─ SS_DATA=/var/lib/tractor-poker/data（Web 根目录外）
+所有模式：
+主域名/门户 https://<host>/
+  /、/welcome.html -> dep/welcome.html (200)；/welcome -> 302 /welcome.html；
+  welcome 中 CTA 固定 /play/poker
+
+split：
+  门户 apex + www：/play/poker -> 302 https://<游戏子域名>/；/img/favicon.png 200；其余 404
+  游戏子域名：/ 为游戏；/api/*、/api/stream WS 反代 Node；敏感路径 404
+
+single：
+  /play/poker 与 /poker -> 302 <GAME_BASE_PATH>（默认 /poker/）；
+  <GAME_BASE_PATH> 反代 Node /；根 /api/ 反代 Node（兼容 js/net.js 绝对路径）；
+  根与游戏前缀下敏感路径 404，根未知路径 404
+
+Nginx（唯一模板 dep/nginx.conf.tmpl 渲染）
+  system：80/443，系统 Nginx，root 仅首次/配置/模板变更初始化（NGINX_TEMPLATE_SHA256 纳入比对）
+  user  ：8080/8443，用户态 Nginx，全部在 $HOME/tractor-poker-runtime，禁止 root/sudo/apt/系统 systemd
+        ▼ proxy_pass http://<NODE_HOST>:<NODE_PORT>（默认 127.0.0.1:8080 或 user 18080）
+Node.js server.js（system：tractor systemd；user：runtime/bin 进程脚本 + @reboot crontab 回退）
+  └─ SS_DATA/<房间名>/round-NNN.json（Web 根外；system /var/lib/tractor-poker/data；user runtime/data）
 ```
 
-- **双域名与兼容模式**：默认 `dep/nginx.conf` 按 Host 分离门户与游戏并共享证书；门户域名为 `www.*` 时自动剥离得到 apex，`server_name` 与自签 SAN 同时覆盖 apex、`www.<apex>`、游戏子域名、`localhost`、`127.0.0.1`。旧单域名 `--domain` 使用 `dep/nginx.single.conf`（`/` 为游戏、`/welcome.html` 为欢迎页）。
-- **TLS/WSS**：Nginx 终止 TLS，透传 `Upgrade`/`Connection`，`proxy_read_timeout 3600s` 大于心跳周期；客户端页面为 HTTPS 时自动使用 `wss://`。正式环境推荐覆盖门户 apex/www/游戏子域名的 SAN 或 `example.com` + `*.example.com` DNS-01 通配符证书。
-- **压缩与缓存**：Nginx 统一 gzip（反向代理时清空上游 `Accept-Encoding` 避免双重压缩），Node 保留 gzip 兜底；入口页 `no-store`、静态资源 `no-cache+ETag`。
-- **安全**：安全组禁止 8080 公网访问；Nginx 不记录查询串以免 token 入日志；`client_max_body_size 128k`（Node 自身 64KB）；门户仅白名单返回入口/图标，游戏屏蔽源码/数据/文档路径。
-- **健康忠告**：游戏前端公共组件每次打开/刷新/BFCache 恢复展示 2 秒（180ms 淡出），真实操作由前端拦截；不在 Nginx/Lua 实现，也不依赖持久化存储。
-- **数据**：`SS_DATA` 指向持久化目录并定时备份；建议运行用户仅对该目录有读写权限。
-- **脚本化部署**：操作机执行 `dep/local-user-deploy.sh`，支持双域名 `--portal-domain`/`--game-domain` 与旧单域名 `--domain`，完成源码包校验/上传、发起目标机初始化与部署、外部验收（多主机名 `--resolve`、门户/游戏/健康忠告标记/敏感路径/HTTP/2）；支持交互输入 `aliyunecs.pem` 路径或 `--ssh-key`/`-i`/`SSH_KEY` 指定 SSH 私钥（`ssh -i` 免 SSH 密码）。目标机 `dep/ecs-root-setup.sh` 由 root 执行系统基线（Ubuntu 22.04、Node `v24.22.0` tar、swap、源码编译 Nginx `1.31.11`/OpenSSL `4.1.1`/PCRE2 `10.50`/zlib `1.4`、systemd、账号与目录权限、双/单模板与共享证书、`deploy.conf`），`dep/ecs-user-deploy.sh` 由普通用户 `ecs-user` 执行代码同步、备份、服务重启、探活与兼容旧 `deploy.conf` 的 `--check-public`。操作机与生产/测试机按时序上线步骤、权限分工、2 核 2GB ECS 容量预期与优化详见 [`OPERATIONS.md`](./OPERATIONS.md) 第 14 章。
-- **发布影响**：重启 Node 会丢失内存中活跃房间与当前牌局，但不会删除磁盘记录；应低峰发布并提前通知。
+- **主域名与路由不变量**：所有模式下主域名/门户 `/` 都直接返回 `welcome.html`（200），`/welcome` 302 `/welcome.html`；`welcome.html` 入口保持 `/play/poker`，由 Nginx 按站点拓扑决定目标。single 根 `/api/` 必须反代 Node 以兼容 `js/net.js` 固定路径。
+- **证书**：`dep/tls-cert.sh`（root）统一维护 Let's Encrypt；single 独立证书；split 默认合并 SAN 证书（`SSL_DIR`），门户/游戏证书目录不同则分离（`portal-<apex>`/`game-<game>`）；登记用 `/etc/tractor-poker/tls/lineages/<name>.conf`，原子部署保留 `.prev`，`nginx -t`/reload 失败回滚，不使用 `certbot --nginx`。测试默认自签，production 禁止 IP、默认严格校验且自签需 `--allow-selfsigned`；system production 默认 `letsencrypt`，user production 默认 `manual` 且禁止 `letsencrypt`。
+- **权限形态**：system 模式 root 只在首次/配置变更（含模板 hash、证书目录）执行，配置匹配自动跳过 root；日常 `ecs-user` 仅通过受限免密 sudo 控制服务。user 模式 `ecs-only-user-deploy.sh` 是唯一全流程脚本（首次初始化 + 后续部署），全程普通用户，使用用户态 Nginx/Node、默认高端口 8080/8443/18080（均须 >=1024）与 `$HOME/tractor-poker-runtime`，不探测/执行 root/sudo/apt/系统 systemd。
+- **TLS/WSS**：Nginx 终止 TLS，透传 `Upgrade`/`Connection`，`proxy_read_timeout 3600s` 大于心跳；HTTPS 页面自动使用 `wss://`；SSE/WS 查询参数令牌不进入 Nginx 访问日志（`$uri` 格式）。
+- **压缩与缓存**：Nginx 统一 gzip 并清空上游 `Accept-Encoding`，Node 保留兜底；入口页 `no-store`、静态资源 `no-cache+ETag`。
+- **安全**：Node 支持 `HOST` 环境变量（默认 `127.0.0.1`），安全组禁止 Node 端口公网访问；门户/主域名最小暴露面；single 根除欢迎/跳转/根 `/api/` 与游戏前缀外默认 404，避免暴露 `server.js`；模板 `client_max_body_size 128k`。
+- **健康忠告**：游戏前端公共组件每次打开/刷新/BFCache 恢复展示 2 秒（180ms 淡出），拦截真实输入；独立于 Nginx/Lua 与持久化存储，不延迟 `init()`。
+- **脚本化部署**：操作机 `dep/local-user-deploy.sh` 校验六个源码包/源码目录、上传、按 `--env/--priv-mode|--runtime-mode/--site-mode/--tls-mode/--public-host/--portal-domain/--game-domain/--game-base-path` 分派远端流程与统一验收；新增 `--reconfigure/--force-nginx-build/--rollback/--verify-tls/--insecure/--skip-verify/--dry-run` 及端口/路径参数。system 远端 `ecs-root-setup.sh` + `ecs-user-deploy.sh`；user 远端 `ecs-only-user-deploy.sh`。`deploy.conf` 唯一配置来源，含 `DEPLOY_ENV/RUNTIME_MODE/SITE_MODE/TLS_MODE/PORTAL_DOMAIN/PORTAL_HOSTS/GAME_DOMAIN/PUBLIC_HOSTS/PUBLIC_HOST/GAME_BASE_PATH/HTTP_PORT/HTTPS_PORT/NODE_HOST/NODE_PORT/APP_DIR/DATA_DIR/SERVICE_NAME/BACKUP_DIR/SSL_DIR/PORTAL_CERT_DIR/GAME_CERT_DIR/EMAIL`，system 额外含 `DEPLOY_USER`、`NGINX_TEMPLATE_SHA256`。
+- **旧模式不兼容**：旧 `--domain`、旧 `deploy.conf` 推断、`dep/nginx.conf`、`dep/nginx.single.conf` 已删除；不支持旧单域名兼容模式。
+- **发布影响**：重启 Node 丢失活跃房间与当前牌局，不删除磁盘记录；低峰发布并提前通知。操作机/目标机时序、测试矩阵与故障处理见 [`OPERATIONS.md`](./OPERATIONS.md) 第 14 章。
 
 ---
 
@@ -924,7 +933,7 @@ Node.js server.js（systemd: tractor-poker.service，用户 tractor）
 | 安全 | 服务端权威；快照裁剪；动作/令牌校验；路径规范化；body 与 WS 帧上限；Nginx 屏蔽敏感路径与日志去查询串；HTTPS/WSS。 |
 | 可维护性 | 领域/运行时/传输/表现分层；UMD 共享模块；健康忠告独立公共组件；中文注释；7 套自动化测试；按阶段配套文档。 |
 | 可用性 | 中文界面与提示；字号/全屏/叠放/触控拖拽；响应式媒体查询；欢迎页键盘与 ARIA 支持；健康忠告 `role="alertdialog"`/焦点管理/输入拦截；reduced-motion。 |
-| 可部署性 | 单 Node 进程零 npm 依赖；环境变量配置；systemd 示例；双域名/单域名 Nginx 模板；欢迎页直接由门户 Nginx 托管；共享 SAN/通配符证书策略。 |
+| 可部署性 | 单 Node 进程零 npm 依赖；环境变量配置；四维正交部署（测试/生产、system/user、single/split、自签/LE/manual）；统一模板与公共验收；system 分权最小提权与 user 全用户态；`tls-cert.sh` 稳定部署/回滚；欢迎页由主域名 Nginx 直接托管。 |
 | 可扩展性 | 协议信封化、动作 type 分发；领域模块可被未来客户端复用；但房间状态在单进程内存，水平扩展需架构改造。 |
 
 ### 12.2 关键权衡
@@ -959,7 +968,7 @@ Node.js server.js（systemd: tractor-poker.service，用户 tractor）
 | FR-07/12/13/14/15 | 5.4、8、9.2–9.6、10.2–10.5 | `app.js`、`index.html`、`css/style.css`、`net.js` |
 | FR-09/10/11 | 5.1、5.2、9.4.1、10.5 | `bots.js`、`engine.js`、`table.js`、`app.js` |
 | FR-16/17/18/19/20/21 | 3.2、4.2–4.5、5.2–5.3、6、7、9.4.2、9.4.3 | `server.js`、`table.js`、`net.js`、`ws.js`、`naming.js` |
-| FR-22/23/25 | 11、5.4、10.6、14 | `server.js`、`dep/nginx.conf`、`dep/nginx.single.conf`、`dep/welcome.html`、`dep/ecs-root-setup.sh`、`dep/ecs-user-deploy.sh`、`dep/local-user-deploy.sh` |
+| FR-22/23/25 | 11、5.4、10.6、14 | `server.js`、`dep/nginx.conf.tmpl`、`dep/lib/*.sh`、`dep/welcome.html`、`dep/ecs-root-setup.sh`、`dep/ecs-user-deploy.sh`、`dep/ecs-only-user-deploy.sh`、`dep/local-user-deploy.sh`、`dep/tls-cert.sh` |
 | FR-24 | 3.2、10.6.1、11、12.1 | `index.html`、`css/health-notice.css`、`js/health-notice.js`、`test/dom.js`、`test/health-notice.js` |
 | NFR-01–09 | 1.2、1.3、5–12 | 全系统与部署配置 |
 

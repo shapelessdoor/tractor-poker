@@ -402,151 +402,94 @@ lobby ──开始──▶ declare ──定主完成──▶ kitty ──扣�
 
 ## 8. 部署架构：阿里云 + Nginx HTTPS 反向代理
 
-### 8.1 推荐生产拓扑
+### 8.1 推荐拓扑与正交配置
+
+部署由四个正交维度组成，共享同一份 Nginx 模板（`dep/nginx.conf.tmpl`）、渲染逻辑（`dep/lib/nginx-render.sh`）、验收库（`dep/lib/verify.sh`）与业务代码：
+
+| 维度 | 取值 | 差异 |
+| --- | --- | --- |
+| `DEPLOY_ENV` | `production` / `test` | 生产禁止 IP、默认严格 TLS 校验；测试默认自签 + `curl -k`，允许 single IP，split 测试可用测试域名 + `--resolve`/hosts |
+| `RUNTIME_MODE` | `system` / `user` | system：root 初始化 + 普通用户 `ecs-user` 低权发布 + 系统 Nginx/systemd；user：普通用户全程运行用户态 Nginx/Node，高端口（默认 8080/8443/18080，均 >=1024），`$HOME/tractor-poker-runtime`，禁止 root/sudo/apt/系统 systemd |
+| `SITE_MODE` | `single` / `split` | single：主域名 `/` 欢迎页、`/play/poker` → `/poker/`、`/poker/` 与根 `/api/` 反代 Node；split：门户 apex/www 欢迎页、`/play/poker` → 游戏子域名、游戏子域名 `/` 为游戏 |
+| `TLS_MODE` | `selfsigned` / `letsencrypt` / `manual` | 单域名独立证书；多域名默认合并 SAN 证书（分目录时分离）；`tls-cert.sh` 仅用于 system/Let's Encrypt，禁止 `--nginx` 自动改配置；production 自签需显式 `--allow-selfsigned`，user 禁止 `letsencrypt` |
+
+**路由不变量**：主域名/门户域名 `/` 永远直接内部重写返回 `dep/welcome.html`（200），`/welcome` 302 `/welcome.html`；欢迎页 CTA 固定 `/play/poker`，由 Nginx 按拓扑决定目标。
 
 ```text
-互联网用户（浏览器 / 手机）
-  │
-  ├─ https://example.com / https://www.example.com（门户主域名 443）
-  │      └─ 直接返回 dep/welcome.html；/play/poker → 302 游戏子域名；其余默认 404
-  │
-  └─ https://poker.example.com（游戏子域名 443）
-         │  https://poker.example.com/ 直接进入游戏
-         │  wss://poker.example.com/api/stream（WebSocket over TLS）
-         ▼
-┌──────────────────────── 阿里云 ECS ────────────────────────┐
-│ 安全组：仅入方向放行 80、443（及受限 SSH）；不要放行 8080    │
-│                                                           │
-│  Nginx（监听 80 → 301 HTTPS；443 TLS + HTTP/2 + gzip）      │
-│     ├─ 门户 server：欢迎页、/welcome、/play/poker、favicon  │
-│     └─ 游戏 server：/ 与 /api/* 反向代理，屏蔽敏感路径      │
-│            │ proxy_pass http://127.0.0.1:8080             │
-│            │ 透传 Host / X-Forwarded-* / Upgrade / Connection│
-│            ▼                                              │
-│  Node.js server.js（PORT=8080，后端仅本机访问）              │
-│     ├─ 游戏前端（首屏静态健康忠告遮罩 + 2 秒公共组件）       │
-│     ├─ 静态页面 + REST API                                 │
-│     ├─ WebSocket /api/stream                              │
-│     └─ SS_DATA=/var/lib/tractor-poker/data                │
-│                                                           │
-│  可选：云监控 + 日志轮转 + 快照备份磁盘数据                  │
-└───────────────────────────────────────────────────────────┘
+split 拓扑（生产默认）
+  ├─ https://example.com / https://www.example.com（门户 apex/www）
+  │    /、/welcome.html -> welcome.html (200); /welcome -> 302 /welcome.html;
+  │    /play/poker -> 302 https://poker.example.com/; /img/favicon.png 200；其余 404
+  └─ https://poker.example.com（游戏子域名）
+       / 进入游戏；/api/*、/api/stream WS 反代 Node；敏感路径 404
+            │ Nginx（统一模板；system 80/443 或 user 8080/8443；TLS/HTTP2/gzip）
+            ▼ proxy_pass http://<NODE_HOST>:<NODE_PORT>（默认 127.0.0.1:8080 / user 18080）
+       Node.js server.js（system: tractor.systemd；user: 用户态进程脚本 + @reboot cron 回退）
+            └─ SS_DATA/<房间名>/round-NNN.json
+
+single 拓扑
+  https://<PUBLIC_HOST>/
+    /、/welcome.html -> welcome.html; /welcome -> 302 /welcome.html;
+    /play/poker、<无尾斜杠前缀> -> 302 <GAME_BASE_PATH>（默认 /poker/）;
+    <GAME_BASE_PATH> -> 反代 Node /；根 /api/ -> 反代 Node；根与游戏前缀敏感路径 404
 ```
 
-- **Nginx 在前**：按 Host 区分门户与游戏两个 HTTPS server，共享同一张证书（默认目录 `/etc/nginx/ssl/<门户 apex>/`）；负责 TLS 终止、HTTP→HTTPS 跳转、HTTP/2、可选压缩、敏感路径屏蔽与统一入口；对外只暴露 443（80 仅用于跳转/证书校验）。
-- **门户与游戏分离**：门户 `example.com` / `www.example.com` 的 `/` 直接展示 `dep/welcome.html`，`/play/poker` 302 到 `https://poker.example.com/`；游戏 `poker.example.com` 的 `/` 直接进入游戏。旧单域名模式（`--domain`）使用 `dep/nginx.single.conf`，`/` 仍为游戏、`/welcome.html` 为欢迎页。
-- **健康忠告在游戏前端**：`index.html` 首屏静态遮罩 + `css/health-notice.css` + `js/health-notice.js`。每次打开、刷新或 BFCache 恢复均先展示 2 秒（再 180ms 淡出）并阻止真实操作，不使用持久化抑制、不延迟 `init()`；不在 Nginx/Lua 实现。
-- **Node 在后**：`server.js` 专注业务与 WebSocket，不直接暴露到公网；客户端 `net.js` 会依据页面协议自动把 `ws://` 改为 `wss://`，无需改代码。
-- 如果以后使用阿里云 SLB/WAF 终止 TLS，需要确保转发到 Nginx 时保留 `Upgrade`/`Connection` 与超时配置；单机小规模部署直接使用 ECS 上的 Nginx 即可。
+- **Node 绑定地址**：`server.js` 支持 `HOST` 环境变量（默认 `127.0.0.1`），对应 `deploy.conf` 的 `NODE_HOST`；生产仅经 Nginx 暴露，不开放 Node 端口。
+- **system 权限边界**：root 只在首次初始化/配置、模板 hash（`NGINX_TEMPLATE_SHA256`）或证书目录变化/重编译时执行 `dep/ecs-root-setup.sh`；配置匹配时操作机自动跳过 root。日常发布由 `ecs-user` 执行 `dep/ecs-user-deploy.sh`，仅通过受限免密 sudo 控制 `tractor-poker` 服务，无需 root 密码。
+- **user 权限边界**：`dep/ecs-only-user-deploy.sh` 是唯一用户态全流程脚本（首次初始化 + 后续部署）；不探测/调用 root/sudo/apt/系统 systemd；运行时全部位于 `$HOME/tractor-poker-runtime`，以 `runtime/bin/*.sh` 管理进程，并通过幂等用户 `crontab @reboot` 回退开机。
+- **健康忠告在游戏前端**：`index.html` 首屏静态遮罩 + `css/health-notice.css` + `js/health-notice.js`；每次打开/刷新/BFCache 恢复先展示 2 秒（180ms 淡出）并阻止真实操作，不持久化抑制、不延迟 `init()`；不在 Nginx/Lua 实现。
 
 ### 8.2 阿里云资源与前置准备
 
 1. **ECS 与系统**
-   - 试运行/小规模：通用型 2 核 4G（轻量应用服务器或 ECS 均可）；
-   - 目标 2000 并发（按旧版压测外推）：建议 4 核 8G 起步，按流量计费并预留磁盘；若要多实例，需要先做房间分片改造（当前单进程内存状态不支持直接横向扩展）。
-   - 系统可选 Alibaba Cloud Linux 3 或 Ubuntu 22.04/24.04（ECS 脚本基线为 Ubuntu 22.04 64 位）；安装 Node.js 20 LTS+ 与 Nginx。仓库 ECS 脚本的实际测试基线为 Node `v24.22.0` 官方 tar 包，以及源码编译的 Nginx `1.31.11`（静态 OpenSSL `4.1.1`、PCRE2 `10.50` JIT、zlib `1.4`）。
+   - 试运行/小规模：通用型 2 核 2GB/4GB（Ubuntu 22.04 64 位为脚本基线）；目标约 2000 并发需 4 核 8GB 起并先完成架构分片改造（单进程内存状态不支持直接横向扩展）。
+   - 源码基线：Nginx `1.31.11`（静态 OpenSSL `4.1.1`、PCRE2 `10.50` JIT、zlib `1.4`）；Node `v24.22.0` 官方 tar（需 >=20）。
 2. **域名与备案**
-   - 为门户 apex（`example.com`）、`www.example.com` 与游戏子域名（`poker.example.com`）配置指向 ECS 公网 IP 的 A/AAAA 记录；
-   - 中国大陆地域的 ECS 绑定域名对外提供 Web 服务，需要完成 **ICP 备案**；海外/中国香港地域无需备案（按业务合规要求选择）。
+   - split：门户 apex（`example.com`）、`www.example.com`、游戏子域名（`poker.example.com`）解析到 ECS 公网 IP；
+   - single：主域名（或测试 IP）解析到服务器；中国大陆地域对外 Web 服务需 ICP 备案，海外/香港地域按业务合规选择。
 3. **安全组/防火墙**
-   - 入方向至少放行 TCP 80（跳转/Let's Encrypt 校验）与 TCP 443；SSH 22 建议仅允许固定管理 IP；
-   - **不要放行 TCP 8080**。当前 `server.js` 的 `listen(PORT)` 监听全部网卡，必须用安全组/本机防火墙阻止公网访问 8080；后续可在代码中改为 `server.listen(PORT, '127.0.0.1')` 进一步加固。
+   - system 默认仅放行 80/443（或自定义 HTTP/HTTPS 端口）与受限来源 SSH；user 放行所选高端口（默认 8080/8443）；**禁止公网访问 Node 端口**（`ss -lntp` 确认为本机监听或由防火墙阻断）。脚本不启用 ufw 以免误断 SSH。
 4. **目录与用户**
-   - 代码目录：`/opt/tractor-poker`
-   - 数据目录：`/var/lib/tractor-poker/data`（放在 Web 根目录之外，避免被静态服务直接读取）
-   - 使用独立非 root 用户（如 `tractor`）运行 Node。
-5. **SSL 证书**
-   - 双域名共享 `/etc/nginx/ssl/<门户 apex>/fullchain.pem` 与 `privkey.pem`；证书需覆盖门户 apex、`www.<apex>`、游戏子域名（或使用 `example.com` + `*.example.com` 通配符）。
-   - 初始化脚本在无正式证书时生成 30 天自签占位证书，SAN 覆盖门户 apex、www、游戏子域名、`localhost`、`127.0.0.1`；上线前在阿里云“数字证书管理服务”申请覆盖这些域名的免费 DV/SAN 证书（下载 **Nginx** 格式 `.pem`/`.key`），或使用 Let's Encrypt certbot DNS-01 通配符证书并配置自动续期。
+   - system：`/opt/tractor-poker`、`/var/lib/tractor-poker/data`、配置 `/etc/tractor-poker/deploy.conf`、受限 sudoers `/etc/sudoers.d/tractor-poker-deploy`（仅允许 `ecs-user` 控制 `tractor-poker` 服务）；Node 以 `tractor` 非 root 用户运行；
+   - user：`$HOME/tractor-poker-runtime/{app,data,logs,run,tmp,conf,ssl,bin,...}`，全部普通用户所有，权限 700/600。
+5. **证书**
+   - `dep/tls-cert.sh` 为唯一证书维护工具：single 目标 `single-<host>` 独立证书；split 默认 `split-<portal-apex>` 合并 SAN 证书（门户 apex、www、游戏子域名）；`PORTAL_CERT_DIR != GAME_CERT_DIR` 时 `portal-<apex>`/`game-<game>` 分离；certbot 证书名 `tp-<lineage>`，登记 `/etc/tractor-poker/tls/lineages/<name>.conf`。
+   - 支持 Webroot HTTP-01、DNS 插件（通配符 DNS-01）与 manual hooks；部署证书原子替换目标目录并保留 `.prev`，`nginx -t`/reload 失败自动回滚；不输出私钥/不把凭据写入日志；deploy hook 安装在 `/etc/letsencrypt/renewal-hooks/deploy/tractor-poker`（支持 `TP_TLS_HOOK_DIR` 覆盖），未知 lineage 调用忽略并返回 0。
+   - 测试默认自签；production 默认严格验证，system production 默认 `letsencrypt`，user production 默认 `manual`，user 禁止 `letsencrypt`，production 自签需显式 `--allow-selfsigned`。
 
-### 8.3 Node.js 服务：systemd 示例
+### 8.3 Node.js 服务与进程模型
 
-```ini
-# /etc/systemd/system/tractor-poker.service
-[Unit]
-Description=tractor-poker Node.js game server
-After=network.target
+system 模式 systemd 单元含 `User=tractor`、`WorkingDirectory=/opt/tractor-poker`、`Environment=HOST=127.0.0.1`、`Environment=PORT=8080`、`Environment=SS_DATA=/var/lib/tractor-poker/data`、`Restart=always`、内存保护（`MemoryHigh=768M`/`MemoryMax=1024M`）与 `ProtectSystem=strict` + `ReadWritePaths` 数据目录；日志走 journald。修改单元需 `daemon-reload`，重启使用受限 sudo `systemctl restart tractor-poker`。
 
-[Service]
-Type=simple
-User=tractor
-Group=tractor
-WorkingDirectory=/opt/tractor-poker
-ExecStart=/usr/bin/node server.js
-Environment=NODE_ENV=production
-Environment=PORT=8080
-Environment=SS_DATA=/var/lib/tractor-poker/data
-Environment=SS_HEARTBEAT_MS=25000
-Environment=SS_ABSENT_GRACE_MS=8000
-Restart=always
-RestartSec=3
-NoNewPrivileges=true
-PrivateTmp=true
+user 模式不使用 systemd：`ecs-only-user-deploy.sh` 生成 `runtime-env.sh` 与 `start-node.sh`/`stop-node.sh`/`start-nginx.sh`/`stop-nginx.sh`/`reload-nginx.sh`/`start-all.sh`/`stop-all.sh`/`restart-all.sh`/`status.sh`，启动 Node 时传入 `HOST=$NODE_HOST PORT=$NODE_PORT SS_DATA=$DATA_DIR`，Nginx 使用 `-p $NGINX_PREFIX -c $NGINX_CONF` 与 runtime 内日志/临时目录；支持 `crontab @reboot` 回退且幂等去重。默认端口 `8080/8443/18080`。
 
-[Install]
-WantedBy=multi-user.target
-```
+### 8.4 Nginx 统一模板与渲染
 
-```bash
-# 首次部署示例（按实际路径与用户名调整；Ubuntu 22.04 2C2G 推荐在操作机执行
-# dep/local-user-deploy.sh，由它驱动目标机的 dep/ecs-root-setup.sh 与 dep/ecs-user-deploy.sh；
-# 支持交互输入或 --ssh-key/-i/SSH_KEY 指定 aliyunecs.pem 私钥（ssh -i）免 SSH 密码；
-# 操作机→目标机按时序上线、源码版本与权限模型详见 doc/OPERATIONS.md 第 14 章）
-sudo groupadd --system tractor || true
-sudo useradd --system --home-dir /opt/tractor-poker --no-create-home --shell /usr/sbin/nologin --gid tractor tractor || true
-sudo useradd --create-home --shell /bin/bash ecs-user || true
-sudo install -d -m 0755 -o ecs-user -g tractor /opt/tractor-poker
-sudo install -d -m 0750 -o tractor -g tractor /var/lib/tractor-poker/data
-sudo rsync -a --delete --exclude='.git' --exclude='.gitnexus' --exclude='.claude' \
-  --exclude='data' --exclude='test' --exclude='doc' ./ /opt/tractor-poker/
-sudo chown -R ecs-user:tractor /opt/tractor-poker
-sudo chmod -R u=rwX,go=rX /opt/tractor-poker
-sudo chown -R tractor:tractor /var/lib/tractor-poker/data
-sudo -u tractor test -r /opt/tractor-poker/server.js
-sudo systemctl daemon-reload
-sudo systemctl enable --now tractor-poker
-sudo systemctl status tractor-poker
-```
+- [`dep/nginx.conf.tmpl`](../dep/nginx.conf.tmpl)：唯一模板，使用 `# @@IF:SINGLE@@` / `# @@IF:SPLIT@@` / `# @@ENDIF@@` 条件块与 `@@KEY@@` 占位符；`dep/lib/nginx-render.sh` 渲染后校验无残留占位符。旧 `dep/nginx.conf` 与 `dep/nginx.single.conf` 已删除，不兼容；旧 `--domain` 与旧 `deploy.conf` 推断已移除。
+- system 由 `ecs-root-setup.sh` 写入 `/etc/nginx/nginx.conf`（备份原文件 `.bak`，`nginx -t` 失败恢复）；user 由 `ecs-only-user-deploy.sh` 写入 `$HOME/tractor-poker-runtime/conf/nginx.conf`，并保存已应用配置 hash stamp（`run/nginx.conf.applied.sha256`）；语法检查失败不更新 stamp，修复后下次部署自动 reload。
+- 模板按本机 Nginx 版本（>=1.25.1 使用 `http2 on;`，否则 `listen ... ssl http2`）选择 HTTP/2 语法，并替换 worker 用户（system）或省略（user）。
 
-- `SS_DATA` 指定到 `/var/lib/tractor-poker/data` 后，默认不会写入 Web 目录 `data/`。
-- 修改环境变量后使用 `sudo systemctl restart tractor-poker`；日志通过 `journalctl -u tractor-poker -f` 查看。
-- 可用 `curl -i http://127.0.0.1:8080/api/rooms` 验证 Node 正常监听本机。
-
-### 8.4 Nginx 配置：双域名门户 + 游戏反向代理
-
-仓库提供两份模板：
-
-- [`dep/nginx.conf`](../dep/nginx.conf)：**双域名默认模板**（门户 apex/www 欢迎页 + 游戏子域名反向代理，共享证书）。`dep/ecs-root-setup.sh` 会按 `--portal-domain`、`--game-domain` 替换占位域名、部署目录、证书目录并生成 `/etc/nginx/nginx.conf`。
-- [`dep/nginx.single.conf`](../dep/nginx.single.conf)：**旧单域名兼容模板**（`/` 为游戏、`/welcome.html` 为欢迎页、`/play/poker` 302 到 `/`），供 `--domain <域名或IP>` 或旧 `deploy.conf` 使用。
-
-双域名模板的关键结构如下（完整配置以模板为准，示例域名为 `example.com` / `poker.example.com`）：
+双域名 split 的关键渲染结构（完整以模板为准，示例 `example.com` / `poker.example.com`）：
 
 ```nginx
-map $http_upgrade $connection_upgrade {
-    default upgrade;
-    ''      close;
-}
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 
-# HTTP 80：三个主机名统一跳转 HTTPS；保留 ACME HTTP-01 校验目录
+# HTTP：ACME 校验保留，其余 301 到 https://<host><https端口后缀>$request_uri
 server {
     listen 80;
-    listen [::]:80;
     server_name example.com www.example.com poker.example.com;
     location /.well-known/acme-challenge/ { root /var/www/html; }
     location / { return 301 https://$host$request_uri; }
 }
 
-# 门户：直接返回欢迎页，仅开放欢迎入口与图标，其余默认 404
+# 门户：主域名/门户 / 内部重写返回 welcome.html；其余默认 404
 server {
     listen 443 ssl;
-    listen [::]:443 ssl;
-    http2 on;  # 旧版本可写 listen 443 ssl http2; 初始化脚本会按源码版 Nginx 改写
+    http2 on;
     server_name example.com www.example.com;
-
     ssl_certificate     /etc/nginx/ssl/example.com/fullchain.pem;
     ssl_certificate_key /etc/nginx/ssl/example.com/privkey.pem;
 
-    # 根路径内部重写到精确文件 location，避免 location = / 直接 alias 文件被 index 模块追加 index.html 导致 500
     location = / { rewrite ^ /welcome.html last; }
     location = /welcome.html { alias /opt/tractor-poker/dep/welcome.html; }
     location = /welcome { return 302 /welcome.html; }
@@ -555,21 +498,19 @@ server {
     location / { return 404; }
 }
 
-# 游戏子域名：/、/api/* 与 /api/stream 反向代理 Node；敏感路径 404
+# 游戏子域名：/ 与 API/WS 反代 Node；敏感路径 404
 server {
     listen 443 ssl;
-    listen [::]:443 ssl;
     http2 on;
     server_name poker.example.com;
-
     ssl_certificate     /etc/nginx/ssl/example.com/fullchain.pem;
     ssl_certificate_key /etc/nginx/ssl/example.com/privkey.pem;
 
     location = /welcome.html { return 404; }
     location = /welcome { return 404; }
-    location ~ ^/(data|dep|test|\.git|\.gitnexus|\.claude)(/|$) { return 404; }
+    location ~ ^/server\.js(/|$) { return 404; }
+    location ~ ^/(data|dep|test|doc|\.git|\.gitnexus|\.claude)(/|$) { return 404; }
     location ~ ^/(README|ARCHITECTURE|AGENTS|CLAUDE)\.md$ { return 404; }
-    location = /server.js { return 404; }
 
     location / {
         proxy_pass http://127.0.0.1:8080;
@@ -589,68 +530,68 @@ server {
 }
 ```
 
-配置说明：
+single 渲染关键差异（同模板条件块）：
 
-- **门户最小暴露面**：门户 server 只提供 `/`、`/welcome.html`、`/welcome`、`/play/poker`、`/img/favicon.png`，其余路径（含 `/server.js`、`/dep/*`）默认 404；欢迎页双升扑克 CTA 使用域名无关路径 `/play/poker`，由 Nginx 302 到游戏子域名，后续新增 `.slide` 卡片无需改 Nginx。
-- **游戏路由**：游戏 server 额外屏蔽 `/welcome.html`、`/welcome`、`/server.js`、数据/测试/依赖/文档与隐藏目录；正常页面、`js/health-notice.js`、`css/health-notice.css`、`/api/*` 与 WebSocket `/api/stream` 均走反向代理。
-- **共享证书目录**：双域名共用 `/etc/nginx/ssl/<门户 apex>/`；门户域名为 `www.<apex>` 时自动剥离 `www.` 得到 apex，并在 `server_name` 与自签 SAN 中同时覆盖 apex、`www.<apex>`、游戏子域名、`localhost`、`127.0.0.1`。
-- **健康忠告不进入 Nginx/Lua**：遮罩与计时属于游戏前端公共组件，Nginx 不做 HTML 注入或延迟响应；避免破坏首屏静态遮罩与 BFCache 重放逻辑。
-- **WebSocket 必需项**：`proxy_http_version 1.1`、`Upgrade`/`Connection` 透传、`proxy_read_timeout` > `SS_HEARTBEAT_MS`。缺任一可能导致握手失败或长局被断。
-- **gzip 与缓存**：Nginx 统一压缩并清空上游 `Accept-Encoding`；Node 的动态 API 响应默认 `no-store`，静态资源由 Node 给出 `no-cache` + ETag/304。模板未启用 `proxy_cache`。
-- **TLS / WSS**：客户端 `net.js` 在 `https:` 页面下自动生成 `wss://.../api/stream?...`，无需修改前端或 Node 代码。
-
-### 8.5 上线与证书步骤
-
-```bash
-# 1. 安装并检查 Nginx 配置
-sudo nginx -t
-sudo systemctl reload nginx
-
-# 2. 确认 Node 只在本机可访问，且 systemd 服务正常
-sudo systemctl status tractor-poker
-curl -i http://127.0.0.1:8080/api/rooms
-
-# 3. 确认门户 apex/www 欢迎页、入口跳转与游戏子域名（自签占位证书阶段可临时加 -k）
-curl -I http://example.com
-curl -I https://example.com/
-curl -s https://example.com/ | grep -F '主题 · topic'
-curl -I https://example.com/play/poker          # 期望 302 → https://poker.example.com/
-curl -I https://www.example.com/
-curl -s https://poker.example.com/ | grep -F 'healthGameNotice'
-curl -s https://poker.example.com/api/rooms
-curl -o /dev/null -w '%{http_code}\n' https://poker.example.com/server.js   # 期望 404
+```nginx
+# 主域名 server：/ 与 /welcome.html 欢迎页，/welcome 302，入口跳转与游戏/API 反代
+location = / { rewrite ^ /welcome.html last; }
+location = /welcome.html { alias /opt/tractor-poker/dep/welcome.html; }
+location = /welcome { return 302 /welcome.html; }
+location = /play/poker { return 302 /poker/; }
+location = /poker { return 302 /poker/; }
+# /poker/ -> proxy_pass http://127.0.0.1:8080/（挂载 Node /）
+# /api/ -> proxy_pass http://127.0.0.1:8080;（兼容 js/net.js 固定绝对 API/WS 路径）
+# 根与 <GAME_BASE_PATH> 前缀均屏蔽 server.js、data/dep/test/doc 等敏感路径及隐藏目录/说明文档；
+# 根路径其余未知路径 404，不回退到 Node 静态根，避免暴露 server.js 等源码文件。
 ```
 
-- **证书替换**：阿里云证书下载 Nginx 格式后覆盖 `/etc/nginx/ssl/<门户 apex>/fullchain.pem` 与 `privkey.pem`（权限 `0644`/`0600`），`sudo nginx -t && sudo systemctl reload nginx`；证书到期前续期并 reload。
-- **Let's Encrypt**：域名为多个主机名时优先用 DNS-01 申请覆盖 `example.com` + `*.example.com` 的通配符证书（自动续期），或为门户 apex、www、游戏子域名分别签发 SAN 证书后部署到共享目录；HTTP-01 需保留 80 端口的 `.well-known/acme-challenge/`。
-- **浏览器验证**：打开 `https://example.com/` 查看欢迎页，点击“双升扑克”确认跳到 `https://poker.example.com/`；游戏首次打开、刷新及从 BFCache 返回时应先显示全屏“健康游戏忠告”约 2 秒并阻止点击，随后进入游戏。DevTools → Network → WS 查看 `/api/stream` 为 `wss://` 且状态 101；点击顶栏“联网”开桌即可。也可用 `bash dep/ecs-user-deploy.sh --check-public` 做自动验收。
+配置要点：
+
+- **门户/主域名最小暴露面**：`/` 与 `/welcome.html` 欢迎页 200、`/welcome` 302、favicon 200（仅 split 门户显式）；split 门户其他路径默认 404；single 根仅开放欢迎/跳转、根 `/api/` 与游戏前缀，其余 404。
+- **游戏与 single 敏感路径**：屏蔽 `server.js`、`data/dep/test/doc/.git/.gitnexus/.claude`、说明文档与隐藏目录；游戏屏蔽欢迎页；页面、健康忠告资源、`/api/*` 与 `/api/stream` 正常反代。
+- **日志去查询串**：`main_no_query` 仅记录 `$uri`，不记录 `$args`，防止 `/api/stream?code=&token=` 令牌进入访问日志。
+- **WebSocket**：`proxy_http_version 1.1`、`Upgrade`/`Connection` 透传、`proxy_read_timeout 3600s` 大于默认心跳 25s；`proxy_buffering off` 保证快照/WS 及时。
+- **gzip/缓存/安全头**：Nginx 统一压缩并清空上游 `Accept-Encoding`；`server_tokens off`；`X-Content-Type-Options`/`X-Frame-Options`/`Referrer-Policy`；HSTS 默认注释，全站 HTTPS 稳定后再启用；`client_max_body_size 128k`。
+- **证书**：single 用独立证书目录；split 默认共享 SAN 证书，`PORTAL_CERT_DIR != GAME_CERT_DIR` 时门户/游戏分别使用各自证书；私钥 600/目录 700。
+- **健康忠告不进入 Nginx/Lua**：遮罩与计时属于游戏前端公共组件，Nginx 不做 HTML 注入或延迟响应。
+- **TLS/WSS**：客户端 `net.js` 在 `https:` 页面下自动生成 `wss://.../api/stream?...`，无需修改前端或 Node 代码。
+
+### 8.5 上线、证书与验收
+
+推荐在操作机执行 `dep/local-user-deploy.sh` 完成校验/上传/分派/验收（参数与矩阵见 `OPERATIONS.md` 第 14 章）；目标机脚本分别为 system 的 `ecs-root-setup.sh` + `ecs-user-deploy.sh` 与 user 的 `ecs-only-user-deploy.sh`。
+
+```bash
+# 操作机：测试单域名 IP + user 自签（默认 8080/8443/18080）
+bash dep/local-user-deploy.sh --host 203.0.113.10 \
+  --env test --priv-mode user --site-mode single --public-host 203.0.113.10
+
+# 操作机：生产 split + system + Let's Encrypt
+bash dep/local-user-deploy.sh --host <PROD_HOST> \
+  --env production --priv-mode system --site-mode split \
+  --portal-domain example.com --game-domain poker.example.com --email ops@example.com
+
+# system 证书维护（root）
+sudo bash dep/tls-cert.sh issue --conf /etc/tractor-poker/deploy.conf --email ops@example.com
+sudo bash dep/tls-cert.sh status --conf /etc/tractor-poker/deploy.conf
+sudo bash dep/tls-cert.sh renew --conf /etc/tractor-poker/deploy.conf --dry-run
+```
+
+- **system 验收**：`ecs-user-deploy.sh --check-only` / `--check-public` 或操作机 `verify_target`；system 本机直接检查 `nginx -t`、服务状态与 `curl 127.0.0.1:<node_port>/api/rooms`。
+- **user 验收**：`runtime/bin/status.sh`；`ecs-only-user-deploy.sh --check-only` / `--check-public`；操作机默认调用统一 `lib/verify.sh` 并支持高端口。
+- **验收覆盖**：HTTP→HTTPS 跳转精确校验 `Location=https://<host><HTTPS端口后缀>/`；主域名/门户 `/` 与 `/welcome.html` 200 且含欢迎页标记与 `/play/poker`；`/welcome` 302 `/welcome.html`；single 的 `/play/poker`/`/poker` 302 到 `GAME_BASE_PATH`、游戏路径 200、根 `/api/rooms` 200；split 的门户 apex/www、游戏 `/` 健康忠告标记、`/api/rooms` 与敏感路径 404、`/img/favicon.png`；HTTP/2 探测（curl 支持时）；操作机 `--verify-tls` 强制严格校验、`--insecure` 仅用于测试/自签、`--skip-verify` 跳过操作机侧全部服务版本与 HTTP/API 验收。
+- **SELinux/AppArmor**：Ubuntu 默认 AppArmor 对用户态高端口 Nginx 通常无额外限制；如启用 SELinux/自定义防火墙，需放行所选端口与用户态可写目录；user 模式不修改系统策略。
 
 ### 8.6 安全组、运维与备份建议
 
 | 项目 | 建议 |
 | --- | --- |
-| 安全组 | 入方向仅开放 80/443（及限制源 IP 的 SSH）；**禁止公网访问 8080**；出方向按需限制 |
-| 进程身份 | systemd 使用 `tractor` 非 root 用户；`SS_DATA` 只给该用户读写权限 |
-| 数据备份 | 定时备份 `/var/lib/tractor-poker/data`（可打包上传 OSS）；每局约 10KB 级，按业务量规划磁盘 |
-| 日志 | Node 日志走 `journalctl -u tractor-poker`，Nginx 访问/错误日志做 logrotate；注意 WS URL 中带 token，建议自定义 Nginx log_format **不记录 `$args`/查询串**，避免令牌进入日志 |
-| 监控 | 云监控关注 CPU、内存、带宽、磁盘；应用层可定期探测 `/api/rooms`；关注 WebSocket 连接数、事件循环延迟与房间数 |
-| 重启影响 | 活跃房间在内存中，重启会丢失房间内当前牌局；已落盘回顾仍在磁盘；发布重启前尽量选择低峰或通知房间内玩家 |
-| 安全边界 | 当前无账号系统；`/api/records` 凭房间名即可访问，房名为二字短词；不要在文件中存放敏感信息，必要时在 Nginx 对 API 增加限流/访问控制 |
-| 防火墙 | 同时检查阿里云安全组与系统 firewalld/ufw，避免系统防火墙放行 8080；Node 默认监听全部网卡，建议后续代码层绑定 `127.0.0.1` |
-
-### 8.7 容量与成本参考
-
-以下数据来自项目历史压测（SSE 时代为主，WebSocket 改造后量级相同；上线前应以实际环境压测为准）：
-
-- 单房间 4 真人 + 多看客、托管满速时，单个页面持续收到状态快照；开启 gzip 后下行带宽约降为原来的 1/6。
-- 720 条长连接时事件循环占用约为单核 30%，RSS 约 109MB；外推 2000 并发接近单核 80–90%，RSS 约 250–350MB。
-- 因此：
-  - **小规模 / 试运行**：2 vCPU / 4GB ECS 或轻量应用服务器即可，建议先用固定小带宽或按流量计费并开启压缩。
-  - **约 2000 并发的单进程目标**：建议 **4 vCPU / 8GB**，按使用流量计费（配合 gzip），100GB 级 ESSD；带宽按实时流量估算，**不开 gzip 会让流量成本与带宽需求大幅增加**。
-  - **更高并发 / 高可用**：需要先把单进程内存房间状态改造成按房名分片的 services + 共享广播，再配合 SLB 多实例；当前代码直接多开进程不会共享房间。
-- 阿里云具体机型、活动价与流量单价会变化，下单前以官网实时计费页为准；重点预算项是公网流量与公网带宽。
-
----
+| 安全组/防火墙 | system 默认仅开放 80/443 与受限 SSH；user 按所选 HTTPS 端口（默认 8080/8443）开放并限制来源；**禁止公网访问 Node 端口**（system 8080 / user 18080） |
+| 进程身份 | system systemd 使用 `tractor` 非 root 用户，数据目录仅该用户 750；`ecs-user` 仅受限 sudo 服务控制；user 模式全部普通用户进程，不使用 root/sudo |
+| 配置与模板 | `deploy.conf` 为唯一配置来源（system 额外写入 `DEPLOY_USER`、`NGINX_TEMPLATE_SHA256`）；模板/配置变化触发重配；旧 schema 自动判不匹配并重跑 root |
+| 数据备份 | system 备份 `/var/lib/tractor-poker/data`；user 备份 `$HOME/tractor-poker-runtime/data`；可打包上传 OSS；代码备份保留最近 5 份并支持 `--rollback` |
+| 日志与脱敏 | system Node 走 journald、Nginx logrotate；user 日志在 runtime/logs 需自行轮转；访问日志不记录 `$args`/查询串，避免 token 入日志；`tls-cert.sh status` 不输出私钥 |
+| 证书续期 | Let's Encrypt 由 `tls-cert.sh` 登记与 deploy hook 自动部署/reload/失败回滚 `.prev`；manual 证书替换后校验并重载；定期用 `status`/openssl 核对 SAN 与到期时间 |
+| 发布包与仓库 | 不得提交真实内网 IP、密码、私钥、DNS 凭据或玩家记录；`tractor-poker.tar.gz` 发布前从仓库重建并包含新 `dep/` |
 
 ## 9. 测试与质量保障
 
@@ -700,7 +641,7 @@ node test/online.js   # 需要 jsdom；真实 server.js + jsdom 页面，耗时�
 | 定主与评估深化 | 定主评分、优势分析、形式一/形式二锁定、机器人评分门槛、扣牌四策略、出牌六策略与记牌分析 |
 | 界面与移动端打磨 | 三栏重排、状态条缩减药丸、出牌评估三级缩减、桌面/手牌高度协同、叠放区域设置、字号三档、王牌字形对齐、图标与元信息 |
 | 最新定主机制 | 定主两阶段：定主思考期真人优先提前行动，定主中机器人优先且可改定主，在线房间设置同步 |
-| 双域名与健康忠告 | 门户 apex/www 直接展示欢迎页、`/play/poker` 跳转游戏子域名、共享 SAN/通配符证书与旧单域名兼容；游戏首屏独立健康忠告公共组件（2 秒遮挡、真实输入拦截、BFCache 重放、无持久化、不延迟 `init()`） |
+| 统一部署与健康忠告 | 正交 `DEPLOY_ENV/RUNTIME_MODE/SITE_MODE/TLS_MODE`、统一模板 `nginx.conf.tmpl`、system 分权与 user 全用户态流程、`tls-cert.sh` 证书维护；主域名 `/` 始终展示欢迎页，single `/play/poker` 跳转 `/poker/`，split 跳转游戏子域名；游戏首屏独立健康忠告公共组件（2 秒遮挡、真实输入拦截、BFCache 重放、无持久化、不延迟 `init()`） |
 
 ---
 

@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # ============================================================
-# tractor-poker 操作机侧部署脚本（在操作机执行，驱动生产/测试机上线）
-# 操作机：仅负责校验源码包、上传、发起远端 root/普通用户脚本、验收
-# 目标机：ecs-user 接收源码并部署；root 执行系统初始化与 Nginx 源码编译
+# tractor-poker 操作机侧部署驱动（在操作机执行）
+# 操作机：校验本地发布包/源码包、上传、按 env/runtime/site/tls 分派远端流程、验收
+# 目标机：
+#   RUNTIME_MODE=system：root 首次初始化/配置变更（ecs-root-setup.sh）
+#                         + 普通用户日常发布（ecs-user-deploy.sh）
+#   RUNTIME_MODE=user  ：普通用户全流程（ecs-only-user-deploy.sh），绝不触发 root/sudo
 #
 # 源码版本基线（与 source/ 中六个包一致）：
 #   nginx-1.31.11.tar.gz
@@ -13,27 +16,28 @@
 #   tractor-poker.tar.gz
 #
 # 说明：
-#   - 不要在仓库/脚本中硬编码真实内网 IP；通过 --host/--domain 传入。
-#   - 默认 SSH 用户为 ecs-user；root 初始化默认通过 ecs-user 登录后 su 提权
-#     （也可用 --root-method sudo）。远程 root SSH 直连不可用时不需要开启。
-#   - SSH 登录支持密钥：交互执行时可输入 aliyunecs.pem 路径（等同
-#     ssh -i aliyunecs.pem ecs-user@remoteip，免 SSH 密码）；非交互可用
-#     --ssh-key <路径> 或环境变量 SSH_KEY 指定。留空则回退默认密钥/密码。
-#   - 交互执行时由 ssh/su/sudo 自行提示输入密码；非交互/自动化执行可设置
-#     环境变量 REMOTE_PASS、REMOTE_ROOT_PASS（不要把密码写入脚本或命令历史）。
-#     使用密钥且无 REMOTE_ROOT_PASS 时，若目标机支持免密 sudo 会自动改用 sudo。
-#   - 可选 --force-nginx-build 透传给 root 脚本，强制重编译 Nginx。
+#   - 不要在仓库/脚本中硬编码真实内网 IP；通过 --host/--public-host/--portal-domain/--game-domain 传入。
+#   - 默认 SSH 用户为 ecs-user；system 模式 root 初始化通过 SSH 用户登录后 su/sudo 提权。
+#   - SSH 支持密钥（--ssh-key/-i/SSH_KEY），或交互输入私钥路径；非交互可用环境变量
+#     REMOTE_PASS、REMOTE_ROOT_PASS（不要写入脚本/仓库/命令历史）。
+#   - 旧 --domain 兼容分支已移除；必须显式选择 --site-mode single|split。
 # ============================================================
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+TP_LOG_NAME="local-user-deploy"
+# shellcheck source=lib/common.sh
+. "$SCRIPT_DIR/lib/common.sh"
+# shellcheck source=lib/verify.sh
+. "$SCRIPT_DIR/lib/verify.sh"
+TP_NGINX_TEMPLATE="$SCRIPT_DIR/nginx.conf.tmpl"
 
-NGINX_VERSION="1.31.11"
-OPENSSL_VERSION="4.1.1"
-PCRE2_VERSION="10.50"
-ZLIB_VERSION="1.4"
-NODE_VERSION="24.22.0"
+NGINX_VERSION="${NGINX_VERSION:-1.31.11}"
+OPENSSL_VERSION="${OPENSSL_VERSION:-4.1.1}"
+PCRE2_VERSION="${PCRE2_VERSION:-10.50}"
+ZLIB_VERSION="${ZLIB_VERSION:-1.4}"
+NODE_VERSION="${NODE_VERSION:-24.22.0}"
 SOURCE_FILES=(
     "nginx-${NGINX_VERSION}.tar.gz"
     "openssl-${OPENSSL_VERSION}.tar.gz"
@@ -42,22 +46,40 @@ SOURCE_FILES=(
     "node-v${NODE_VERSION}-linux-x64.tar.xz"
     "tractor-poker.tar.gz"
 )
+NODE_TARBALL_NAME="node-v${NODE_VERSION}-linux-x64.tar.xz"
 
 HOST="${REMOTE_HOST:-}"
 REMOTE_USER="${REMOTE_USER:-ecs-user}"
 REMOTE_HOME="${REMOTE_HOME:-}"
-DOMAIN="${DOMAIN:-}"
-PORTAL_DOMAIN="${PORTAL_DOMAIN:-}"
-GAME_DOMAIN="${GAME_DOMAIN:-}"
-SITE_MODE=""
-PORTAL_APEX=""
-EMAIL="${EMAIL:-}"
+REMOTE_SOURCE_DIR="${REMOTE_SOURCE_DIR:-}"
+REMOTE_APP_SRC_DIR="${REMOTE_APP_SRC_DIR:-}"
+REMOTE_WORK_DIR="${REMOTE_WORK_DIR:-}"
 SSH_PORT="${SSH_PORT:-22}"
 SOURCE_DIR="${SOURCE_DIR:-$(cd "$REPO_ROOT/.." && pwd)/source}"
-REMOTE_SOURCE_DIR=""
-REMOTE_APP_SRC_DIR=""
-REMOTE_WORK_DIR=""
-REMOTE_REPO_DIR="/opt/tractor-poker"
+
+DEPLOY_ENV="${DEPLOY_ENV:-production}"
+RUNTIME_MODE="${RUNTIME_MODE:-${PRIV_MODE:-system}}"
+SITE_MODE="${SITE_MODE:-}"
+TLS_MODE_IN="${TLS_MODE:-}"
+PUBLIC_HOST_IN="${PUBLIC_HOST:-}"
+PORTAL_DOMAIN_IN="${PORTAL_DOMAIN:-}"
+GAME_DOMAIN_IN="${GAME_DOMAIN:-}"
+GAME_BASE_PATH_IN="${GAME_BASE_PATH:-}"
+EMAIL="${EMAIL:-}"
+HTTP_PORT_IN="${HTTP_PORT:-}"
+HTTPS_PORT_IN="${HTTPS_PORT:-}"
+NODE_HOST_IN="${NODE_HOST:-}"
+NODE_PORT_IN="${NODE_PORT:-}"
+ALLOW_SELFSIGNED="${ALLOW_SELFSIGNED:-0}"
+
+REMOTE_REPO_DIR="${REMOTE_REPO_DIR:-/opt/tractor-poker}"
+REMOTE_DATA_DIR="${REMOTE_DATA_DIR:-/var/lib/tractor-poker/data}"
+REMOTE_SERVICE_NAME="${REMOTE_SERVICE_NAME:-tractor-poker}"
+REMOTE_BACKUP_DIR_IN="${REMOTE_BACKUP_DIR:-}"
+REMOTE_SSL_DIR_IN="${REMOTE_SSL_DIR:-}"
+REMOTE_PORTAL_CERT_DIR_IN="${REMOTE_PORTAL_CERT_DIR:-}"
+REMOTE_GAME_CERT_DIR_IN="${REMOTE_GAME_CERT_DIR:-}"
+
 if [ -n "${ROOT_METHOD:-}" ]; then
     ROOT_METHOD_EXPLICIT=1
 else
@@ -68,133 +90,199 @@ ROOT_SUDO_NOPASSWD=0
 SSH_KEY="${SSH_KEY:-}"
 REMOTE_PASS="${REMOTE_PASS:-}"
 REMOTE_ROOT_PASS="${REMOTE_ROOT_PASS:-}"
-TLS_VERIFY="${TLS_VERIFY:-0}"
+TLS_VERIFY="${TLS_VERIFY:-}"
 FORCE_NGINX_BUILD=0
+RECONFIGURE=0
 DRY_RUN=0
 SKIP_VERIFY=0
+NO_BACKUP_FLAG=0
+SKIP_RESTART_FLAG=0
+ROLLBACK_ARG=""
 ROOT_TIMEOUT="${ROOT_TIMEOUT:-5400}"
 SSH_HOST_KEY_CHECKING="${SSH_HOST_KEY_CHECKING:-accept-new}"
+OPT_REPO_DIR=0
+OPT_DATA_DIR=0
+OPT_BACKUP_DIR=0
+OPT_SSL_DIR=0
+OPT_CERT_DIR=0
+OPT_SERVICE_NAME=0
 
 TMP_DIR=""
 SSH_CONTROL_PATH=""
 ASKPASS_SCRIPT=""
 SSH_COMMON_OPTS=()
+CONFIG_LOADED=0
+ROOT_SETUP_SKIPPED=0
+EXPECTED_TEMPLATE_SHA256=""
+CONF_KEYS=(
+    DEPLOY_ENV RUNTIME_MODE SITE_MODE TLS_MODE
+    PORTAL_DOMAIN PORTAL_HOSTS GAME_DOMAIN PUBLIC_HOSTS PUBLIC_HOST
+    GAME_BASE_PATH HTTP_PORT HTTPS_PORT NODE_HOST NODE_PORT
+    APP_DIR DATA_DIR SERVICE_NAME BACKUP_DIR SSL_DIR PORTAL_CERT_DIR GAME_CERT_DIR
+    EMAIL DEPLOY_USER NGINX_TEMPLATE_SHA256
+)
 
-log()  { printf '\n[local-user-deploy] %s\n' "$*"; }
-warn() { printf '[local-user-deploy] 警告：%s\n' "$*" >&2; }
-die()  { printf '[local-user-deploy] 错误：%s\n' "$*" >&2; exit 1; }
-q()    { printf '%q' "$1"; }
+q() { printf '%q' "$1"; }
 
 usage() {
     cat <<'EOF'
 用法（在操作机执行）：
-  bash dep/local-user-deploy.sh --host <目标机地址> [选项]
+  bash dep/local-user-deploy.sh --host <目标机> --env <production|test> \
+       --priv-mode <system|user> --site-mode <single|split> --tls-mode <selfsigned|letsencrypt|manual> [选项]
 
 必选：
-  --host <IP或域名>          测试机/生产机地址（如 <TEST_HOST>、203.0.113.10）
-                             示例使用 RFC 5737 文档地址，请勿写死真实内网 IP
+  --host <IP或域名>              目标机地址（示例：<TEST_HOST>、203.0.113.10）
+  --env <production|test>        环境，默认 production
+  --priv-mode <system|user>      权限/运行形态（别名 --runtime-mode），默认 system
+  --site-mode <single|split>     站点拓扑（必须显式指定）
+  --tls-mode <selfsigned|letsencrypt|manual>
+                                 默认：test=selfsigned；production-system=letsencrypt；production-user=manual
+                                 （production 使用 selfsigned 必须显式 --allow-selfsigned；user 模式禁止 letsencrypt）
 
-域名选项（新部署推荐双域名；--domain 为旧单域名兼容）：
-  --portal-domain <域名>     门户主域名（如 example.com 或 www.example.com），根路径展示欢迎页；
-                             自动同时覆盖 apex 与 www
-  --game-domain <域名>       游戏子域名（如 poker.example.com），根路径反代 Node 游戏
-  --domain <域名或IP>        旧单域名兼容模式：根路径游戏、/welcome.html 欢迎页，默认等于 --host；
-                             测试机可直接传 IP；不能与 --portal-domain/--game-domain 同时使用
+拓扑主机：
+  --public-host <主机>           single 模式唯一公开主机（production 必须域名；test 可用 IP）
+  --portal-domain <域名>         split 门户主域名（自动包含 apex 与 www.apex）
+  --game-domain <域名>           split 游戏子域名
+  --game-base-path <路径>        single 游戏挂载，默认 /poker/
 
 常用选项：
-  --email <邮箱>             可选，传给 root 脚本用于 certbot 提示（不自动签发）
-  --user <SSH用户>           SSH 部署用户，默认 ecs-user
-  --ssh-port <端口>          SSH 端口，默认 22
-  --ssh-key <私钥路径>       SSH 私钥（如 aliyunecs.pem），等价 ssh -i，免 SSH 密码
-                             也可用 -i <私钥路径> 或环境变量 SSH_KEY；支持 ~/ 与相对路径
-  --source-dir <目录>        本地源码包目录，默认仓库上一级的 source/
-  --repo-dir <绝对路径>      目标机代码部署目录，默认 /opt/tractor-poker
-  --remote-home <目录>       目标机部署用户家目录，默认 /home/<user>
-  --remote-source-dir <目录> 目标机源码包目录，默认 <家目录>/source
-  --remote-app-src-dir <目录>目标机代码源目录，默认 <家目录>/tractor-poker-src
-  --root-method <su|sudo>    root 初始化提权方式，默认 su（ecs-user 登录后 su）；
-                             未显式指定且检测到免密 sudo 时自动改用 sudo
-  --force-nginx-build        即使目标机已是同版本 Nginx 也重新源码编译
-  --verify-tls               验收时校验证书（默认用 curl -k 兼容自签名占位证书）
-  --skip-verify              跳过操作机侧的服务/HTTP 验收
-  --dry-run                  仅检查本地源码包并打印计划，不连接目标机
-  --help, -h                 显示本帮助
+  --user <SSH用户>               SSH/发布用户，默认 ecs-user（禁止 root）
+  --ssh-port <端口>              SSH 端口，默认 22
+  --ssh-key <私钥路径>           SSH 私钥（也可 -i 或环境变量 SSH_KEY）
+  --source-dir <目录>            本地六个源码包目录，默认仓库上一级 source/
+  --remote-home <目录>           目标机部署用户家目录，默认 /home/<user>
+  --remote-source-dir <目录>     目标机源码包目录，默认 <家目录>/source
+  --remote-app-src-dir <目录>    目标机代码源目录，默认 <家目录>/tractor-poker-src
+  --repo-dir <绝对路径>          system 模式代码目录，默认 /opt/tractor-poker
+  --data-dir <绝对路径>          system 模式数据目录，默认 /var/lib/tractor-poker/data
+  --service-name <名称>          system 模式 systemd 服务名，默认 tractor-poker
+  --backup-dir <绝对路径>        system 模式备份目录（默认 <家目录>/tractor-poker-backups；user 禁止自定义）
+  --ssl-dir <绝对路径>           system 模式证书根目录（默认 /etc/nginx/ssl/<主机>；user 禁止自定义）
+  --portal-cert-dir <绝对路径>   system 模式 split 门户证书目录（默认同 --ssl-dir）
+  --game-cert-dir <绝对路径>     system 模式 split 游戏证书目录（默认同 --ssl-dir，即共享 SAN 证书）
+  --email <邮箱>                 证书联系人（供 dep/tls-cert.sh 使用）
+  --allow-selfsigned             production 调试时显式允许自签证书（正式验收禁止）
+  --http-port/--https-port <端口>
+  --node-host <主机> / --node-port <端口>
+                                 端口默认：system 80/443/8080；user 8080/8443/18080
+  --root-method <su|sudo>        system 模式 root 初始化提权方式，默认 su；
+                                 未显式指定且检测到免密 sudo 时自动改用 sudo
+  --reconfigure                 system 模式强制重跑 root 初始化（即使 deploy.conf 匹配）
+  --force-nginx-build           强制源码重新编译 Nginx
+  --rollback <远端备份包>        代码回滚（system 用 BACKUP_DIR/code-*.tar.gz；user 用运行时 backups/code-*.tar.gz）
+  --no-backup                   传给目标脚本：本次不备份当前代码
+  --skip-restart                传给目标脚本：仅同步与语法检查，不重启/不探活
+  --verify-tls                  操作机验收严格校验证书（production 默认）
+  --insecure                    操作机验收允许自签/不校验证书（test 默认；production 仅调试）
+  --skip-verify                 跳过操作机侧服务版本/HTTP 验收
+  --dry-run                     仅校验参数与本地文件、打印计划，不连接目标机
+  --help, -h                    显示本帮助
 
 环境变量：
-  REMOTE_HOST / REMOTE_USER / REMOTE_HOME / DOMAIN / PORTAL_DOMAIN / GAME_DOMAIN / EMAIL / SSH_PORT
-  SSH_KEY / SOURCE_DIR / REMOTE_PASS / REMOTE_ROOT_PASS / TLS_VERIFY / ROOT_TIMEOUT
-  SSH_HOST_KEY_CHECKING（默认 accept-new）
+  REMOTE_HOST / REMOTE_USER / REMOTE_HOME / SSH_PORT / SSH_KEY / SOURCE_DIR
+  DEPLOY_ENV / RUNTIME_MODE / PRIV_MODE / SITE_MODE / TLS_MODE / PUBLIC_HOST / PORTAL_DOMAIN / GAME_DOMAIN
+  HTTP_PORT / HTTPS_PORT / NODE_HOST / NODE_PORT / EMAIL / ALLOW_SELFSIGNED
+  REMOTE_PASS / REMOTE_ROOT_PASS / TLS_VERIFY / ROOT_TIMEOUT / SSH_HOST_KEY_CHECKING
 
 示例：
-  # 交互测试机单域名兼容（自签名证书，验收自动加 -k）
-  # 未设 REMOTE_PASS 时脚本会提示输入私钥路径；输入 aliyunecs.pem 路径即可免 SSH 密码
-  bash dep/local-user-deploy.sh --host 203.0.113.10 --domain 203.0.113.10
+  # 测试机 system + single + 自签 IP（example RFC5737）
+  bash dep/local-user-deploy.sh --host 203.0.113.10 --env test --priv-mode system \
+    --site-mode single --public-host 203.0.113.10 --tls-mode selfsigned --ssh-key /path/test.pem
 
-  # 测试机非交互使用私钥（不再需要 REMOTE_PASS；su/sudo 密码按需另设 REMOTE_ROOT_PASS）
-  bash dep/local-user-deploy.sh --host 203.0.113.10 --domain 203.0.113.10 \
-    --ssh-key /path/to/aliyunecs.pem
+  # 测试机 user + split + 自签测试域名（操作机 curl --resolve 到 --host）
+  bash dep/local-user-deploy.sh --host 203.0.113.10 --env test --priv-mode user \
+    --site-mode split --portal-domain example.test --game-domain poker.example.test \
+    --tls-mode selfsigned --ssh-key /path/test.pem
 
-  # 双域名部署：门户主域名 + 游戏子域名（推荐；示例域名为 RFC 文档占位）
-  bash dep/local-user-deploy.sh --host <TEST_HOST> \
-    --portal-domain example.com --game-domain poker.example.com \
-    --ssh-key /path/to/aliyunecs.pem
+  # 生产机 system + split + Let's Encrypt（root 仅首次/配置变更执行；后续仅普通用户发布）
+  bash dep/local-user-deploy.sh --host 203.0.113.20 --env production --priv-mode system \
+    --site-mode split --portal-domain example.com --game-domain poker.example.com \
+    --tls-mode letsencrypt --email ops@example.com --verify-tls
 
-  # 生产机（非交互密码示例；密码仅放环境变量，执行后立即 unset）
-  # export REMOTE_PASS='***' REMOTE_ROOT_PASS='***'
-  bash dep/local-user-deploy.sh --host 203.0.113.20 \
-    --portal-domain example.com --game-domain poker.example.com \
-    --verify-tls --source-dir ../source
-  unset REMOTE_PASS REMOTE_ROOT_PASS
-
-流程（操作机 => 目标机）：
-  1) 操作机校验 6 个源码包，使用 SSH 密钥（ssh -i）或密码上传到目标机 ~/source/，
-     解压业务包并覆盖当前 dep/ 脚本
-  2) 目标机 root 执行 ecs-root-setup.sh：安装 Node v24.22.0（本地 tar），
-     源码编译 Nginx 1.31.11（OpenSSL 4.1.1 / PCRE2 10.50 / zlib 1.4），
-     初始化 systemd、Nginx、证书占位、受限 sudoers、deploy.conf
-  3) 目标机 ecs-user 执行 ecs-user-deploy.sh：备份、同步、语法检查、重启、本机探活
-  4) 操作机校验目标机服务/版本，并从操作机 curl 验收 HTTPS/HTTP2/敏感路径
+  # 生产机 user + single + manual 证书（全程普通用户）
+  bash dep/local-user-deploy.sh --host 203.0.113.30 --env production --priv-mode user \
+    --site-mode single --public-host poker.example.com --tls-mode manual --verify-tls
 EOF
 }
 
 parse_args() {
     while [ $# -gt 0 ]; do
         case "$1" in
-            --host)             [ $# -ge 2 ] || die "--host 缺少参数"; HOST="$2"; shift 2 ;;
-            --host=*)           HOST="${1#*=}"; shift ;;
-            --domain)           [ $# -ge 2 ] || die "--domain 缺少参数"; DOMAIN="$2"; shift 2 ;;
-            --domain=*)         DOMAIN="${1#*=}"; shift ;;
-            --portal-domain)    [ $# -ge 2 ] || die "--portal-domain 缺少参数"; PORTAL_DOMAIN="$2"; shift 2 ;;
-            --portal-domain=*)  PORTAL_DOMAIN="${1#*=}"; shift ;;
-            --game-domain)      [ $# -ge 2 ] || die "--game-domain 缺少参数"; GAME_DOMAIN="$2"; shift 2 ;;
-            --game-domain=*)    GAME_DOMAIN="${1#*=}"; shift ;;
-            --email)            [ $# -ge 2 ] || die "--email 缺少参数"; EMAIL="$2"; shift 2 ;;
-            --email=*)          EMAIL="${1#*=}"; shift ;;
-            --user)             [ $# -ge 2 ] || die "--user 缺少参数"; REMOTE_USER="$2"; shift 2 ;;
-            --user=*)           REMOTE_USER="${1#*=}"; shift ;;
-            --ssh-port)         [ $# -ge 2 ] || die "--ssh-port 缺少参数"; SSH_PORT="$2"; shift 2 ;;
-            --ssh-port=*)       SSH_PORT="${1#*=}"; shift ;;
-            --ssh-key)          [ $# -ge 2 ] || die "--ssh-key 缺少参数"; SSH_KEY="$2"; shift 2 ;;
-            --ssh-key=*)        SSH_KEY="${1#*=}"; shift ;;
-            -i)                 [ $# -ge 2 ] || die "-i 缺少私钥路径"; SSH_KEY="$2"; shift 2 ;;
-            --source-dir)       [ $# -ge 2 ] || die "--source-dir 缺少参数"; SOURCE_DIR="$2"; shift 2 ;;
-            --source-dir=*)     SOURCE_DIR="${1#*=}"; shift ;;
-            --repo-dir)         [ $# -ge 2 ] || die "--repo-dir 缺少参数"; REMOTE_REPO_DIR="$2"; shift 2 ;;
-            --repo-dir=*)       REMOTE_REPO_DIR="${1#*=}"; shift ;;
-            --remote-home)      [ $# -ge 2 ] || die "--remote-home 缺少参数"; REMOTE_HOME="$2"; shift 2 ;;
-            --remote-home=*)    REMOTE_HOME="${1#*=}"; shift ;;
-            --remote-source-dir) [ $# -ge 2 ] || die "--remote-source-dir 缺少参数"; REMOTE_SOURCE_DIR="$2"; shift 2 ;;
-            --remote-source-dir=*) REMOTE_SOURCE_DIR="${1#*=}"; shift ;;
-            --remote-app-src-dir) [ $# -ge 2 ] || die "--remote-app-src-dir 缺少参数"; REMOTE_APP_SRC_DIR="$2"; shift 2 ;;
+            --host)                 [ $# -ge 2 ] || die "--host 缺少参数"; HOST="$2"; shift 2 ;;
+            --host=*)               HOST="${1#*=}"; shift ;;
+            --env|--deploy-env)     [ $# -ge 2 ] || die "$1 缺少参数"; DEPLOY_ENV="$2"; shift 2 ;;
+            --env=*|--deploy-env=*) DEPLOY_ENV="${1#*=}"; shift ;;
+            --priv-mode|--runtime-mode) [ $# -ge 2 ] || die "$1 缺少参数"; RUNTIME_MODE="$2"; shift 2 ;;
+            --priv-mode=*|--runtime-mode=*) RUNTIME_MODE="${1#*=}"; shift ;;
+            --site-mode)            [ $# -ge 2 ] || die "--site-mode 缺少参数"; SITE_MODE="$2"; shift 2 ;;
+            --site-mode=*)          SITE_MODE="${1#*=}"; shift ;;
+            --tls-mode)             [ $# -ge 2 ] || die "--tls-mode 缺少参数"; TLS_MODE_IN="$2"; shift 2 ;;
+            --tls-mode=*)           TLS_MODE_IN="${1#*=}"; shift ;;
+            --public-host)          [ $# -ge 2 ] || die "--public-host 缺少参数"; PUBLIC_HOST_IN="$2"; shift 2 ;;
+            --public-host=*)        PUBLIC_HOST_IN="${1#*=}"; shift ;;
+            --portal-domain)        [ $# -ge 2 ] || die "--portal-domain 缺少参数"; PORTAL_DOMAIN_IN="$2"; shift 2 ;;
+            --portal-domain=*)      PORTAL_DOMAIN_IN="${1#*=}"; shift ;;
+            --game-domain)          [ $# -ge 2 ] || die "--game-domain 缺少参数"; GAME_DOMAIN_IN="$2"; shift 2 ;;
+            --game-domain=*)        GAME_DOMAIN_IN="${1#*=}"; shift ;;
+            --game-base-path)       [ $# -ge 2 ] || die "--game-base-path 缺少参数"; GAME_BASE_PATH_IN="$2"; shift 2 ;;
+            --game-base-path=*)     GAME_BASE_PATH_IN="${1#*=}"; shift ;;
+            --allow-selfsigned)     ALLOW_SELFSIGNED=1; shift ;;
+            --email)                [ $# -ge 2 ] || die "--email 缺少参数"; EMAIL="$2"; shift 2 ;;
+            --email=*)              EMAIL="${1#*=}"; shift ;;
+            --http-port)            [ $# -ge 2 ] || die "--http-port 缺少参数"; HTTP_PORT_IN="$2"; shift 2 ;;
+            --http-port=*)          HTTP_PORT_IN="${1#*=}"; shift ;;
+            --https-port)           [ $# -ge 2 ] || die "--https-port 缺少参数"; HTTPS_PORT_IN="$2"; shift 2 ;;
+            --https-port=*)         HTTPS_PORT_IN="${1#*=}"; shift ;;
+            --node-host)            [ $# -ge 2 ] || die "--node-host 缺少参数"; NODE_HOST_IN="$2"; shift 2 ;;
+            --node-host=*)          NODE_HOST_IN="${1#*=}"; shift ;;
+            --node-port)            [ $# -ge 2 ] || die "--node-port 缺少参数"; NODE_PORT_IN="$2"; shift 2 ;;
+            --node-port=*)          NODE_PORT_IN="${1#*=}"; shift ;;
+            --user)                 [ $# -ge 2 ] || die "--user 缺少参数"; REMOTE_USER="$2"; shift 2 ;;
+            --user=*)               REMOTE_USER="${1#*=}"; shift ;;
+            --ssh-port)             [ $# -ge 2 ] || die "--ssh-port 缺少参数"; SSH_PORT="$2"; shift 2 ;;
+            --ssh-port=*)           SSH_PORT="${1#*=}"; shift ;;
+            --ssh-key)              [ $# -ge 2 ] || die "--ssh-key 缺少参数"; SSH_KEY="$2"; shift 2 ;;
+            --ssh-key=*)            SSH_KEY="${1#*=}"; shift ;;
+            -i)                     [ $# -ge 2 ] || die "-i 缺少私钥路径"; SSH_KEY="$2"; shift 2 ;;
+            --source-dir)           [ $# -ge 2 ] || die "--source-dir 缺少参数"; SOURCE_DIR="$2"; shift 2 ;;
+            --source-dir=*)         SOURCE_DIR="${1#*=}"; shift ;;
+            --remote-home)          [ $# -ge 2 ] || die "--remote-home 缺少参数"; REMOTE_HOME="$2"; shift 2 ;;
+            --remote-home=*)        REMOTE_HOME="${1#*=}"; shift ;;
+            --remote-source-dir)    [ $# -ge 2 ] || die "--remote-source-dir 缺少参数"; REMOTE_SOURCE_DIR="$2"; shift 2 ;;
+            --remote-source-dir=*)  REMOTE_SOURCE_DIR="${1#*=}"; shift ;;
+            --remote-app-src-dir)   [ $# -ge 2 ] || die "--remote-app-src-dir 缺少参数"; REMOTE_APP_SRC_DIR="$2"; shift 2 ;;
             --remote-app-src-dir=*) REMOTE_APP_SRC_DIR="${1#*=}"; shift ;;
-            --root-method)      [ $# -ge 2 ] || die "--root-method 缺少参数"; ROOT_METHOD="$2"; ROOT_METHOD_EXPLICIT=1; shift 2 ;;
-            --root-method=*)    ROOT_METHOD="${1#*=}"; ROOT_METHOD_EXPLICIT=1; shift ;;
-            --force-nginx-build) FORCE_NGINX_BUILD=1; shift ;;
-            --verify-tls)       TLS_VERIFY=1; shift ;;
-            --skip-verify)      SKIP_VERIFY=1; shift ;;
-            --dry-run)          DRY_RUN=1; shift ;;
-            --help|-h)          usage; exit 0 ;;
-            *)                  die "未知参数：$1（--help 查看用法）" ;;
+            --remote-work-dir)      [ $# -ge 2 ] || die "--remote-work-dir 缺少参数"; REMOTE_WORK_DIR="$2"; shift 2 ;;
+            --remote-work-dir=*)    REMOTE_WORK_DIR="${1#*=}"; shift ;;
+            --repo-dir)             [ $# -ge 2 ] || die "--repo-dir 缺少参数"; REMOTE_REPO_DIR="$2"; OPT_REPO_DIR=1; shift 2 ;;
+            --repo-dir=*)           REMOTE_REPO_DIR="${1#*=}"; OPT_REPO_DIR=1; shift ;;
+            --data-dir)             [ $# -ge 2 ] || die "--data-dir 缺少参数"; REMOTE_DATA_DIR="$2"; OPT_DATA_DIR=1; shift 2 ;;
+            --data-dir=*)           REMOTE_DATA_DIR="${1#*=}"; OPT_DATA_DIR=1; shift ;;
+            --service-name)         [ $# -ge 2 ] || die "--service-name 缺少参数"; REMOTE_SERVICE_NAME="$2"; OPT_SERVICE_NAME=1; shift 2 ;;
+            --service-name=*)       REMOTE_SERVICE_NAME="${1#*=}"; OPT_SERVICE_NAME=1; shift ;;
+            --backup-dir)           [ $# -ge 2 ] || die "--backup-dir 缺少参数"; REMOTE_BACKUP_DIR_IN="$2"; OPT_BACKUP_DIR=1; shift 2 ;;
+            --backup-dir=*)         REMOTE_BACKUP_DIR_IN="${1#*=}"; OPT_BACKUP_DIR=1; shift ;;
+            --ssl-dir)              [ $# -ge 2 ] || die "--ssl-dir 缺少参数"; REMOTE_SSL_DIR_IN="$2"; OPT_SSL_DIR=1; shift 2 ;;
+            --ssl-dir=*)            REMOTE_SSL_DIR_IN="${1#*=}"; OPT_SSL_DIR=1; shift ;;
+            --portal-cert-dir)      [ $# -ge 2 ] || die "--portal-cert-dir 缺少参数"; REMOTE_PORTAL_CERT_DIR_IN="$2"; OPT_CERT_DIR=1; shift 2 ;;
+            --portal-cert-dir=*)    REMOTE_PORTAL_CERT_DIR_IN="${1#*=}"; OPT_CERT_DIR=1; shift ;;
+            --game-cert-dir)        [ $# -ge 2 ] || die "--game-cert-dir 缺少参数"; REMOTE_GAME_CERT_DIR_IN="$2"; OPT_CERT_DIR=1; shift 2 ;;
+            --game-cert-dir=*)      REMOTE_GAME_CERT_DIR_IN="${1#*=}"; OPT_CERT_DIR=1; shift ;;
+            --root-method)          [ $# -ge 2 ] || die "--root-method 缺少参数"; ROOT_METHOD="$2"; ROOT_METHOD_EXPLICIT=1; shift 2 ;;
+            --root-method=*)        ROOT_METHOD="${1#*=}"; ROOT_METHOD_EXPLICIT=1; shift ;;
+            --reconfigure)          RECONFIGURE=1; shift ;;
+            --force-nginx-build)    FORCE_NGINX_BUILD=1; shift ;;
+            --rollback)             [ $# -ge 2 ] || die "--rollback 缺少参数"; ROLLBACK_ARG="$2"; shift 2 ;;
+            --rollback=*)           ROLLBACK_ARG="${1#*=}"; shift ;;
+            --no-backup)            NO_BACKUP_FLAG=1; shift ;;
+            --skip-restart)         SKIP_RESTART_FLAG=1; shift ;;
+            --verify-tls)           TLS_VERIFY=1; shift ;;
+            --insecure|--no-verify-tls) TLS_VERIFY=0; shift ;;
+            --skip-verify)          SKIP_VERIFY=1; shift ;;
+            --dry-run)              DRY_RUN=1; shift ;;
+            --domain|--domain=*)    die "旧 --domain 已移除；请使用 --site-mode single --public-host <主机>，或 split 的 --portal-domain/--game-domain" ;;
+            --help|-h)              usage; exit 0 ;;
+            *)                      die "未知参数：$1（--help 查看用法）" ;;
         esac
     done
 }
@@ -225,7 +313,7 @@ resolve_ssh_key() {
     p="${dir}/${base}"
     perm="$(stat -c '%a' "$p" 2>/dev/null || true)"
     if [[ "$perm" =~ ^[0-7]+$ ]] && (( (8#$perm & 8#077) != 0 )); then
-        die "SSH 私钥权限过于宽松（当前 ${perm}，OpenSSH 会拒绝使用）：请先执行 chmod 600 ${p} 后重试"
+        die "SSH 私钥权限过于宽松（当前 ${perm}）：请先执行 chmod 600 ${p} 后重试"
     fi
     SSH_KEY="$p"
 }
@@ -235,7 +323,7 @@ prompt_for_ssh_key() {
     [ -z "$REMOTE_PASS" ] || return 0
     [ -t 0 ] || return 0
     local input
-    printf '\n[local-user-deploy] SSH 登录方式：\n'
+    printf '\n[%s] SSH 登录方式：\n' "$TP_LOG_NAME"
     printf '  - 输入私钥路径（如 aliyunecs.pem 或 ~/aliyunecs.pem），使用 ssh -i 免 SSH 密码登录\n'
     printf '  - 直接回车：使用默认 SSH 密钥/密码登录\n'
     printf 'SSH 私钥路径（可留空）：'
@@ -249,76 +337,163 @@ prompt_for_ssh_key() {
     fi
 }
 
-validate_inputs() {
-    [ -n "$HOST" ] || die "必须指定 --host（例如 --host 203.0.113.10），不要把真实 IP 写死在脚本中"
-    case "$HOST" in
-        *[!A-Za-z0-9.:-]*) die "--host 格式非法：$HOST" ;;
+remote_path_ok() {
+    local p="$1" desc="$2"
+    [[ "$p" == /* ]] || die "${desc}必须是绝对路径：$p"
+    [[ "$p" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "${desc}只允许字母数字与 _./-：$p"
+    case "$p" in
+        *"/../"*|*"/.."|*"/./"*|*"/."|*"//"*) die "${desc}不能包含 ..、. 或重复斜杠：$p" ;;
     esac
-    [[ "$REMOTE_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || die "--user 仅允许小写字母、数字、下划线与连字符"
-    [[ "$SSH_PORT" =~ ^[0-9]+$ ]] && [ "$SSH_PORT" -ge 1 ] && [ "$SSH_PORT" -le 65535 ] || die "--ssh-port 非法：$SSH_PORT"
-    if [ -n "$PORTAL_DOMAIN" ] || [ -n "$GAME_DOMAIN" ]; then
-        [ -z "$DOMAIN" ] || die "不要同时指定 --domain 与 --portal-domain/--game-domain（--domain 为旧单域名兼容模式）"
-        [ -n "$PORTAL_DOMAIN" ] && [ -n "$GAME_DOMAIN" ] || die "双域名模式需同时指定 --portal-domain 与 --game-domain"
-        local _d
-        for _d in "$PORTAL_DOMAIN" "$GAME_DOMAIN"; do
-            case "$_d" in
-                *[!A-Za-z0-9.-]*|.*|*.) die "域名格式非法：$_d" ;;
-            esac
-            [ "${#_d}" -le 253 ] || die "域名过长：$_d"
-            if [[ "$_d" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
-                die "双域名模式需使用域名而非 IP：$_d（测试机单域名兼容请用 --domain IP）"
-            fi
-        done
-        case "$PORTAL_DOMAIN" in
-            www.*) PORTAL_APEX="${PORTAL_DOMAIN#www.}" ;;
-            *)     PORTAL_APEX="$PORTAL_DOMAIN" ;;
-        esac
-        [ -n "$PORTAL_APEX" ] || die "--portal-domain 非法：$PORTAL_DOMAIN"
-        [ "$GAME_DOMAIN" != "$PORTAL_APEX" ] || die "--game-domain 不能与门户主域名相同：$GAME_DOMAIN"
-        [ "$GAME_DOMAIN" != "www.${PORTAL_APEX}" ] || die "--game-domain 不能是门户 www 域名：$GAME_DOMAIN"
-        SITE_MODE="split"
+    [ "$p" != "/" ] || die "${desc}不能是 /"
+}
+
+compute_target_paths() {
+    local target
+    target="${PUBLIC_HOST:-$PORTAL_DOMAIN}"
+    if [ "$RUNTIME_MODE" = "system" ]; then
+        APP_DIR="$REMOTE_REPO_DIR"
+        DATA_DIR="$REMOTE_DATA_DIR"
+        SERVICE_NAME="$REMOTE_SERVICE_NAME"
+        if [ -n "$REMOTE_BACKUP_DIR_IN" ]; then BACKUP_DIR="$REMOTE_BACKUP_DIR_IN"; else BACKUP_DIR="${REMOTE_HOME}/tractor-poker-backups"; fi
+        if [ -n "$REMOTE_SSL_DIR_IN" ]; then SSL_DIR="$REMOTE_SSL_DIR_IN"; else SSL_DIR="/etc/nginx/ssl/${target}"; fi
+        PORTAL_CERT_DIR="${REMOTE_PORTAL_CERT_DIR_IN:-$SSL_DIR}"
+        GAME_CERT_DIR="${REMOTE_GAME_CERT_DIR_IN:-$SSL_DIR}"
     else
-        if [ -z "$DOMAIN" ]; then
-            DOMAIN="$HOST"
-        fi
-        case "$DOMAIN" in
-            *[!A-Za-z0-9.-]*|.*|*.) die "--domain 格式非法：$DOMAIN" ;;
-        esac
-        [ "${#DOMAIN}" -le 253 ] || die "--domain 过长：$DOMAIN"
-        SITE_MODE="single"
-        PORTAL_DOMAIN="$DOMAIN"
-        GAME_DOMAIN="$DOMAIN"
-        PORTAL_APEX="$DOMAIN"
+        RUNTIME_ROOT="${REMOTE_HOME}/tractor-poker-runtime"
+        APP_DIR="${RUNTIME_ROOT}/app"
+        DATA_DIR="${RUNTIME_ROOT}/data"
+        SERVICE_NAME="tractor-poker"
+        BACKUP_DIR="${RUNTIME_ROOT}/backups"
+        SSL_DIR="${RUNTIME_ROOT}/ssl/${target}"
+        PORTAL_CERT_DIR="$SSL_DIR"
+        GAME_CERT_DIR="$SSL_DIR"
     fi
-    if [ -n "$EMAIL" ]; then
-        [[ "$EMAIL" =~ ^[^[:space:]]+@[^[:space:]]+$ ]] || die "--email 格式非法：$EMAIL"
-    fi
-    [ "$ROOT_METHOD" = "su" ] || [ "$ROOT_METHOD" = "sudo" ] || die "--root-method 仅支持 su 或 sudo"
-    [[ "$ROOT_TIMEOUT" =~ ^[0-9]+$ ]] && [ "$ROOT_TIMEOUT" -ge 60 ] || die "ROOT_TIMEOUT 必须是 >=60 的秒数：$ROOT_TIMEOUT"
-    [ "$TLS_VERIFY" = "0" ] || [ "$TLS_VERIFY" = "1" ] || die "TLS_VERIFY 仅支持 0 或 1：$TLS_VERIFY"
+    DEPLOY_USER="$REMOTE_USER"
+}
+
+validate_inputs() {
+    [ -n "$HOST" ] || die "必须指定 --host（示例 --host 203.0.113.10），不要把真实 IP 写死在脚本中"
+    case "$HOST" in
+        -*|*[!A-Za-z0-9.:-]*) die "--host 格式非法：$HOST" ;;
+    esac
+    DEPLOY_ENV="$(printf '%s' "$DEPLOY_ENV" | tr '[:upper:]' '[:lower:]')"
+    RUNTIME_MODE="$(printf '%s' "$RUNTIME_MODE" | tr '[:upper:]' '[:lower:]')"
+    SITE_MODE="$(printf '%s' "$SITE_MODE" | tr '[:upper:]' '[:lower:]')"
+    case "$DEPLOY_ENV" in production|test) ;; *) die "--env 仅支持 production 或 test：$DEPLOY_ENV" ;; esac
+    case "$RUNTIME_MODE" in system|user) ;; *) die "--priv-mode/--runtime-mode 仅支持 system 或 user：$RUNTIME_MODE" ;; esac
+    [ -n "$SITE_MODE" ] || die "必须显式指定 --site-mode single 或 split"
+    case "$SITE_MODE" in single|split) ;; *) die "--site-mode 仅支持 single 或 split：$SITE_MODE" ;; esac
+
+    [[ "$REMOTE_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || die "--user 仅允许小写字母、数字、下划线与连字符"
+    [ "$REMOTE_USER" != "root" ] || die "部署 SSH 用户不能是 root；请使用普通用户（默认 ecs-user）"
+    [[ "$SSH_PORT" =~ ^[0-9]+$ ]] && [ "$SSH_PORT" -ge 1 ] && [ "$SSH_PORT" -le 65535 ] || die "--ssh-port 非法：$SSH_PORT"
+    [ "$ALLOW_SELFSIGNED" = "0" ] || [ "$ALLOW_SELFSIGNED" = "1" ] || die "ALLOW_SELFSIGNED 仅支持 0 或 1"
     [ -n "$REMOTE_HOME" ] || REMOTE_HOME="/home/${REMOTE_USER}"
     [ -n "$REMOTE_SOURCE_DIR" ] || REMOTE_SOURCE_DIR="${REMOTE_HOME}/source"
     [ -n "$REMOTE_APP_SRC_DIR" ] || REMOTE_APP_SRC_DIR="${REMOTE_HOME}/tractor-poker-src"
     [ -n "$REMOTE_WORK_DIR" ] || REMOTE_WORK_DIR="${REMOTE_HOME}/.local-user-deploy"
-    for p in "$REMOTE_HOME" "$REMOTE_SOURCE_DIR" "$REMOTE_APP_SRC_DIR" "$REMOTE_WORK_DIR" "$REMOTE_REPO_DIR"; do
-        [[ "$p" =~ ^/[A-Za-z0-9_./-]+$ ]] || die "远端路径必须是绝对路径且只含字母数字与 _./-：$p"
+    for p in "$REMOTE_HOME" "$REMOTE_SOURCE_DIR" "$REMOTE_APP_SRC_DIR" "$REMOTE_WORK_DIR"; do
+        remote_path_ok "$p" "远端路径"
     done
-    case "$REMOTE_REPO_DIR" in
-        /home|/home/*|/root|/root/*) die "--repo-dir 不能位于 /home 或 /root（systemd 服务启用 ProtectHome=true）" ;;
-    esac
-    if [ -n "$SSH_KEY" ]; then
-        resolve_ssh_key "$SSH_KEY"
+
+    if [ -z "$TLS_MODE_IN" ]; then
+        if [ "$DEPLOY_ENV" = "test" ]; then
+            TLS_MODE_IN="selfsigned"
+        elif [ "$RUNTIME_MODE" = "user" ]; then
+            TLS_MODE_IN="manual"
+        else
+            TLS_MODE_IN="letsencrypt"
+        fi
     fi
+    TLS_MODE="$(printf '%s' "$TLS_MODE_IN" | tr '[:upper:]' '[:lower:]')"
+
+    if [ "$SITE_MODE" = "single" ]; then
+        [ -n "$PUBLIC_HOST_IN" ] || die "single 模式必须指定 --public-host"
+        [ -z "$PORTAL_DOMAIN_IN" ] || die "single 模式不要指定 --portal-domain（请改用 --public-host）"
+        [ -z "$GAME_DOMAIN_IN" ] || die "single 模式不要指定 --game-domain（游戏由 --game-base-path 挂载）"
+        tp_validate_public_host "$PUBLIC_HOST_IN" "--public-host"
+        PUBLIC_HOST="$TP_VALIDATED_HOST"
+        PORTAL_DOMAIN="$PUBLIC_HOST"
+        PORTAL_HOSTS="$PUBLIC_HOST"
+        PUBLIC_HOSTS="$PUBLIC_HOST"
+        GAME_DOMAIN=""
+    else
+        [ -n "$PORTAL_DOMAIN_IN" ] || die "split 模式必须指定 --portal-domain"
+        [ -n "$GAME_DOMAIN_IN" ] || die "split 模式必须指定 --game-domain"
+        [ -z "$PUBLIC_HOST_IN" ] || die "split 模式不要指定 --public-host"
+        PORTAL_DOMAIN="$(printf '%s' "$PORTAL_DOMAIN_IN" | tr '[:upper:]' '[:lower:]')"
+        GAME_DOMAIN="$(printf '%s' "$GAME_DOMAIN_IN" | tr '[:upper:]' '[:lower:]')"
+        case "$PORTAL_DOMAIN" in www.*) PORTAL_DOMAIN="${PORTAL_DOMAIN#www.}" ;; esac
+        tp_is_hostname "$PORTAL_DOMAIN" || die "--portal-domain 格式非法：$PORTAL_DOMAIN"
+        tp_is_ipv4 "$PORTAL_DOMAIN" && die "--portal-domain 不能是 IP：$PORTAL_DOMAIN"
+        tp_is_hostname "$GAME_DOMAIN" || die "--game-domain 格式非法：$GAME_DOMAIN"
+        tp_is_ipv4 "$GAME_DOMAIN" && die "--game-domain 不能是 IP：$GAME_DOMAIN"
+        PORTAL_HOSTS="${PORTAL_DOMAIN} www.${PORTAL_DOMAIN}"
+        PUBLIC_HOSTS="${PORTAL_HOSTS} ${GAME_DOMAIN}"
+        PUBLIC_HOST=""
+    fi
+    GAME_BASE_PATH="${GAME_BASE_PATH_IN:-/poker/}"
+    tp_normalize_game_base_path "$GAME_BASE_PATH"
+    GAME_BASE_PATH="$TP_NORMALIZED_BASE_PATH"
+
+    if [ "$RUNTIME_MODE" = "system" ]; then
+        HTTP_PORT="${HTTP_PORT_IN:-80}"
+        HTTPS_PORT="${HTTPS_PORT_IN:-443}"
+        NODE_PORT="${NODE_PORT_IN:-8080}"
+    else
+        HTTP_PORT="${HTTP_PORT_IN:-8080}"
+        HTTPS_PORT="${HTTPS_PORT_IN:-8443}"
+        NODE_PORT="${NODE_PORT_IN:-18080}"
+        if [ "$OPT_REPO_DIR" -eq 1 ] || [ "$OPT_DATA_DIR" -eq 1 ] || [ "$OPT_BACKUP_DIR" -eq 1 ] || [ "$OPT_SSL_DIR" -eq 1 ] || [ "$OPT_CERT_DIR" -eq 1 ] || [ "$OPT_SERVICE_NAME" -eq 1 ]; then
+            die "user 模式固定使用 \$HOME/tractor-poker-runtime 与用户态进程脚本，不支持自定义 --repo-dir/--data-dir/--backup-dir/--ssl-dir/--*-cert-dir/--service-name"
+        fi
+    fi
+    NODE_HOST="${NODE_HOST_IN:-127.0.0.1}"
+
+    compute_target_paths
+
+    if [ "$RUNTIME_MODE" = "system" ]; then
+        for p in "$REMOTE_REPO_DIR" "$REMOTE_DATA_DIR" "$BACKUP_DIR" "$SSL_DIR" "$PORTAL_CERT_DIR" "$GAME_CERT_DIR"; do
+            remote_path_ok "$p" "system 远端路径"
+        done
+        case "$REMOTE_REPO_DIR" in
+            /home|/home/*|/root|/root/*) die "--repo-dir 不能位于 /home 或 /root（systemd 服务启用 ProtectHome=true）" ;;
+        esac
+        [[ "$REMOTE_SERVICE_NAME" =~ ^[A-Za-z0-9_.@-]+$ ]] || die "--service-name 非法：$REMOTE_SERVICE_NAME"
+        [ "$ROOT_METHOD" = "su" ] || [ "$ROOT_METHOD" = "sudo" ] || die "--root-method 仅支持 su 或 sudo"
+    fi
+
+    if [ "$RUNTIME_MODE" = "user" ]; then
+        for p in "$HTTP_PORT" "$HTTPS_PORT" "$NODE_PORT"; do
+            [ "$p" -ge 1024 ] || die "user 模式必须使用非特权高端口（>=1024），当前：${HTTP_PORT}/${HTTPS_PORT}/${NODE_PORT}"
+        done
+    fi
+
+    TP_ALLOW_SELFSIGNED="$ALLOW_SELFSIGNED"
+    tp_validate_profile
+
+    [ -n "${TLS_VERIFY:-}" ] || { if [ "$DEPLOY_ENV" = "production" ]; then TLS_VERIFY=1; else TLS_VERIFY=0; fi; }
+    [ "$TLS_VERIFY" = "0" ] || [ "$TLS_VERIFY" = "1" ] || die "TLS_VERIFY 仅支持 0 或 1：$TLS_VERIFY"
+    [[ "$ROOT_TIMEOUT" =~ ^[0-9]+$ ]] && [ "$ROOT_TIMEOUT" -ge 60 ] || die "ROOT_TIMEOUT 必须是 >=60 的秒数：$ROOT_TIMEOUT"
+    if [ -n "$ROLLBACK_ARG" ]; then
+        remote_path_ok "$ROLLBACK_ARG" "--rollback"
+    fi
+    if [ -n "$SSH_KEY" ]; then resolve_ssh_key "$SSH_KEY"; fi
+
     [ -d "$SOURCE_DIR" ] || die "找不到本地源码目录：$SOURCE_DIR（可通过 --source-dir 指定）"
     for f in "${SOURCE_FILES[@]}"; do
         [ -s "${SOURCE_DIR}/${f}" ] || die "缺少源码包：${SOURCE_DIR}/${f}"
     done
-    for f in ecs-root-setup.sh ecs-user-deploy.sh nginx.conf nginx.single.conf welcome.html; do
+    for f in \
+        lib/common.sh lib/nginx-render.sh lib/verify.sh \
+        nginx.conf.tmpl ecs-root-setup.sh ecs-user-deploy.sh ecs-only-user-deploy.sh \
+        local-user-deploy.sh tls-cert.sh welcome.html; do
         [ -s "${REPO_ROOT}/dep/${f}" ] || die "当前仓库缺少 DEP 文件：${REPO_ROOT}/dep/${f}"
     done
     command -v ssh >/dev/null 2>&1 || die "操作机缺少 ssh"
     command -v scp >/dev/null 2>&1 || die "操作机缺少 scp"
     command -v tar >/dev/null 2>&1 || die "操作机缺少 tar"
+    command -v sha256sum >/dev/null 2>&1 || die "操作机缺少 sha256sum"
     if [ "$SKIP_VERIFY" -eq 0 ]; then
         command -v curl >/dev/null 2>&1 || die "操作机缺少 curl（或使用 --skip-verify）"
     fi
@@ -329,13 +504,67 @@ validate_inputs() {
             warn "当前 ssh 版本较旧，REMOTE_PASS 自动应答依赖 SSH_ASKPASS_REQUIRE=force（OpenSSH 8.4+）"
         fi
     fi
-    if [ -n "$REMOTE_ROOT_PASS" ]; then
+    if [ "$RUNTIME_MODE" = "system" ] && [ -n "$REMOTE_ROOT_PASS" ]; then
         if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import pexpect' >/dev/null 2>&1; then
             if [ ! -t 0 ]; then
                 die "非交互提权需要本地 python3 与 pexpect（用于自动应答 su/sudo 密码）；或改用交互终端执行"
             fi
             warn "未检测到 python3 或 pexpect，将改用交互方式输入 root 密码（REMOTE_ROOT_PASS 被忽略）"
         fi
+    fi
+    EXPECTED_TEMPLATE_SHA256="$(sha256sum "$TP_NGINX_TEMPLATE" | awk '{print $1}')"
+    CONFIG_LOADED=1
+}
+
+print_dry_run() {
+    local ssh_mode target_desc plan_root
+    if [ -n "$SSH_KEY" ]; then
+        ssh_mode="ssh -i ${SSH_KEY}"
+    elif [ -n "$REMOTE_PASS" ]; then
+        ssh_mode="密码登录（REMOTE_PASS）"
+    else
+        ssh_mode="交互选择（可输入私钥路径；留空则默认密钥/密码）"
+    fi
+    if [ "$SITE_MODE" = "split" ]; then
+        target_desc="split：门户 ${PORTAL_HOSTS}（/ 欢迎页，/play/poker -> https://${GAME_DOMAIN}$(tp_https_port_suffix "$HTTPS_PORT")/）；游戏 ${GAME_DOMAIN}"
+    else
+        target_desc="single：${PUBLIC_HOST}（/ 欢迎页，/play/poker -> ${GAME_BASE_PATH}，游戏挂载 ${GAME_BASE_PATH}，根 /api/ 反代 Node）"
+    fi
+    if [ "$RUNTIME_MODE" = "system" ]; then
+        plan_root="system：配置/模板未变时自动跳过 root；变更时由 root 执行 ecs-root-setup.sh"
+    else
+        plan_root="user：全程普通用户，不执行任何 root/sudo 步骤"
+    fi
+    cat <<EOF
+[dry-run] 操作机仓库：${REPO_ROOT}
+[dry-run] 目标机：${REMOTE_USER}@${HOST}:${SSH_PORT}，SSH 登录：${ssh_mode}
+[dry-run] 正交配置：env=${DEPLOY_ENV} runtime=${RUNTIME_MODE} site=${SITE_MODE} tls=${TLS_MODE}
+[dry-run] 拓扑：${target_desc}
+[dry-run] 端口：HTTP=${HTTP_PORT} HTTPS=${HTTPS_PORT} Node=${NODE_HOST}:${NODE_PORT}
+[dry-run] 本地源码目录：${SOURCE_DIR}
+[dry-run] 源码版本：Nginx ${NGINX_VERSION} + OpenSSL ${OPENSSL_VERSION} + PCRE2 ${PCRE2_VERSION} + zlib ${ZLIB_VERSION}；Node v${NODE_VERSION}
+[dry-run] 目标机路径：源码包 ${REMOTE_SOURCE_DIR}；代码源 ${REMOTE_APP_SRC_DIR}；工作 ${REMOTE_WORK_DIR}
+[dry-run] 目标机部署/运行时：APP_DIR=${APP_DIR} DATA_DIR=${DATA_DIR} BACKUP_DIR=${BACKUP_DIR}
+[dry-run] 证书目录：SSL_DIR=${SSL_DIR} PORTAL_CERT_DIR=${PORTAL_CERT_DIR} GAME_CERT_DIR=${GAME_CERT_DIR}
+[dry-run] 模板 SHA-256：${EXPECTED_TEMPLATE_SHA256}
+[dry-run] root 策略：${plan_root}
+[dry-run] 操作机验收：TLS_VERIFY=${TLS_VERIFY} SKIP_VERIFY=${SKIP_VERIFY}
+[dry-run] 计划：
+  1. 操作机校验 6 个源码包，上传到目标机并校验 SHA-256
+  2. 目标机解压 tractor-poker.tar.gz，删除旧 dep/ 后覆盖当前仓库 dep/（含 lib/ 与 nginx.conf.tmpl）
+  3. ${plan_root}
+  4. 目标机普通用户执行发布脚本（system=ecs-user-deploy.sh；user=ecs-only-user-deploy.sh），备份/同步/语法/重启/探活
+  5. 操作机校验目标机服务与版本，并用 lib/verify.sh 验收 HTTPS/HTTP2/路由/敏感路径
+EOF
+    if [ "$RUNTIME_MODE" = "user" ]; then
+        cat <<EOF
+[dry-run] user 模式目标命令：
+  bash ${REMOTE_APP_SRC_DIR}/dep/ecs-only-user-deploy.sh --env ${DEPLOY_ENV} --site-mode ${SITE_MODE} ... --source ${REMOTE_APP_SRC_DIR} --source-dir ${REMOTE_SOURCE_DIR} --node-tarball ${REMOTE_SOURCE_DIR}/${NODE_TARBALL_NAME}
+EOF
+    else
+        cat <<EOF
+[dry-run] system 模式 root 提权方式：${ROOT_METHOD}；强制重编译 Nginx：${FORCE_NGINX_BUILD}；强制重跑 root：${RECONFIGURE}
+EOF
     fi
 }
 
@@ -406,36 +635,6 @@ ssh_run() {
     ssh_cmd "$1"
 }
 
-print_dry_run() {
-    local ssh_mode target_desc
-    if [ -n "$SSH_KEY" ]; then
-        ssh_mode="ssh -i ${SSH_KEY}"
-    elif [ -n "$REMOTE_PASS" ]; then
-        ssh_mode="密码登录（REMOTE_PASS）"
-    else
-        ssh_mode="交互选择（可输入私钥路径；留空则默认密钥/密码）"
-    fi
-    if [ "$SITE_MODE" = "split" ]; then
-        target_desc="双域名：门户 ${PORTAL_DOMAIN}（apex=${PORTAL_APEX} + www.${PORTAL_APEX}）→ 欢迎页；游戏 ${GAME_DOMAIN} → 游戏"
-    else
-        target_desc="单域名兼容：${DOMAIN}（/ 游戏，/welcome.html 欢迎页）"
-    fi
-    cat <<EOF
-[dry-run] 操作机仓库：${REPO_ROOT}
-[dry-run] 目标机：${REMOTE_USER}@${HOST}:${SSH_PORT}（SSH 用户），SSH 登录：${ssh_mode}，${target_desc}
-[dry-run] 本地源码目录：${SOURCE_DIR}
-[dry-run] 源码版本：Nginx ${NGINX_VERSION} + OpenSSL ${OPENSSL_VERSION} + PCRE2 ${PCRE2_VERSION} + zlib ${ZLIB_VERSION}；Node v${NODE_VERSION}
-[dry-run] 目标机路径：源码包 ${REMOTE_SOURCE_DIR}；代码源 ${REMOTE_APP_SRC_DIR}；部署 ${REMOTE_REPO_DIR}
-[dry-run] root 提权方式：${ROOT_METHOD}；强制重编译 Nginx：${FORCE_NGINX_BUILD}
-[dry-run] 计划：
-  1. 操作机校验 6 个源码包，上传到目标机并校验 SHA-256
-  2. 目标机解压 tractor-poker.tar.gz，覆盖当前仓库 dep/ 脚本与模板
-  3. 目标机 root 执行 ecs-root-setup.sh（Node tar 安装、源码编译 Nginx、systemd/Nginx/sudoers/deploy.conf）
-  4. 目标机 ecs-user 执行 ecs-user-deploy.sh（备份、rsync、语法检查、重启、本机探活）
-  5. 操作机校验服务与源码版本，并从操作机验收 HTTP/HTTPS/敏感路径
-EOF
-}
-
 upload_and_prepare() {
     log "== 1/5 操作机：上传源码包与部署脚本到 ${REMOTE_USER}@${HOST} =="
     ssh_run "set -e; mkdir -p $(q "$REMOTE_SOURCE_DIR") $(q "$REMOTE_APP_SRC_DIR") $(q "$REMOTE_WORK_DIR"); chmod 700 $(q "$REMOTE_WORK_DIR")" \
@@ -449,12 +648,12 @@ upload_and_prepare() {
             || die "目标机计算 SHA-256 失败：${f}"
         [ "$local_sum" = "$remote_sum" ] || die "目标机校验和不一致：${f}"
     done
-    log "目标机解压业务源码包并覆盖当前仓库 dep/ 脚本（确保使用更新后的 ecs-root-setup.sh / ecs-user-deploy.sh / nginx.conf / nginx.single.conf）"
+    log "目标机解压业务源码包，并覆盖当前仓库 dep/（含统一模板与 lib）"
     ssh_run "set -e; rm -rf $(q "$REMOTE_APP_SRC_DIR"); mkdir -p $(q "$REMOTE_APP_SRC_DIR"); tar -xzf $(q "${REMOTE_SOURCE_DIR}/tractor-poker.tar.gz") --strip-components=1 -C $(q "$REMOTE_APP_SRC_DIR"); test -s $(q "${REMOTE_APP_SRC_DIR}/server.js"); test -s $(q "${REMOTE_APP_SRC_DIR}/index.html")" \
         || die "目标机解压 tractor-poker.tar.gz 失败"
     tar -C "$REPO_ROOT" -czf "${TMP_DIR}/dep-overlay.tar.gz" dep
     scp_put "${TMP_DIR}/dep-overlay.tar.gz" "${REMOTE_WORK_DIR}/dep-overlay.tar.gz" || die "上传 dep 覆盖包失败"
-    ssh_run "set -e; tar -xzf $(q "${REMOTE_WORK_DIR}/dep-overlay.tar.gz") -C $(q "$REMOTE_APP_SRC_DIR"); chmod 755 $(q "${REMOTE_APP_SRC_DIR}/dep/ecs-root-setup.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/ecs-user-deploy.sh"); chmod 644 $(q "${REMOTE_APP_SRC_DIR}/dep/nginx.conf") $(q "${REMOTE_APP_SRC_DIR}/dep/nginx.single.conf") $(q "${REMOTE_APP_SRC_DIR}/dep/welcome.html")" \
+    ssh_run "set -e; rm -rf $(q "${REMOTE_APP_SRC_DIR}/dep"); tar -xzf $(q "${REMOTE_WORK_DIR}/dep-overlay.tar.gz") -C $(q "$REMOTE_APP_SRC_DIR"); chmod 755 $(q "${REMOTE_APP_SRC_DIR}/dep/ecs-root-setup.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/ecs-user-deploy.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/ecs-only-user-deploy.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/local-user-deploy.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/tls-cert.sh"); chmod 644 $(q "${REMOTE_APP_SRC_DIR}/dep/nginx.conf.tmpl") $(q "${REMOTE_APP_SRC_DIR}/dep/welcome.html"); chmod 644 $(q "${REMOTE_APP_SRC_DIR}/dep/lib/common.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/lib/nginx-render.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/lib/verify.sh")" \
         || die "目标机覆盖 dep/ 脚本失败"
 }
 
@@ -463,6 +662,7 @@ write_root_wrapper() {
     scp_put "$body_local" "${REMOTE_WORK_DIR}/${name}.body.sh" || die "上传 root 作业脚本失败：${name}"
     cat > "${TMP_DIR}/${name}.wrap.sh" <<EOF
 #!/usr/bin/env bash
+umask 022
 exec > $(q "${REMOTE_WORK_DIR}/${name}.log") 2>&1
 set +e
 bash $(q "${REMOTE_WORK_DIR}/${name}.body.sh")
@@ -480,8 +680,6 @@ start_root_job() {
     local name="$1"
     local wrap_q inner root_line
     wrap_q="$(q "${REMOTE_WORK_DIR}/${name}.wrap.sh")"
-    # 后台执行 root 作业，避免长编译占用交互 SSH；用拆分字符串避免命令回显误匹配标记。
-    # sleep 2 给 nohup 子进程留出脱离终端/ControlMaster 会话的时间，避免刚启动即被 SIGHUP 回收。
     inner="nohup bash ${wrap_q} >/dev/null 2>&1 < /dev/null & sleep 2; printf '\\n%s\\n' 'ROOT''JOB_STARTED'"
     if [ "$ROOT_METHOD" = "su" ]; then
         root_line="su -c $(q "$inner")"
@@ -617,206 +815,208 @@ maybe_detect_passwordless_sudo() {
     fi
 }
 
-run_root_setup() {
-    log "== 2/5 目标机（root）：系统初始化与 Nginx 源码编译 =="
-    local body="${TMP_DIR}/root-setup.body.sh"
+expected_conf_field() {
+    case "$1" in
+        DEPLOY_ENV) printf '%s' "$DEPLOY_ENV" ;;
+        RUNTIME_MODE) printf '%s' "$RUNTIME_MODE" ;;
+        SITE_MODE) printf '%s' "$SITE_MODE" ;;
+        TLS_MODE) printf '%s' "$TLS_MODE" ;;
+        PORTAL_DOMAIN) printf '%s' "$PORTAL_DOMAIN" ;;
+        PORTAL_HOSTS) printf '%s' "$PORTAL_HOSTS" ;;
+        GAME_DOMAIN) printf '%s' "$GAME_DOMAIN" ;;
+        PUBLIC_HOSTS) printf '%s' "$PUBLIC_HOSTS" ;;
+        PUBLIC_HOST) printf '%s' "$PUBLIC_HOST" ;;
+        GAME_BASE_PATH) printf '%s' "$GAME_BASE_PATH" ;;
+        HTTP_PORT) printf '%s' "$HTTP_PORT" ;;
+        HTTPS_PORT) printf '%s' "$HTTPS_PORT" ;;
+        NODE_HOST) printf '%s' "$NODE_HOST" ;;
+        NODE_PORT) printf '%s' "$NODE_PORT" ;;
+        APP_DIR) printf '%s' "$APP_DIR" ;;
+        DATA_DIR) printf '%s' "$DATA_DIR" ;;
+        SERVICE_NAME) printf '%s' "$SERVICE_NAME" ;;
+        BACKUP_DIR) printf '%s' "$BACKUP_DIR" ;;
+        SSL_DIR) printf '%s' "$SSL_DIR" ;;
+        PORTAL_CERT_DIR) printf '%s' "$PORTAL_CERT_DIR" ;;
+        GAME_CERT_DIR) printf '%s' "$GAME_CERT_DIR" ;;
+        EMAIL) printf '%s' "$EMAIL" ;;
+        DEPLOY_USER) printf '%s' "$REMOTE_USER" ;;
+        NGINX_TEMPLATE_SHA256) printf '%s' "$EXPECTED_TEMPLATE_SHA256" ;;
+        *) return 1 ;;
+    esac
+}
+
+conf_text_field() {
+    local text="$1" key="$2"
+    printf '%s\n' "$text" | sed -n "s/^${key}='\\(.*\\)'\$/\\1/p" | head -n 1
+}
+
+system_conf_matches() {
+    local text="$1" key expected got
+    [ -n "$text" ] || return 1
+    for key in "${CONF_KEYS[@]}"; do
+        expected="$(expected_conf_field "$key")"
+        got="$(conf_text_field "$text" "$key")"
+        if [ "$got" != "$expected" ]; then
+            log "远程 deploy.conf 字段不匹配：${key}（期望 ${expected:-<空>}，实际 ${got:-<空>}）"
+            return 1
+        fi
+    done
+    return 0
+}
+
+write_root_body() {
+    local body="$1" node_tar="${REMOTE_SOURCE_DIR}/${NODE_TARBALL_NAME}"
     {
         printf '#!/usr/bin/env bash\nset -euo pipefail\n'
-        printf 'bash %q' "${REMOTE_APP_SRC_DIR}/dep/ecs-root-setup.sh"
+        printf 'bash %q --env %q --site-mode %q' \
+            "${REMOTE_APP_SRC_DIR}/dep/ecs-root-setup.sh" "$DEPLOY_ENV" "$SITE_MODE"
         if [ "$SITE_MODE" = "split" ]; then
             printf ' --portal-domain %q --game-domain %q' "$PORTAL_DOMAIN" "$GAME_DOMAIN"
         else
-            printf ' --domain %q' "$DOMAIN"
+            printf ' --public-host %q' "$PUBLIC_HOST"
         fi
-        printf ' --deploy-user %q --repo-dir %q --source-dir %q --node-tarball %q' \
-            "$REMOTE_USER" "$REMOTE_REPO_DIR" \
-            "$REMOTE_SOURCE_DIR" \
-            "${REMOTE_SOURCE_DIR}/node-v${NODE_VERSION}-linux-x64.tar.xz"
-        if [ -n "$EMAIL" ]; then
-            printf ' --email %q' "$EMAIL"
-        fi
-        if [ "$FORCE_NGINX_BUILD" -eq 1 ]; then
-            printf ' --force-nginx-build'
-        fi
+        printf ' --tls-mode %q --game-base-path %q --http-port %q --https-port %q --node-host %q --node-port %q' \
+            "$TLS_MODE" "$GAME_BASE_PATH" "$HTTP_PORT" "$HTTPS_PORT" "$NODE_HOST" "$NODE_PORT"
+        printf ' --deploy-user %q --repo-dir %q --data-dir %q --service-name %q --backup-dir %q' \
+            "$REMOTE_USER" "$REMOTE_REPO_DIR" "$REMOTE_DATA_DIR" "$REMOTE_SERVICE_NAME" "$BACKUP_DIR"
+        printf ' --ssl-dir %q --portal-cert-dir %q --game-cert-dir %q' \
+            "$SSL_DIR" "$PORTAL_CERT_DIR" "$GAME_CERT_DIR"
+        printf ' --source-dir %q --node-tarball %q' "$REMOTE_SOURCE_DIR" "$node_tar"
+        if [ -n "$EMAIL" ]; then printf ' --email %q' "$EMAIL"; fi
+        if [ "$ALLOW_SELFSIGNED" -eq 1 ]; then printf ' --allow-selfsigned'; fi
+        if [ "$FORCE_NGINX_BUILD" -eq 1 ]; then printf ' --force-nginx-build'; fi
         printf '\n'
     } > "$body"
+}
+
+run_root_setup() {
+    log "== 2/5 目标机（root）：系统初始化与 Nginx 源码编译 =="
+    local body="${TMP_DIR}/root-setup.body.sh"
+    write_root_body "$body"
     write_root_wrapper "root-setup" "$body"
     start_root_job "root-setup"
     wait_root_job "root-setup" "$ROOT_TIMEOUT"
 }
 
-run_user_deploy() {
-    log "== 3/5 目标机（${REMOTE_USER}）：同步代码、备份、重启与探活 =="
-    ssh_run "set -e; cd $(q "$REMOTE_APP_SRC_DIR"); bash dep/ecs-user-deploy.sh --source $(q "$REMOTE_APP_SRC_DIR")" \
-        || die "目标机 ecs-user-deploy.sh 执行失败"
+run_user_deploy_system() {
+    log "== 3/5 目标机（${REMOTE_USER}）：同步代码、备份、重启与探活（system） =="
+    local remote_cmd
+    remote_cmd="set -e; cd $(q "$REMOTE_APP_SRC_DIR"); bash dep/ecs-user-deploy.sh --source $(q "$REMOTE_APP_SRC_DIR")"
+    if [ -n "$ROLLBACK_ARG" ]; then remote_cmd+=" --rollback $(q "$ROLLBACK_ARG")"; fi
+    if [ "$NO_BACKUP_FLAG" -eq 1 ]; then remote_cmd+=" --no-backup"; fi
+    if [ "$SKIP_RESTART_FLAG" -eq 1 ]; then remote_cmd+=" --skip-restart"; fi
+    ssh_run "$remote_cmd" || die "目标机 ecs-user-deploy.sh 执行失败"
+}
+
+run_user_deploy_user() {
+    log "== 3/5 目标机（${REMOTE_USER}）：用户态初始化/部署（全程无 root/sudo） =="
+    local remote_cmd node_tar="${REMOTE_SOURCE_DIR}/${NODE_TARBALL_NAME}"
+    remote_cmd="set -e; cd $(q "$REMOTE_APP_SRC_DIR"); bash dep/ecs-only-user-deploy.sh --env $(q "$DEPLOY_ENV") --site-mode $(q "$SITE_MODE")"
+    if [ "$SITE_MODE" = "split" ]; then
+        remote_cmd+=" --portal-domain $(q "$PORTAL_DOMAIN") --game-domain $(q "$GAME_DOMAIN")"
+    else
+        remote_cmd+=" --public-host $(q "$PUBLIC_HOST")"
+    fi
+    remote_cmd+=" --tls-mode $(q "$TLS_MODE") --game-base-path $(q "$GAME_BASE_PATH") --http-port $(q "$HTTP_PORT") --https-port $(q "$HTTPS_PORT") --node-host $(q "$NODE_HOST") --node-port $(q "$NODE_PORT")"
+    remote_cmd+=" --source $(q "$REMOTE_APP_SRC_DIR") --source-dir $(q "$REMOTE_SOURCE_DIR") --node-tarball $(q "$node_tar")"
+    if [ -n "$EMAIL" ]; then remote_cmd+=" --email $(q "$EMAIL")"; fi
+    if [ "$ALLOW_SELFSIGNED" -eq 1 ]; then remote_cmd+=" --allow-selfsigned"; fi
+    if [ "$FORCE_NGINX_BUILD" -eq 1 ]; then remote_cmd+=" --force-nginx-build"; fi
+    if [ -n "$ROLLBACK_ARG" ]; then remote_cmd+=" --rollback $(q "$ROLLBACK_ARG")"; fi
+    if [ "$NO_BACKUP_FLAG" -eq 1 ]; then remote_cmd+=" --no-backup"; fi
+    if [ "$SKIP_RESTART_FLAG" -eq 1 ]; then remote_cmd+=" --skip-restart"; fi
+    ssh_run "$remote_cmd" || die "目标机 ecs-only-user-deploy.sh 执行失败（用户态全程不使用 root/sudo）"
 }
 
 verify_target() {
-    log "== 4/5 操作机：校验目标机服务与源码版本 =="
-    local nginx_v node_v
-    nginx_v="$(ssh_run "/usr/sbin/nginx -V 2>&1 | head -n 4")" || die "读取目标机 Nginx 版本失败"
-    printf '%s\n' "$nginx_v"
-    [[ "$nginx_v" == *"nginx/${NGINX_VERSION}"* ]] || die "目标机 Nginx 不是源码包版本 ${NGINX_VERSION}"
-    [[ "$nginx_v" == *"built with OpenSSL ${OPENSSL_VERSION}"* ]] || die "目标机 Nginx 未静态编入 OpenSSL ${OPENSSL_VERSION}"
-    node_v="$(ssh_run "node -v" | tr -d '[:space:]')" || die "读取目标机 Node 版本失败"
-    [ "$node_v" = "v${NODE_VERSION}" ] || die "目标机 Node 版本为 ${node_v}，期望 v${NODE_VERSION}（由 node-v${NODE_VERSION}-linux-x64.tar.xz 安装）"
-    ssh_run 'set -e; for u in nginx tractor-poker; do a=$(systemctl is-active "$u"); echo "$u active=$a"; [ "$a" = active ]; e=$(systemctl is-enabled "$u"); echo "$u enabled=$e"; [ "$e" = enabled ]; done' \
-        || die "目标机 nginx/tractor-poker 服务未处于 active/enabled"
-    ssh_run "sudo -n /usr/bin/systemctl is-active tractor-poker >/dev/null" \
-        || die "目标机受限 sudo（ecs-user 控制 tractor-poker）校验失败"
-    log "目标机版本与服务校验通过：Nginx ${NGINX_VERSION}/OpenSSL ${OPENSSL_VERSION}，Node ${node_v}"
-
     if [ "$SKIP_VERIFY" -eq 1 ]; then
-        log "已指定 --skip-verify，跳过操作机侧 HTTP 验收"
+        log "== 4/5 操作机：已指定 --skip-verify，跳过服务版本与 HTTP 验收 =="
         return 0
     fi
-    log "== 5/5 操作机：验收 HTTPS/HTTP2/敏感路径 =="
-    local curl_common=() verify_hosts=() rh http_code https_code welcome_code rooms code h2 body
-    local curl_version
-    if [ "$TLS_VERIFY" -eq 0 ]; then
-        curl_common+=(-k)
-        warn "当前为自签名/未强制校验证书模式（curl -k）；正式证书就绪后可加 --verify-tls"
-    fi
-    if [ "$SITE_MODE" = "split" ]; then
-        verify_hosts=("$PORTAL_APEX" "www.${PORTAL_APEX}" "$GAME_DOMAIN")
+    log "== 4/5 操作机：校验目标机服务与版本（${RUNTIME_MODE}/${SITE_MODE}） =="
+    local nginx_v node_v systemctl_path
+    if [ "$RUNTIME_MODE" = "system" ]; then
+        nginx_v="$(ssh_run "/usr/sbin/nginx -V 2>&1 | head -n 4")" || die "读取目标机 Nginx 版本失败"
+        printf '%s\n' "$nginx_v"
+        [[ "$nginx_v" == *"nginx/${NGINX_VERSION}"* ]] || die "目标机 Nginx 不是源码包版本 ${NGINX_VERSION}"
+        [[ "$nginx_v" == *"built with OpenSSL ${OPENSSL_VERSION}"* ]] || die "目标机 Nginx 未静态编入 OpenSSL ${OPENSSL_VERSION}"
+        node_v="$(ssh_run "node -v" | tr -d '[:space:]')" || die "读取目标机 Node 版本失败"
+        [ "$node_v" = "v${NODE_VERSION}" ] || die "目标机 Node 版本为 ${node_v}，期望 v${NODE_VERSION}（由 ${NODE_TARBALL_NAME} 安装）"
+        systemctl_path="$(ssh_run "command -v systemctl" | tr -d '[:space:]')" || die "读取 systemctl 路径失败"
+        ssh_run "set -e; for u in nginx $(q "$SERVICE_NAME"); do a=\$(systemctl is-active \"\$u\"); echo \"\$u active=\$a\"; [ \"\$a\" = active ]; e=\$(systemctl is-enabled \"\$u\"); echo \"\$u enabled=\$e\"; [ \"\$e\" = enabled ]; done" \
+            || die "目标机 nginx/${SERVICE_NAME} 服务未处于 active/enabled"
+        ssh_run "sudo -n $(q "$systemctl_path") is-active $(q "$SERVICE_NAME") >/dev/null" \
+            || die "目标机受限 sudo（${REMOTE_USER} 控制 ${SERVICE_NAME}）校验失败"
+        log "目标机版本与服务校验通过：Nginx ${NGINX_VERSION}/OpenSSL ${OPENSSL_VERSION}，Node ${node_v}"
     else
-        verify_hosts=("$DOMAIN")
-    fi
-    for rh in "${verify_hosts[@]}"; do
-        if [ "$rh" != "$HOST" ]; then
-            curl_common+=(--resolve "${rh}:80:${HOST}" --resolve "${rh}:443:${HOST}")
-        fi
-    done
-    for rh in "${verify_hosts[@]}"; do
-        http_code="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "${curl_common[@]}" "http://${rh}/")" \
-            || die "操作机访问 http://${rh}/ 失败"
-        case "$http_code" in
-            301|302|307|308) log "HTTP 80 -> HTTPS 跳转正常（${rh}: ${http_code}）" ;;
-            *) die "HTTP 80 期望 ${rh} 跳转到 HTTPS，实际返回 ${http_code}" ;;
-        esac
-    done
-
-    if [ "$SITE_MODE" = "split" ]; then
-        local portal_host play_meta play_code play_target
-        for portal_host in "$PORTAL_APEX" "www.${PORTAL_APEX}"; do
-            https_code="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "${curl_common[@]}" "https://${portal_host}/")" \
-                || die "操作机访问 https://${portal_host}/ 失败"
-            [ "$https_code" = "200" ] || die "门户 https://${portal_host}/ 期望 200，实际 ${https_code}"
-            body="$(curl -fsS --max-time 15 "${curl_common[@]}" "https://${portal_host}/")" \
-                || die "读取门户首页失败：https://${portal_host}/"
-            [[ "$body" == *"主题 · topic"* ]] || die "门户首页内容异常：未看到欢迎页标记（${portal_host}）"
-            welcome_code="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "${curl_common[@]}" "https://${portal_host}/welcome.html")" \
-                || die "操作机访问 https://${portal_host}/welcome.html 失败"
-            [ "$welcome_code" = "200" ] || die "门户 /welcome.html 期望 200，实际 ${welcome_code}"
-        done
-        https_code="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "${curl_common[@]}" "https://${PORTAL_APEX}/img/favicon.png")" \
-            || die "操作机访问门户 /img/favicon.png 失败"
-        [ "$https_code" = "200" ] || die "门户 /img/favicon.png 期望 200，实际 ${https_code}"
-        play_meta="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code} %{redirect_url}' "${curl_common[@]}" "https://${PORTAL_APEX}/play/poker")" \
-            || die "操作机访问门户 /play/poker 失败"
-        play_code="${play_meta%% *}"
-        play_target="${play_meta#* }"
-        [ "$play_code" = "302" ] && [ "$play_target" = "https://${GAME_DOMAIN}/" ] \
-            || die "门户 /play/poker 期望 302 https://${GAME_DOMAIN}/，实际 ${play_meta}"
-        log "门户欢迎页入口正常：apex/www 均 200，/play/poker -> https://${GAME_DOMAIN}/"
-
-        for p in /server.js /dep/welcome.html /README.md /test/server.js /.git/config /data/ /api/rooms; do
-            code="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "${curl_common[@]}" "https://${PORTAL_APEX}${p}")" \
-                || die "访问门户路径 ${p} 失败"
-            echo "  门户 ${p} -> ${code}"
-            [ "$code" = "404" ] || die "门户 ${p} 期望 404，实际 ${code}（门户不应暴露源码/API）"
-        done
-
-        https_code="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "${curl_common[@]}" "https://${GAME_DOMAIN}/")" \
-            || die "操作机访问 https://${GAME_DOMAIN}/ 失败"
-        [ "$https_code" = "200" ] || die "游戏 https://${GAME_DOMAIN}/ 期望 200，实际 ${https_code}"
-        body="$(curl -fsS --max-time 15 "${curl_common[@]}" "https://${GAME_DOMAIN}/")" \
-            || die "读取游戏首页失败：https://${GAME_DOMAIN}/"
-        [[ "$body" == *'id="healthGameNotice"'* && "$body" == *"健康游戏忠告"* ]] \
-            || die "游戏首页缺少首屏健康游戏忠告遮罩标记"
-        rooms="$(curl -sS --max-time 15 "${curl_common[@]}" "https://${GAME_DOMAIN}/api/rooms")" \
-            || die "操作机访问游戏 /api/rooms 失败"
-        [[ "$rooms" == *'"rooms"'* ]] || die "游戏 /api/rooms 返回内容异常：${rooms}"
-        for p in /server.js /welcome.html /welcome /dep/welcome.html /README.md /test/server.js /.git/config /data/; do
-            code="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "${curl_common[@]}" "https://${GAME_DOMAIN}${p}")" \
-                || die "访问游戏敏感路径 ${p} 失败"
-            echo "  游戏 ${p} -> ${code}"
-            [ "$code" = "404" ] || die "游戏敏感路径 ${p} 期望 404，实际 ${code}"
-        done
-        curl_version="$(curl -V 2>/dev/null || true)"
-        if [[ "$curl_version" == *HTTP2* ]]; then
-            local h2_host
-            for h2_host in "$PORTAL_APEX" "$GAME_DOMAIN"; do
-                h2="$(curl -sS --max-time 15 --http2 -o /dev/null -w '%{http_version}' "${curl_common[@]}" "https://${h2_host}/")" \
-                    || die "HTTP/2 验收失败：${h2_host}"
-                echo "  ${h2_host} HTTPS HTTP version -> ${h2}"
-                [ "$h2" = "2" ] || die "期望 ${h2_host} 使用 HTTP/2，实际 HTTP/${h2}"
-            done
-        fi
-        log "操作机侧验收通过（双域名）：门户 apex/www 欢迎页 200，游戏 / 与 /api/rooms 正常，健康忠告标记存在，敏感路径全部 404"
-        return 0
+        local runtime_root="${REMOTE_HOME}/tractor-poker-runtime" status_out
+        status_out="$(ssh_run "bash $(q "${runtime_root}/bin/status.sh")")" || die "目标机用户态进程状态异常：${status_out:-无输出}"
+        printf '%s\n' "$status_out"
+        node_v="$(ssh_run "$(q "${runtime_root}/node/bin/node") -v" | tr -d '[:space:]')" || die "读取目标机用户态 Node 版本失败"
+        [ "$node_v" = "v${NODE_VERSION}" ] || die "目标机用户态 Node 版本为 ${node_v}，期望 v${NODE_VERSION}"
+        ssh_run "test -x $(q "${runtime_root}/nginx/sbin/nginx")" || die "目标机缺少用户态 Nginx：${runtime_root}/nginx/sbin/nginx"
+        nginx_v="$(ssh_run "$(q "${runtime_root}/nginx/sbin/nginx") -V 2>&1 | head -n 4")" || die "读取目标机用户态 Nginx 版本失败"
+        printf '%s\n' "$nginx_v"
+        [[ "$nginx_v" == *"nginx/${NGINX_VERSION}"* ]] || die "目标机用户态 Nginx 不是源码包版本 ${NGINX_VERSION}"
+        [[ "$nginx_v" == *"built with OpenSSL ${OPENSSL_VERSION}"* ]] || die "目标机用户态 Nginx 未静态编入 OpenSSL ${OPENSSL_VERSION}"
+        log "目标机用户态版本/进程校验通过：Nginx ${NGINX_VERSION}/OpenSSL ${OPENSSL_VERSION}，Node ${node_v}"
     fi
 
-    http_code="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "${curl_common[@]}" "https://${DOMAIN}/")" \
-        || die "操作机访问 https://${DOMAIN}/ 失败"
-    [ "$http_code" = "200" ] || die "HTTPS 根路径期望 200，实际 ${http_code}"
-    body="$(curl -fsS --max-time 15 "${curl_common[@]}" "https://${DOMAIN}/")" \
-        || die "读取游戏首页失败：https://${DOMAIN}/"
-    [[ "$body" == *'id="healthGameNotice"'* && "$body" == *"健康游戏忠告"* ]] \
-        || die "游戏首页缺少首屏健康游戏忠告遮罩标记"
-    welcome_code="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "${curl_common[@]}" "https://${DOMAIN}/welcome.html")" \
-        || die "操作机访问 /welcome.html 失败"
-    [ "$welcome_code" = "200" ] || die "/welcome.html 期望 200，实际 ${welcome_code}"
-    rooms="$(curl -sS --max-time 15 "${curl_common[@]}" "https://${DOMAIN}/api/rooms")" \
-        || die "操作机访问 /api/rooms 失败"
-    [[ "$rooms" == *'"rooms"'* ]] || die "/api/rooms 返回内容异常：${rooms}"
-    for p in /server.js /dep/welcome.html /README.md /test/server.js /.git/config /data/; do
-        code="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "${curl_common[@]}" "https://${DOMAIN}${p}")" \
-            || die "访问敏感路径 ${p} 失败"
-        echo "  ${p} -> ${code}"
-        [ "$code" = "404" ] || die "敏感路径 ${p} 期望 404，实际 ${code}"
-    done
-    curl_version="$(curl -V 2>/dev/null || true)"
-    if [[ "$curl_version" == *HTTP2* ]]; then
-        h2="$(curl -sS --max-time 15 --http2 -o /dev/null -w '%{http_version}' "${curl_common[@]}" "https://${DOMAIN}/")" \
-            || die "HTTP/2 验收失败"
-        echo "  HTTPS HTTP version -> ${h2}"
-        [ "$h2" = "2" ] || die "期望 HTTP/2，实际 HTTP/${h2}"
+    log "== 5/5 操作机：验收 HTTP/HTTPS/HTTP2/路由/敏感路径 =="
+    if [ "$RUNTIME_MODE" = "user" ]; then
+        conffile="${REMOTE_HOME}/tractor-poker-runtime/conf/deploy.conf"
+        local remote_conf
+        remote_conf="$(ssh_run "cat $(q "$conffile")")" || die "读取目标机用户态配置失败：${conffile}"
+        local key expected got
+        for key in "${CONF_KEYS[@]}"; do
+            [ "$key" = "NGINX_TEMPLATE_SHA256" ] && continue
+            expected="$(expected_conf_field "$key")"
+            got="$(conf_text_field "$remote_conf" "$key")"
+            [ "$got" = "$expected" ] || die "目标机用户态 deploy.conf 与操作机配置不一致：${key}（期望 ${expected:-<空>}，实际 ${got:-<空>}）"
+        done
     fi
-    log "操作机侧验收通过（单域名兼容）：/、/welcome.html 200，/api/rooms 正常，健康忠告标记存在，敏感路径全部 404"
+    tp_verify_site "$HOST" "$TLS_VERIFY"
+    log "操作机侧验收通过（env=${DEPLOY_ENV} runtime=${RUNTIME_MODE} site=${SITE_MODE} tls=${TLS_MODE}）"
 }
 
 print_summary() {
-    printf '\n[local-user-deploy] 部署完成\n'
-    echo "  目标机：${REMOTE_USER}@${HOST}:${SSH_PORT}"
+    printf '\n[%s] 部署完成\n' "$TP_LOG_NAME"
+    echo "  目标机：${REMOTE_USER}@${HOST}:${SSH_PORT}；形态：env=${DEPLOY_ENV} runtime=${RUNTIME_MODE} site=${SITE_MODE} tls=${TLS_MODE}"
     if [ "$SITE_MODE" = "split" ]; then
-        echo "  门户（欢迎页）：https://${PORTAL_DOMAIN}/ （同时覆盖 https://${PORTAL_APEX}/ 与 https://www.${PORTAL_APEX}/）"
-        echo "  游戏（子域名）：https://${GAME_DOMAIN}/ （每次打开先展示 2 秒健康游戏忠告）"
+        echo "  门户（欢迎页）：https://${PORTAL_DOMAIN}$(tp_https_port_suffix "$HTTPS_PORT")/（同时覆盖 https://www.${PORTAL_DOMAIN}$(tp_https_port_suffix "$HTTPS_PORT")/）"
+        echo "  游戏（子域名）：https://${GAME_DOMAIN}$(tp_https_port_suffix "$HTTPS_PORT")/（每次打开先展示 2 秒健康游戏忠告）"
+        echo "  门户入口 /play/poker -> https://${GAME_DOMAIN}$(tp_https_port_suffix "$HTTPS_PORT")/"
     else
-        echo "  站点（单域名兼容）：https://${DOMAIN}/ （/ 为游戏且含 2 秒健康忠告，/welcome.html 为欢迎页）"
+        echo "  站点（单域名）：https://${PUBLIC_HOST}$(tp_https_port_suffix "$HTTPS_PORT")/ 永远直接展示欢迎页"
+        echo "  游戏入口 /play/poker -> ${GAME_BASE_PATH}（游戏）；根 /api/ 反代 Node"
     fi
     cat <<EOF
   源码版本：Nginx ${NGINX_VERSION}（OpenSSL ${OPENSSL_VERSION} / PCRE2 ${PCRE2_VERSION} / zlib ${ZLIB_VERSION}），Node v${NODE_VERSION}
-  目标机源码目录：${REMOTE_APP_SRC_DIR}
-  目标机部署目录：${REMOTE_REPO_DIR}
-  目标机 root 作业日志：${REMOTE_WORK_DIR}/root-setup.log
-  后续：
-    1) 测试机可继续使用自签证书（浏览器会有告警）；生产机请在目标机替换正式证书后以 root 执行：
-       nginx -t && systemctl reload nginx
-       双域名需使用覆盖门户 apex/www 与游戏子域名的 SAN 共享证书或通配符证书
-    2) 生产机确认云安全组/防火墙仅开放 80/443 与受限 SSH，禁止放行 8080
+  目标机源码目录：${REMOTE_APP_SRC_DIR}；源码包目录：${REMOTE_SOURCE_DIR}
 EOF
-    if [ "$SITE_MODE" = "split" ]; then
+    if [ "$RUNTIME_MODE" = "system" ]; then
         cat <<EOF
-    3) 已替换正式证书后可用 --verify-tls 重新验收：
-       bash dep/local-user-deploy.sh --host ${HOST} --portal-domain ${PORTAL_DOMAIN} --game-domain ${GAME_DOMAIN} --verify-tls
+  目标机部署目录：${REMOTE_REPO_DIR}；配置：/etc/tractor-poker/deploy.conf；root 作业日志：${REMOTE_WORK_DIR}/root-setup.log
+  证书管理（root）：bash dep/tls-cert.sh issue|renew|status|deploy-hook（不使用 certbot --nginx 改配置）
 EOF
+        if [ "$SITE_MODE" = "split" ]; then
+            echo "  证书域名建议：${PORTAL_HOSTS} ${GAME_DOMAIN}（共享 SAN，或 portal/game 独立证书目录）"
+        else
+            echo "  证书域名：${PUBLIC_HOST} -> ${PORTAL_CERT_DIR}"
+        fi
     else
         cat <<EOF
-    3) 已替换正式证书后可用 --verify-tls 重新验收：
-       bash dep/local-user-deploy.sh --host ${HOST} --domain ${DOMAIN} --verify-tls
+  用户态运行目录：${REMOTE_HOME}/tractor-poker-runtime（Node/Nginx/证书/日志/启停脚本均在用户态）
+  启停/状态：${REMOTE_HOME}/tractor-poker-runtime/bin/{start-all.sh,stop-all.sh,restart-all.sh,status.sh}
+  证书：user 模式禁止 letsencrypt；test 用自签，production 用 manual（把 fullchain.pem/privkey.pem 放入 ${SSL_DIR}）
 EOF
     fi
+    cat <<EOF
+  后续：
+    1) 测试自签浏览器会有告警；生产请按 TLS_MODE 准备/签发正式证书后重新验收。
+    2) 严格证书验收：重新执行本命令并加 --verify-tls（测试默认 --insecure；production 默认严格）。
+    3) 云安全组仅开放 HTTP=${HTTP_PORT}/HTTPS=${HTTPS_PORT} 与受限 SSH；NODE_PORT=${NODE_PORT} 仅本机 ${NODE_HOST} 监听。
+EOF
 }
 
 main() {
@@ -826,21 +1026,38 @@ main() {
         print_dry_run
         exit 0
     fi
+    [ "$CONFIG_LOADED" -eq 1 ] || die "内部错误：配置校验未完成"
     prompt_for_ssh_key
     setup_local_env
     local login_note=""
-    if [ -n "$SSH_KEY" ]; then
-        login_note="；SSH 登录：ssh -i ${SSH_KEY}"
-    fi
-    if [ "$SITE_MODE" = "split" ]; then
-        log "操作机仓库：${REPO_ROOT}；目标机：${REMOTE_USER}@${HOST}:${SSH_PORT}；双域名：门户 ${PORTAL_DOMAIN} / 游戏 ${GAME_DOMAIN}${login_note}"
-    else
-        log "操作机仓库：${REPO_ROOT}；目标机：${REMOTE_USER}@${HOST}:${SSH_PORT}；单域名兼容：${DOMAIN}${login_note}"
-    fi
+    if [ -n "$SSH_KEY" ]; then login_note="；SSH 登录：ssh -i ${SSH_KEY}"; fi
+    log "操作机仓库：${REPO_ROOT}；目标机：${REMOTE_USER}@${HOST}:${SSH_PORT}${login_note}"
     upload_and_prepare
-    maybe_detect_passwordless_sudo
-    run_root_setup
-    run_user_deploy
+
+    if [ "$RUNTIME_MODE" = "system" ]; then
+        local remote_conf=""
+        remote_conf="$(ssh_run "if [ -r /etc/tractor-poker/deploy.conf ]; then cat /etc/tractor-poker/deploy.conf; fi")" \
+            || die "读取目标机 /etc/tractor-poker/deploy.conf 失败"
+        if [ "$RECONFIGURE" -eq 0 ] && [ "$FORCE_NGINX_BUILD" -eq 0 ] && system_conf_matches "$remote_conf"; then
+            ROOT_SETUP_SKIPPED=1
+            log "目标机 deploy.conf（含 NGINX_TEMPLATE_SHA256）与本次配置完全匹配，自动跳过 root 初始化步骤；仅以普通用户 ${REMOTE_USER} 发布"
+        else
+            if [ "$RECONFIGURE" -eq 1 ]; then
+                log "已指定 --reconfigure：强制重新执行 root 初始化"
+            elif [ "$FORCE_NGINX_BUILD" -eq 1 ]; then
+                log "已指定 --force-nginx-build：需要 root 重新编译 Nginx"
+            else
+                log "目标机配置缺失/不匹配，需要 root 执行首次初始化或配置变更"
+            fi
+            maybe_detect_passwordless_sudo
+            run_root_setup
+        fi
+        run_user_deploy_system
+    else
+        log "用户态模式：跳过 root/sudo 探测与 root 作业，仅调用目标机普通用户脚本"
+        run_user_deploy_user
+    fi
+
     verify_target
     print_summary
 }

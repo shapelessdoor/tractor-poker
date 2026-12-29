@@ -5,7 +5,7 @@
 | 文档编号 | SS-DD-001 |
 | 版本 | v1.1 |
 | 编制日期 | 2026-12-27 |
-| 对应代码基线 | `js/engine.js`、`js/bots.js`、`js/naming.js`、`js/table.js`、`js/ws.js`、`server.js`、`js/net.js`、`js/health-notice.js`、`js/app.js`、`index.html`、`css/style.css`、`css/health-notice.css`、`dep/welcome.html`、`dep/nginx.conf`、`dep/nginx.single.conf` |
+| 对应代码基线 | `js/engine.js`、`js/bots.js`、`js/naming.js`、`js/table.js`、`js/ws.js`、`server.js`、`js/net.js`、`js/health-notice.js`、`js/app.js`、`index.html`、`css/style.css`、`css/health-notice.css`、`dep/welcome.html`、`dep/nginx.conf.tmpl`、`dep/lib/*.sh`、`dep/ecs-only-user-deploy.sh`、`dep/tls-cert.sh` |
 | 相关文档 | [`REQUIREMENTS.md`](./REQUIREMENTS.md)、[`HIGH_LEVEL_DESIGN.md`](./HIGH_LEVEL_DESIGN.md)、[`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`OPERATIONS.md`](./OPERATIONS.md) |
 
 > 本文档面向开发、测试与维护人员，描述当前实现中的模块字段、状态机、接口格式、算法、脱敏与持久化细节。文档以源码为准；若调整实现，应同步更新本文件与测试。
@@ -731,7 +731,7 @@
   - 初始 `update()` 渲染。新增链接只需复制 `<article class="slide">` 并更新内容/装饰，自动生成指示点与计数。
 - **备案占位**：页脚含“京ICP备XXXXXXXX号-1”与“京公网安备 XXXXXXXXXXXXXX 号”占位链接，分别指向 `https://beian.miit.gov.cn/` 与 `https://beian.mps.gov.cn/`；上线前必须替换为真实备案号（并在 Nginx 中按需处理图标/链接）。
 - **验证契约**：jsdom 检查标题/品牌/文案/2 个 slide/2 个指示点/循环计数/无脚本错误；人工截图检查桌面、手机竖屏、横屏、小屏布局及无横向溢出。
-- **双升扑克入口与双域名**：双升扑克 `.slide` 的 CTA 使用域名无关路径 `/play/poker`（门户 Nginx 双域名模式 302 到 `https://<游戏子域名>/`；旧单域名模板 302 到 `/`）。未来游戏只需新增 `.slide` 卡片并指向新的域名无关路径，由 Nginx 增加对应跳转，不改欢迎页结构。
+- **双升扑克入口与双域名**：双升扑克 `.slide` 的 CTA 使用域名无关路径 `/play/poker`（统一模板按拓扑渲染：split 门户 302 到 `https://<游戏子域名>/`；single 302 到 `GAME_BASE_PATH`，默认 `/poker/`；所有模式主域名 `/` 始终直接返回 `welcome.html`）。未来游戏只需新增 `.slide` 卡片并指向新的域名无关路径，由 Nginx 按拓扑增加对应跳转，不改欢迎页结构。
 
 ### 6.3.1 健康游戏忠告公共组件（`index.html` + `css/health-notice.css` + `js/health-notice.js`）
 

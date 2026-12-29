@@ -64,7 +64,7 @@
 | 页面与交互 | `js/app.js`、`index.html`、`css/style.css`：渲染、弹窗、状态条、三栏/移动端布局契约、字号、叠放、拖拽分组、托管、评估、回顾、前几轮、双人同屏、定主思考。 |
 | 端到端在线流程 | 真实 `server.js` + 两个/多个 jsdom 页面：开桌、加入、大厅、转桌、看客、托管、退出接管、回顾、反复进出、定主两阶段。 |
 | 健康游戏忠告 | `index.html` 静态遮罩、`css/health-notice.css`、`js/health-notice.js`：2 秒展示 + 180ms 淡出、真实输入拦截与程序化事件放行、BFCache/可见性重放、无 cookie/Storage 抑制、不延迟 `init()`、ARIA/降动效。 |
-| 欢迎页与部署资产 | `dep/welcome.html` 的交互/可访问性/响应式布局与 `/play/poker` 跳转；双域名 `dep/nginx.conf` 与旧单域名 `dep/nginx.single.conf`、共享证书 SAN、`ecs-root-setup.sh`/`ecs-user-deploy.sh`/`local-user-deploy.sh` 模式兼容与验收。 |
+| 欢迎页与部署资产 | `dep/welcome.html` 的交互/可访问性/响应式布局与 `/play/poker` 跳转；统一模板 `dep/nginx.conf.tmpl` 渲染 single/split、`dep/lib/*.sh` 公共库、`local-user-deploy.sh`/`ecs-root-setup.sh`/`ecs-user-deploy.sh`/`ecs-only-user-deploy.sh`/`tls-cert.sh` 的参数校验、配置/证书/权限模式与验收。 |
 | 文档一致性 | 需求/概设/详设/测试/运维文档与代码、命令、环境变量、链接一致。 |
 
 ### 2.2 范围外/人工补充
@@ -293,6 +293,16 @@ done
 | 可见性暂停/恢复 | 计时 500ms 后切后台暂停并清除 timer；后台停留 5 秒不消失；恢复可见后按剩余约 1500ms 继续，到点淡出隐藏；后台调 `show()` 先显示不计时，前台恢复后计满 2 秒。 | FR-24 |
 | 重复 show/dismiss 与无持久化 | `show()` 重置完整 2 秒；`dismiss()` 立即隐藏并清计时器；源码（去注释）不访问 localStorage/sessionStorage/document.cookie，且常量 `DURATION_MS=2000`/`FADE_MS=180`。 | FR-24 |
 
+### 6.8 T-DEPLOY：部署脚本、模板与证书工具（无外部依赖/桩测试）
+
+| 验证项 | 关键验证点 | 对应需求 |
+| --- | --- | --- |
+| 脚本语法 | `bash -n dep/*.sh dep/lib/*.sh` 全部通过；旧 `dep/nginx.conf`/`dep/nginx.single.conf` 不存在。 | FR-22/25 |
+| 模板渲染 smoke | 模拟 single/split 配置调用 `tp_render_nginx`，渲染结果无残留 `@@KEY@@`/条件标记；主域名/门户 `/` 内部重写返回 welcome，`/welcome` 302 `/welcome.html`，`/play/poker` 目标正确；single 含根 `/api/` 反代、`GAME_BASE_PATH` 301/302 与新旧敏感路径 404；split 游戏 server 与门户默认 404 正确。 | FR-22/25 |
+| 操作机 dry-run 正反例 | 验证 test IP+single+自签（system/user）、production system single/split、production user single、test user split、自定义端口与 `--game-base-path`；拒绝 production IP、user letsencrypt、production selfsigned 未 `--allow-selfsigned`、user 低端口、user 自定义路径/服务名、旧 `--domain`、缺 `--site-mode`/split 缺 game、保留 `/api/` 路径。 | FR-22/25 |
+| `tls-cert.sh` 端到端桩测试 | unshare fake root + stub certbot/nginx/systemctl：参数校验与非 root 拒绝；webroot/DNS/manual 认证与登记复用；`issue`/`renew`/`--lineage`/`--update-domains`/`--dry-run`/`--force`；deploy-hook 过滤与未知 lineage 忽略返回 0；证书原子部署、`.prev`、nginx 失败回滚；status 的 live 缺失/登记域名不一致/SAN 不覆盖失败并返回非零；不输出私钥/凭据。基线 103 项全部通过。 | FR-25 |
+| 验收库静态/桩检查 | HTTP→HTTPS `Location` 精确目标、多主机名 `--resolve`/`--connect-to`、`--verify-tls`/`--insecure`、`--skip-verify` 跳过全部验收、single/split 与高端口 URL 生成（静态审查，真实 Nginx/HTTPS 需目标机验证）。 | FR-22/25 |
+
 ---
 
 ## 7. 人工与部署验收测试
@@ -308,7 +318,7 @@ done
 | 大屏/高分辨率 | 1920×1080、2560×1440 | 牌桌 `--trick-scale` 放大合适；三栏对齐；不溢出。 |
 | 字号/全屏 | 切换 `Aa` 三档、进入/退出全屏、Esc | 字号与牌面等比；全屏滚动/触摸处理正常，退出恢复布局。 |
 | 叠放/拖拽 | 设置五个区域四档；鼠标拖拽整组；触屏长按 400ms 拖动 | 各区叠放变化且可读；分组顺序持久化；对子不拆散。 |
-| 欢迎页 `dep/welcome.html` | 桌面/平板/手机竖屏/横屏/矮屏打开；按钮/圆点/方向键/Home/End/滑动 | 主框 80% 居中；2 个 slide 循环；指示点/计数/ARIA 正确；无横向溢出；无脚本错误；备案占位存在；双升扑克卡片链接为 `/play/poker` 且指向正确（双域名到游戏子域名、旧单域名到 `/`）。 |
+| 欢迎页 `dep/welcome.html` | 桌面/平板/手机竖屏/横屏/矮屏打开；按钮/圆点/方向键/Home/End/滑动 | 主框 80% 居中；2 个 slide 循环；指示点/计数/ARIA 正确；无横向溢出；无脚本错误；备案占位存在；双升扑克卡片链接为 `/play/poker` 且指向正确（split 到游戏子域名、single 到 `GAME_BASE_PATH` 默认 `/poker/`；所有模式主域名 `/` 展示欢迎页）。 |
 | 健康忠告（首次打开） | 打开游戏页（或经部署后 `https://poker.example.com/`），观察首屏并尝试点击/键盘操作 | 全屏“健康游戏忠告”约 2 秒（再 180ms 淡出），显示清晰标准文案/进度；期间真实点击、键盘、滚轮、触摸不产生游戏操作；`init()` 不被阻塞；结束后正常操作。 |
 | 健康忠告（刷新与 BFCache） | 刷新页面；在游戏页跳转/返回或使用浏览器前进后退触发 BFCache；清除 cookie/localStorage/sessionStorage 后再次打开 | 刷新与 BFCache 返回均重新显示完整 2 秒且拦截真实输入；清 Storage 后不消失/不被抑制；普通返回非 BFCache 仍正常展示。 |
 | 健康忠告（可见性/无障碍） | 页面切到后台数秒再切回；开启系统“减少动态效果”；用 Tab/读屏检查遮罩 | 后台暂停计时、切回继续剩余时间；reduced-motion 下无动画但仍显示约 2 秒；`role=alertdialog`/标题描述关联/焦点在遮罩内且结束后释放。 |
@@ -318,21 +328,21 @@ done
 
 | 检查项 | 命令/方法 | 期望 |
 | --- | --- | --- |
-| Node 服务 | `systemctl status tractor-poker`；`curl -i http://127.0.0.1:8080/api/rooms` | active (running)；HTTP 200 JSON；日志无启动错误；部署目录含 `js/health-notice.js`、`css/health-notice.css`。 |
-| Nginx 配置与模板 | `nginx -t`；`systemctl reload nginx`；检查 `/etc/nginx/nginx.conf` 的 `server_name`/证书路径/模板来源 | 语法通过；重载成功；双域名含门户 apex/www 与游戏两个 443 server，共享 `/etc/nginx/ssl/<门户 apex>/`；旧单域名用 `nginx.single.conf`。 |
-| HTTP→HTTPS | `curl -I http://<门户 apex>/`、`http://www.<门户 apex>/`、`http://<游戏子域名>/`（单域名对 `<域名>`） | 均 301/302 到 HTTPS；ACME 校验目录保留。 |
-| 门户 apex/www 欢迎页 | `curl -I https://<门户 apex>/`、`/welcome.html`、`/welcome`、`/img/favicon.png`；对 `www.<门户 apex>` 重复 | `/`、`/welcome.html` 200 且含主题文案/双升扑克 `/play/poker`；`/welcome` 302 到 `/welcome.html`；favicon 200；证书链有效（自签联调阶段可用 `-k` + `--resolve`）。 |
-| 双升扑克入口 | `curl -I https://<门户 apex>/play/poker`（www 相同） | 302 到 `https://<游戏子域名>/`；单域名模式 302 到 `/`。 |
-| 门户最小暴露面 | `curl -I https://<门户 apex>/server.js`、`/dep/welcome.html`、`/test/server.js`、`/api/rooms` | 均 404；门户仅白名单路径可用。 |
-| 游戏子域名与健康标记 | `curl -s https://<游戏子域名>/`、`/css/health-notice.css`、`/js/health-notice.js`、`/css/style.css`、`/api/rooms` | `/` 200 且含 `id="healthGameNotice"` 与“健康游戏忠告”；公共 CSS/JS 200；`/api/rooms` 200 JSON；浏览器首次打开/刷新/BFCache 均展示约 2 秒。 |
-| 共享证书 SAN | `openssl x509 -in /etc/nginx/ssl/<门户 apex>/fullchain.pem -noout -subject -ext subjectAltName`；`openssl s_client -servername <主机名> -connect <主机名>:443` | 正式证书 SAN 覆盖门户 apex、www、游戏子域名（或 `example.com`+`*.example.com` 通配符）；自签占位含 apex/www/游戏/localhost/127.0.0.1；私钥 600。 |
-| 游戏敏感路径屏蔽 | `curl -I https://<游戏子域名>/welcome.html`、`/welcome`、`/server.js`、`/README.md`、`/test/server.js`、`/.git/config`、`/data/`、`/dep/welcome.html` | 均 404（Nginx 层），不泄露文件内容。 |
-| WSS 长连接 | 浏览器 DevTools → Network → WS `/api/stream?...` | 状态 101、协议为 `wss://`；心跳期间不断线；`hello`/`state` 正常。 |
-| 真实对局 | 两个浏览器经游戏子域名开桌/设机器人/开始/完成一局 | 牌局推进、落盘到 `SS_DATA`、`/api/records` 可读；重启服务后记录仍可读。 |
-| Token 不入访问日志 | 触发 `/api/stream` 后查看 Nginx access log | 日志中不出现 `token=` 查询串（模板已用 `$uri` 且不含 `$args`）。 |
-| 旧单域名兼容 | 以旧 `deploy.conf`（无 `SITE_MODE`）或 `--domain` 部署；执行 `ecs-user-deploy.sh --check-public` | `/` 游戏、`/welcome.html`/`/welcome` 欢迎页、`/play/poker` 302 到 `/`、`/api/rooms` 正常、`/server.js` 404；脚本不破坏旧配置，幂等重跑通过。 |
-| 防火墙 | 外网 `curl http://<公网IP>:8080/api/rooms` | 超时/拒绝；仅 80/443 可访问。 |
-| 备份/恢复 | 按运维方案备份 `SS_DATA` 到临时目录并恢复 | `/api/records` 能读取恢复后的记录；无权限错误。 |
+| system Node 服务 | `systemctl status tractor-poker`；`curl -i http://127.0.0.1:8080/api/rooms` | active (running)；HTTP 200 JSON；日志无启动错误；部署目录含 `js/health-notice.js`、`css/health-notice.css`、`dep/nginx.conf.tmpl`。 |
+| user 运行时 | `bash ~/tractor-poker-runtime/bin/status.sh`；`curl -i http://127.0.0.1:18080/api/rooms` | 普通用户态 Node/Nginx 运行；Node 仅监听 127.0.0.1:18080（或配置端口）；不调用 root/sudo/apt/系统 systemd；`crontab @reboot` 幂等回退已安装。 |
+| Nginx 配置与模板 | system：`nginx -t`、`systemctl reload nginx`、检查 `/etc/nginx/nginx.conf`；user：`runtime/bin/reload-nginx.sh`、检查 `runtime/conf/nginx.conf` 与 `run/nginx.conf.applied.sha256` | 语法通过、重载成功；配置由 `nginx.conf.tmpl` 渲染且无残留占位；single 一个主 HTTPS server，split 门户 portal_hosts（含 apex+www）与游戏两个 HTTPS server；证书目录/Node 上游/日志路径与 `deploy.conf` 一致；配置 hash stamp 与当前一致。 |
+| HTTP→HTTPS | `curl -I http://<门户 apex>/`、`http://www.<门户 apex>/`、`http://<游戏子域名>/`（single 对 `<PUBLIC_HOST>`；user 带 `:<HTTP_PORT>`） | 301/302 到 HTTPS，且 `Location` 精确等于 `https://<host><HTTPS端口后缀>/`；ACME 校验目录保留。 |
+| 主域名/门户欢迎页 | `curl -I https://<门户 apex>/`、`/welcome.html`、`/welcome`、`/img/favicon.png`（single 对 `<PUBLIC_HOST>`；www 同样检查；user 用 `:8443`） | `/`、`/welcome.html` 200 且含主题文案/双升扑克 `/play/poker`；`/welcome` 302 到 `/welcome.html`；split 门户 favicon 200；证书链有效（test 自签可用 `-k` + `--resolve`；production 严格校验）。 |
+| single 路由 | `curl -I https://<PUBLIC_HOST>/play/poker`、`/poker`、`/poker/`、`/api/rooms`、`/server.js`、`/data/`、`/test/server.js`、`/poker/server.js`、`/poker/dep/welcome.html`、`/unknown` | `/play/poker`、`/poker` 302 到 `GAME_BASE_PATH`（默认 `/poker/`）；`/poker/` 200 游戏且含健康忠告标记；根 `/api/rooms` 200；根与 `/poker/` 前缀敏感路径及 `/unknown` 均 404，不暴露源码/数据。 |
+| split 入口与门户最小暴露面 | `curl -I https://<门户 apex>/play/poker`（www 相同）、`/server.js`、`/dep/welcome.html`、`/test/server.js`、`/api/rooms` | `/play/poker` 302 到 `https://<游戏子域名>/`；门户非白名单路径（含 `/api/`）均 404。 |
+| split 游戏子域名与健康标记 | `curl -s https://<游戏子域名>/`、`/css/health-notice.css`、`/js/health-notice.js`、`/css/style.css`、`/api/rooms` | `/` 200 且含 `id="healthGameNotice"` 与“健康游戏忠告”；公共 CSS/JS 200；`/api/rooms` 200 JSON；浏览器首次打开/刷新/BFCache 均展示约 2 秒。 |
+| 证书 SAN 与权限 | `openssl x509 -in <证书目录>/fullchain.pem -noout -subject -ext subjectAltName`；`openssl s_client -servername <主机名> -connect <主机名>:<HTTPS端口>`；`sudo bash dep/tls-cert.sh status --conf /etc/tractor-poker/deploy.conf`（system） | single 证书覆盖 `<PUBLIC_HOST>`（测试含 IP SAN）；split 共享证书覆盖 apex/www/游戏子域名（或通配符），分目录时分别覆盖门户/游戏；目录 700、私钥 600；`status` 无 live 缺失/域名不一致/SAN 不覆盖/配对错误。 |
+| 敏感路径屏蔽 | `curl -I https://<游戏子域名>/welcome.html`、`/welcome`、`/server.js`、`/server.js/`、`/README.md`、`/test/server.js`、`/.git/config`、`/data/`、`/dep/welcome.html` | 均 404（Nginx 层），不泄露文件内容；单域名根与游戏前缀重复核对。 |
+| WSS 长连接与真实对局 | 浏览器 DevTools → Network → WS `/api/stream?...`；两个浏览器/窗口开桌设机器人并完成一局 | 状态 101、`wss://`、心跳期间不断线；牌局推进、`SS_DATA/<房间名>/round-001.json` 落盘、`/api/records` 可读；重启服务后记录仍可读。 |
+| Token 不入访问日志 | 触发 `/api/stream` 后查看 Nginx access log | 日志中不出现 `token=` 查询串（模板使用 `$uri` 且不含 `$args`）。 |
+| 旧配置/旧模式不兼容 | 尝试旧 `--domain` 参数或缺少 `SITE_MODE` 等新字段的旧 `deploy.conf` | local 脚本明确拒绝旧参数/缺字段；远端旧配置判断不匹配并触发 root 重配（system）；`dep/nginx.conf`/`nginx.single.conf` 不存在。 |
+| 权限边界与防火墙 | system：核对受限 sudoers、配置匹配重复部署不执行 root；user：重复部署不调用 root/sudo/apt/systemd，外网访问 Node 端口（system 8080 / user 18080） | system 日常发布无需 root 密码；user 全程普通用户且端口 >=1024；Node 端口公网超时/拒绝，仅对外 HTTPS/HTTP 端口可访问（system 默认 80/443，user 默认 8080/8443）。 |
+| 备份/恢复与回滚 | 按运维方案备份 `SS_DATA` 并恢复；分别演练 `ecs-user-deploy.sh --rollback` 与 `ecs-only-user-deploy.sh --rollback` | `/api/records` 读取恢复记录无权限错误；回滚包校验 `server.js`，回滚前默认再备份当前代码，回滚后语法检查/重启/探活通过；`--skip-verify` 仅跳过验收不跳过部署。 |
 
 ---
 
@@ -349,7 +359,7 @@ done
 
 1. 7 套测试全部通过：`rules`、`smoke`、`auto`、`health-notice`、`server` 必须无额外依赖执行并 0 failed；`dom`、`online` 必须在具备 `jsdom` 的环境执行并 0 failed（不允许以 SKIP 作为发布依据）。
 2. 新增/修改功能有对应测试或人工验收记录；无 S1/S2 级未关闭缺陷。
-3. 人工界面检查与部署验收清单通过；健康忠告首屏/刷新/BFCache 2 秒与输入拦截实测通过；双域名门户 apex/www、`/play/poker` 跳转、游戏子域名与共享证书 SAN 实测通过；欢迎页占位备案号在正式上线前已替换。
+3. 人工界面检查与部署验收清单通过；健康忠告首屏/刷新/BFCache 2 秒与输入拦截实测通过；single 主域名 `/` 欢迎页与 `/play/poker`→`/poker/`、split 门户 apex/www `/play/poker`→游戏子域名、游戏入口、single 根 `/api/` 与证书 SAN 实测通过；欢迎页占位备案号在正式上线前已替换。
 4. 文档与代码/配置一致（环境变量、接口、路径、链接、测试命令、双/单域名行为）。
 5. 发布包含 `js/health-notice.js`/`css/health-notice.css` 且不含临时测试数据/敏感令牌/证书私钥；备份已完成。
 
@@ -381,10 +391,10 @@ done
 | jsdom 无法验证真实布局/触摸 | 响应式或手势缺陷漏测 | 保留 DOM/CSS 契约测试，并在发布前进行 7.1 多视口人工检查；必要时补充浏览器自动化/截图对比。 |
 | 测试污染数据/端口冲突 | 干扰开发或真实记录 | 使用临时目录与测试注入；测试前后清理；不把默认 `data/` 当测试目录。 |
 | 仅测单机未测在线差异 | 在线状态机/脱敏/重连回归 | `server` 与 `online` 作为发布必跑；任何 `table.js`/`server.js`/`net.js` 改动必须同时跑两套。 |
-| 部署配置未实测 | HTTPS/WSS/屏蔽路径失效 | 按 7.2 在预发或生产低峰完整验收；证书到期前续期演练；双域名额外核对门户 apex/www、`/play/poker` 302、共享证书 SAN 与旧单域名兼容。 |
-| 发布包过旧缺少健康忠告/双域名资产 | 游戏首屏无遮罩、部署脚本关键文件检查失败或仍为旧单域名配置 | 部署前重建/同步 `tractor-poker.tar.gz` 并确认含 `js/health-notice.js`/`css/health-notice.css`/`dep/nginx.single.conf`；`--check-public`/人工验证健康忠告与双域名路由。 |
+| 部署配置未实测 | HTTPS/WSS/屏蔽路径失效 | 按 7.2 在预发或生产低峰完整验收；证书到期前续期演练；核对 single/split 主域名 `/` 欢迎页、`/play/poker` 精确跳转、根 `/api/`、证书 SAN 与 system/user 权限边界。 |
+| 发布包过旧缺少健康忠告/新部署资产 | 游戏首屏无遮罩、部署脚本关键文件检查失败或仍为旧模板配置 | 部署前重建/同步 `tractor-poker.tar.gz` 并确认含 `js/health-notice.js`/`css/health-notice.css`/`dep/nginx.conf.tmpl`/`dep/lib/`/`dep/ecs-only-user-deploy.sh`/`dep/tls-cert.sh`；`--check-public`/人工验证健康忠告与 single/split 路由。 |
 | 健康忠告计时/BFCache/输入拦截回归 | 遮罩过早点消失、刷新不重放或真实操作穿透 | `T-HEALTH` 无依赖时序测试 + `T-DOM` 静态断言必须运行；真实浏览器验证打开/刷新/BFCache、可见性切换、reduced-motion 与清 Storage；禁止用持久化存储抑制。 |
-| 共享证书 SAN 漏域名或续期遗漏 | 门户 apex/www 或游戏子域名证书告警/不可用 | 上线前 `openssl` 核对 SAN；多游戏子域名优先 DNS-01 通配符；续期后 `nginx -t && reload` 并复验三个入口。 |
+| 证书 SAN 漏域名或续期遗漏 | 门户 apex/www、游戏子域名或 single 主机名证书告警/不可用 | 上线前用 `tls-cert.sh status`/`openssl` 核对 SAN/有效期/私钥配对；多游戏子域名优先 DNS-01 通配符；续期/部署失败自动回滚 `.prev`，复验入口。 |
 | 欢迎页/备案信息占位遗漏 | 合规问题 | 上线检查清单逐项核对备案号、`/play/poker` 链接与品牌文案。 |
 
 ---
@@ -417,7 +427,7 @@ done
 | FR-22 | T-SERVER 静态/缓存压缩/路径穿越/body 限制；T-SERVER 环境变量 | 7.2 部署验收全部项 |
 | FR-23 | 欢迎页 jsdom 交互检查（人工/脚本）、占位备案检查、`/play/poker` 入口静态检查 | 7.1 欢迎页多尺寸；7.2 门户欢迎页与双升扑克跳转 |
 | FR-24 | T-HEALTH 全部用例组；T-DOM 健康忠告静态契约 | 7.1 健康忠告打开/刷新/BFCache/可见性/无障碍；7.2 游戏健康标记与公共资产 |
-| FR-25 | T-SERVER 静态/路径安全；`dep/nginx.conf`/`nginx.single.conf` 模板与脚本人工审查、`--dry-run` | 7.2 门户 apex/www、游戏子域名、共享证书 SAN、敏感路径 404、旧单域名兼容与 `--check-public` |
+| FR-25 | T-SERVER 静态/路径安全；T-DEPLOY 模板渲染 smoke、dry-run 矩阵、`tls-cert.sh` 桩测试；脚本/模板审查 | 7.2 single/split 主域名欢迎页、`/play/poker` 跳转、根 `/api/`、证书 SAN、敏感路径 404、旧模式拒绝与 `--check-public` |
 | NFR-01 | T-SERVER 缓存压缩/广播去重/快照缓存；性能参考 | 上线前压测按需 |
 | NFR-02 | T-SERVER 心跳/落盘/坏文件；T-ONLINE 断线/接管/刷新 | 断网恢复演练 |
 | NFR-03 | T-SERVER 路径穿越/鉴权/裁剪/body 限制 | 7.2 屏蔽路径/日志/TLS 检查 |
@@ -468,11 +478,11 @@ done
 - [ ] 检查日志无 `SKIP`、无未捕获异常、无端口/临时目录残留
 - [ ] 修改涉及界面时完成多视口人工检查
 - [ ] 修改涉及健康忠告时实测打开、刷新、BFCache 重放与真实输入拦截
-- [ ] 修改涉及服务端/协议时完成 HTTPS/WSS、门户/游戏双域名与敏感路径屏蔽检查
-- [ ] 修改涉及部署脚本/模板时运行 `bash -n`、单/双域名 `--dry-run` 与实机 `--check-public`（或记录阻塞）
+- [ ] 修改涉及服务端/协议时完成 HTTPS/WSS、single/split 路由、根 `/api/` 与敏感路径屏蔽检查
+- [ ] 修改涉及部署脚本/模板/证书工具时运行 `bash -n`、模板渲染 smoke、`local-user-deploy.sh --dry-run` 矩阵、`tls-cert.sh` 桩测试与实机 `--check-public`（或记录阻塞）
 - [ ] 文档链接、环境变量、接口字段与代码一致
 
 ---
 
-*本文档基线数据来自 2026-12-27 在当前仓库实际执行无依赖与 jsdom 测试的结果，并在 2026-12-28 新增 `test/health-notice.js` 无依赖套件（45 条通过），合计 7 套（5 套无额外依赖 + 2 套需 jsdom）；本地无 jsdom 时 `dom`/`online` 仅打印 SKIP，后续执行以日志与最终输出为准。*
+*本文档基线数据来自 2026-12-27/29 在当前仓库实际执行结果：无依赖套件 `rules`/`smoke`/`auto`/`health-notice`（45 条）/`server`（259 条）均通过；`tls-cert.sh` 端到端桩测试 103 项通过；`local-user-deploy.sh --dry-run` 矩阵与模板渲染 smoke 通过；`dom`/`online` 需 jsdom，本地缺失时仅打印 SKIP，需在具备依赖环境补齐后作为发布依据。*
 "})
