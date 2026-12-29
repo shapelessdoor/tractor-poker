@@ -1,0 +1,24 @@
+{
+  "name": "tractor-poker",
+  "private": true,
+  "description": "零构建网页版双升扑克：单机/双人同屏/在线多人共用规则引擎",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node test/run.js core",
+    "test:unit": "node test/run.js unit",
+    "test:jsdom": "node test/run.js jsdom",
+    "test:dom": "node test/run.js dom",
+    "test:online": "node test/run.js online",
+    "test:docs": "node test/docs-links.js",
+    "test:deploy": "bash test/deploy/run.sh",
+    "test:e2e": "node test/run.js e2e",
+    "test:all": "node test/run.js all"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "jsdom": "26.1.0"
+  }
+}

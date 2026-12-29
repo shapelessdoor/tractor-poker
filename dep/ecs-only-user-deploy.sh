@@ -854,14 +854,20 @@ sync_from_dir() {
     if tp_same_path "$src" "$APP_DIR"; then
         log "源目录与运行时 app 目录相同（$APP_DIR），跳过 rsync，仅执行权限/语法/重启/探活"
     else
-        log "同步代码：$src -> $APP_DIR（排除 .git/.gitnexus/.claude/data/test/doc）"
+        log "同步代码：$src -> $APP_DIR（排除 .git/.gitnexus/.claude/.opencode/data/test/doc/e2e 与开发脚本配置）"
         rsync -a --delete \
             --exclude='.git/' \
             --exclude='.gitnexus/' \
             --exclude='.claude/' \
+            --exclude='.opencode/' \
             --exclude='data/' \
             --exclude='test/' \
             --exclude='doc/' \
+            --exclude='e2e/' \
+            --exclude='package.json' \
+            --exclude='package-lock.json' \
+            --exclude='playwright.config.js' \
+            --exclude='opencode.json' \
             "$src"/ "$APP_DIR"/
     fi
     chmod -R u=rwX,go=rX "$APP_DIR"

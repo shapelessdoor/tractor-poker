@@ -147,13 +147,13 @@ http {
         location ~ ^(@@GAME_PREFIX_RE@@)?/server\.js(/|$) {
             return 404;
         }
-        location ~ ^(@@GAME_PREFIX_RE@@)?/(data|dep|doc|test|source|node_modules|backups|backup|\.git|\.gitnexus|\.claude)(/|$) {
+        location ~ ^(@@GAME_PREFIX_RE@@)?/(data|dep|doc|test|source|node_modules|backups|backup|e2e|\.git|\.gitnexus|\.claude|\.opencode)(/|$) {
             return 404;
         }
-        location ~ ^(@@GAME_PREFIX_RE@@)?/(README|ARCHITECTURE|AGENTS|CLAUDE|LICENSE)(\.md|\.txt)?$ {
+        location ~ ^(@@GAME_PREFIX_RE@@)?/(README|ARCHITECTURE|AGENTS|CLAUDE|CONTRIBUTING|SECURITY|LICENSE)(\.md|\.txt)?$ {
             return 404;
         }
-        location ~ ^(@@GAME_PREFIX_RE@@)?/(package\.json|package-lock\.json|\.gitignore|\.env)$ {
+        location ~ ^(@@GAME_PREFIX_RE@@)?/(package\.json|package-lock\.json|opencode\.json|playwright\.config\.js|\.gitignore|\.env)$ {
             return 404;
         }
         location ~ ^@@GAME_PREFIX_RE@@/welcome(\.html)?$ {
@@ -295,13 +295,13 @@ http {
         location ~ ^/server\.js(/|$) {
             return 404;
         }
-        location ~ ^/(data|dep|doc|test|source|node_modules|backups|backup|\.git|\.gitnexus|\.claude)(/|$) {
+        location ~ ^/(data|dep|doc|test|source|node_modules|backups|backup|e2e|\.git|\.gitnexus|\.claude|\.opencode)(/|$) {
             return 404;
         }
-        location ~ ^/(README|ARCHITECTURE|AGENTS|CLAUDE|LICENSE)(\.md|\.txt)?$ {
+        location ~ ^/(README|ARCHITECTURE|AGENTS|CLAUDE|CONTRIBUTING|SECURITY|LICENSE)(\.md|\.txt)?$ {
             return 404;
         }
-        location ~ ^/(package\.json|package-lock\.json|\.gitignore|\.env)$ {
+        location ~ ^/(package\.json|package-lock\.json|opencode\.json|playwright\.config\.js|\.gitignore|\.env)$ {
             return 404;
         }
 
