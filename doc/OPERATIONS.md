@@ -3,11 +3,11 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | SS-OPS-001 |
-| 版本 | v2.1 |
+| 版本 | v2.2 |
 | 编制日期 | 2026-12-29 |
 | 对应代码基线 | `main` 分支当前实现（2026-12-29） |
 | 适用系统 | `tractor-poker` Web 版双升扑克（静态前端 + 零依赖 Node.js 在线服务） |
-| 相关文档 | [`REQUIREMENTS.md`](./REQUIREMENTS.md)、[`HIGH_LEVEL_DESIGN.md`](./HIGH_LEVEL_DESIGN.md)、[`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`../README.md`](../README.md) |
+| 相关文档 | [`REQUIREMENTS.md`](./REQUIREMENTS.md)、[`USER_GUIDE.md`](./USER_GUIDE.md)、[`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`ADR 索引`](./adr/README.md)、[`../README.md`](../README.md) |
 
 > 本文档供部署、值守、发布与故障处理人员使用。系统默认以单 Node.js 进程运行在线房间，使用 Nginx 提供 HTTPS/WSS 与静态欢迎页；活跃房间只在内存中，单局记录以 JSON 文件落盘。部署配置正交拆分为 `DEPLOY_ENV` / `RUNTIME_MODE` / `SITE_MODE` / `TLS_MODE`，所有模式共享同一份 Nginx 模板与验收语义；所有路径、域名、IP、证书、用户名为示例（`<TEST_HOST>`、`203.0.113.x`、`example.com`），执行前请按实际环境替换。
 
@@ -47,7 +47,7 @@
 
 ### 1.2 关键运行特性（运维必知）
 
-- **零运行时 npm 依赖**：服务端仅用 Node.js 内置模块；不需要 `npm install`/构建步骤；测试中 `dom`/`online` 可选依赖 `jsdom`。
+- **零运行时 npm 依赖**：服务端仅用 Node.js 内置模块；不需要 `npm install`/构建步骤；根 `package.json` 仅用于开发/测试脚本与 `devDependencies`（`jsdom`、`@playwright/test`），不随运行时使用。
 - **活跃房间仅内存**：`rooms` Map 与令牌/连接均在 Node 进程内。**重启 Node 会丢失所有在线房间与当前牌局**；磁盘历史记录保留，玩家需重新开桌/加入。
 - **房间回收**：每 10 分钟扫描；房间无任何在线连接（`connected` 令牌）且最后活动超过 30 分钟时回收并关闭残留 WebSocket（close code 1001）。
 - **单局落盘**：每局结束同步写 `SS_DATA/<房间名>/round-NNN.json`；写失败只记日志，不回滚牌局，不影响进程。
@@ -197,7 +197,7 @@ sudo chown -R tractor:tractor /var/lib/tractor-poker/data
 - `dep/local-user-deploy.sh`（操作机驱动）
 - `dep/tls-cert.sh`（root 证书工具）
 
-可选：`README.md` 等文件可保留（Nginx 已屏蔽）。system 的 `dep/ecs-user-deploy.sh` 默认用 `rsync --delete` 同步并排除 `.git/`、`.gitnexus/`、`.claude/`、`data/`、`test/`、`doc/`，只保留运行所需代码与 `dep/`；user 模式同步策略相同并额外安装 Node/Nginx 运行时。**不要部署** `.git/`、真实证书私钥、备份文件、测试临时数据；`deploy.conf` 与证书不入库。旧 `dep/nginx.conf`、`dep/nginx.single.conf`、`--domain` 参数与旧 `deploy.conf` 自动推断已删除，不兼容。
+可选：`README.md` 等文件可保留（Nginx 已屏蔽）。system 的 `dep/ecs-user-deploy.sh` 默认用 `rsync --delete` 同步并排除 `.git/`、`.gitnexus/`、`.claude/`、`.opencode/`、`data/`、`test/`、`doc/`、`e2e/`、`package.json`、`package-lock.json`、`playwright.config.js`、`opencode.json`，只保留运行所需代码与 `dep/`；user 模式同步策略相同并额外安装 Node/Nginx 运行时。**不要部署** `.git/`、真实证书私钥、备份文件、测试临时数据；`deploy.conf` 与证书不入库。旧 `dep/nginx.conf`、`dep/nginx.single.conf`、`--domain` 参数与旧 `deploy.conf` 自动推断已删除，不兼容。
 
 ---
 
@@ -448,7 +448,7 @@ sudo bash dep/tls-cert.sh renew --conf /etc/tractor-poker/deploy.conf
 - [ ] 查看 Nginx access.log 确认不包含 `token=` 查询串。
 - [ ] 执行备份脚本/命令，确认备份文件可列出且恢复演练可用；磁盘剩余空间充足。
 - [ ] 若使用 ECS 脚本：system 验证 `ecs-user-deploy.sh --check-public`（或 local 默认验收）、受限 sudoers、2G swap、journald 200M 上限、systemd 内存限额；user 验证 `ecs-only-user-deploy.sh` 可幂等重跑且未调用 root/sudo/apt/systemctl。
-- [ ] 运行测试套件（发布前环境）：无依赖测试与 `test/health-notice.js` 全部通过；`dom`/`online` 在具备 jsdom 的环境未 SKIP。
+- [ ] 运行测试套件（发布前环境）：`npm test`（核心 Node、文档链接、部署脚本测试）通过；`npm run test:jsdom`（`dom`/`online`）未 SKIP；`npm run test:e2e`（Chromium）无 skipped；部署目标机验收另行完成。
 
 ---
 
@@ -582,7 +582,7 @@ rm -rf \"$TMP\"
 
 ### 9.1 发布前检查
 
-1. 在测试/预发环境执行 `node test/rules.js`、`smoke.js`、`auto.js`、`health-notice.js`、`server.js`、`dom.js`、`online.js`，要求全部通过且 `dom/online` 未 SKIP（见 `TEST_PLAN.md` 基线）；部署改动执行 `bash -n dep/*.sh dep/lib/*.sh`、模板渲染 smoke 与 `local-user-deploy.sh --dry-run` 关键矩阵。
+1. 在测试/预发环境执行 `npm test`、`npm run test:jsdom` 与 `npm run test:e2e`（或按改动范围执行对应套件），要求全部通过且 `dom`/`online` 未 SKIP（见 `TEST_PLAN.md` 基线）；部署改动执行 `bash -n dep/*.sh dep/lib/*.sh test/deploy/*.sh` 与 `npm run test:deploy`，并在目标机验证模板 `nginx -t`、证书与验收路由。
 2. 对本次变更做代码审查：涉及 `engine.js` 需核对规则/测试；涉及 `table.js`/`server.js`/`net.js` 需核对协议、脱敏、重连；涉及前端需多视口人工检查；涉及 `welcome.html` 检查备案与多尺寸。
 3. 备份 `SS_DATA`、Nginx 配置与 systemd 单元；记录当前代码版本（Git commit / 包版本）。
 4. 检查磁盘余量、证书有效期、当前在线房间数；若可能，选择低峰并通知玩家“发布期间当前在线牌局会中断”。
@@ -693,7 +693,7 @@ curl -fsS http://127.0.0.1:8080/api/rooms >/dev/null && echo OK
 
 | 风险 | 运维措施 | 代码/配置现状 |
 | --- | --- | --- |
-| 源码/数据/测试文件泄露 | split 门户仅白名单返回欢迎页/图标并默认 404；single 根路径除欢迎页/跳转/根 `/api/` 与游戏前缀外默认 404，根与游戏前缀均屏蔽 `server.js`、`data/dep/test/doc/.git/.gitnexus/.claude` 与说明文档；split 游戏同样屏蔽并额外屏蔽欢迎页；部署目录不放证书/备份；`SS_DATA` 放 Web 根外 | 已提供统一模板渲染的 single/split 配置；Node 自身仅做根目录路径穿越防护，直连 Node 时仍可访问项目内文件，因此生产务必经 Nginx 并只监听 `HOST=127.0.0.1`、隐藏 Node 端口 |
+| 源码/数据/测试文件泄露 | split 门户仅白名单返回欢迎页/图标并默认 404；single 根路径除欢迎页/跳转/根 `/api/` 与游戏前缀外默认 404，根与游戏前缀均屏蔽 `server.js`、`data/dep/test/doc/e2e/.git/.gitnexus/.claude/.opencode` 与说明文档及 `package.json`/`opencode.json` 等开发配置；split 游戏同样屏蔽并额外屏蔽欢迎页；部署 rsync 排除开发/测试/文档与 `.opencode`、`e2e`、开发脚本配置；部署目录不放证书/备份；`SS_DATA` 放 Web 根外 | 已提供统一模板渲染的 single/split 配置；Node 自身仅做根目录路径穿越防护，直连 Node 时仍可访问项目内文件，因此生产务必经 Nginx 并只监听 `HOST=127.0.0.1`、隐藏 Node 端口 |
 | 健康忠告被绕过或永久消失 | 不把健康忠告实现放到 Nginx/Lua 或可被用户清空的持久化存储；每次加载/刷新/BFCache 重放均由前端静态遮罩与 `health-notice.js` 重放；真实输入由 `ev.isTrusted` 拦截 | 已实现；运维验收按第 6 节检查打开、刷新、BFCache 返回、清 Storage 后仍显示约 2 秒 |
 | 令牌入日志 | 使用模板 `main_no_query` 格式（不记 `$args`）；排查时不要复制完整 WS URL 到工单/聊天 | 已提供 |
 | 无账号/记录弱访问控制 | 不在记录/昵称中存敏感信息；必要时在 Nginx 对 `/api/records`、`/api/record`、`/api/rooms` 加限流或访问限制；对外宣传注意房间名可被猜测 | 当前设计限制 |
@@ -902,7 +902,7 @@ ss -lntp | grep -E ':80|:443|:8080'
 - [ ] 证书覆盖对应主机名（single 独立；split 共享或分目录）；system 的 `tls-cert.sh` 登记/续期 hook 已配置并演练（如使用 Let's Encrypt）；user production 手动证书已放置并校验；HTTP 自动跳转 HTTPS 目标精确。
 - [ ] split：门户 apex/www `/` 与 `/welcome.html` 展示欢迎页，`/play/poker` 302 到游戏子域名，其余路径默认 404；游戏子域名 `/` 直接进入游戏且 `/welcome.html` 404。single：主域名 `/` 与 `/welcome.html` 展示欢迎页，`/play/poker` 与 `/poker` 302 到 `GAME_BASE_PATH`，游戏前缀与根 `/api/` 反代 Node，敏感路径 404。
 - [ ] 游戏首屏健康游戏忠告在打开、刷新、BFCache 恢复时均显示约 2 秒并阻止真实操作，清 Storage 后不失效；`health-notice.js`/`health-notice.css` 已随包部署。
-- [ ] 7 套自动化测试在发布前全部通过：无额外依赖 5 套（`rules`/`smoke`/`auto`/`health-notice`/`server`）直接执行；具备 jsdom 的环境 `dom`/`online` 未 SKIP；基线无失败。
+- [ ] 自动化门禁在发布前全部通过：`npm test`（5 套核心 Node + 文档链接 + 部署脚本测试）无失败；`npm run test:jsdom` 的 `dom`/`online` 未 SKIP；`npm run test:e2e` 无跳过/失败；部署自动化通过不替代目标机真实证书/Nginx/服务验收。
 - [ ] 上线验证清单（第 6 节）逐项通过并留存记录。
 - [ ] 备份任务已启用并可恢复；日志轮转与监控告警已配置。
 - [ ] 若使用 ECS 脚本：system 模式 root 初始化脚本已完成，`ecs-user` 部署脚本与 `--rollback` 均演练通过，`deploy.conf`（含 `NGINX_TEMPLATE_SHA256`）、受限 sudoers、2G swap、journald 200M 上限、systemd 内存限额与目录属主核对无误；user 模式 `ecs-only-user-deploy.sh` 首次初始化与重复部署幂等、未调用 root/sudo/apt/系统 systemd，用户态进程与 @reboot 回退正常。
@@ -1118,9 +1118,13 @@ sudo bash dep/tls-cert.sh deploy-hook --lineage split-example.com
 
 ### 14.8 版本验收与脚本测试现状
 
-- 脚本语法：`bash -n dep/*.sh dep/lib/*.sh`；模板渲染 smoke 校验 single/split 无残留 `@@KEY@@`；`local-user-deploy.sh --dry-run` 覆盖测试/生产、system/user、single/split、各证书模式、custom 端口/路径与拒绝用例。
-- `tls-cert.sh` 端到端桩测试（unshare fake root、stub certbot/nginx/systemctl）、模板渲染 smoke 与 `--dry-run` 矩阵的自动化脚本当前尚未随仓库提供（后续阶段迁入）；历史执行范围包括参数校验、签发/复用登记、DNS/manual、更新域名、续期、`--lineage` 过滤、deploy-hook、证书原子部署/失败回滚、状态检查、非 root 拒绝等。迁入前这些项按人工/目标机验收执行，不计入 CI 覆盖。
-- JS 测试：`rules.js`、`smoke.js`、`auto.js`、`health-notice.js`、`server.js`、`docs-links.js` 无需额外依赖；`dom.js`/`online.js` 依赖 jsdom（缺失时会 `SKIP` 且退出码 0，不能当作通过）。CI（`.github/workflows/ci.yml`）在 Node 20/24 运行无依赖套件，并在临时安装 jsdom 后执行 `dom`/`online`，以成功标记 + 日志无 `SKIP`/`FAIL` 为通过标准；真实 Nginx/HTTPS/实机部署与浏览器健康忠告人工验收需在目标环境完成。
+- 脚本语法：`bash -n dep/*.sh dep/lib/*.sh test/deploy/*.sh`。
+- 部署自动化测试已入库：`npm run test:deploy`（`bash test/deploy/run.sh`）执行 `test/deploy/nginx-render.test.sh`、`local-dryrun.test.sh`、`tls-cert.test.sh`，输出 `deploy: passed=<N> failed=0`，并由 CI `core` job 在 Node 20/24 上运行：
+  - 模板渲染 smoke：`tp_render_nginx` 覆盖 single/split、system/user、默认/自定义端口与证书目录、HTTP/HTTPS 跳转、欢迎页/`/play/poker` 路由、`/api/` 与游戏反代、敏感路径 404、日志去查询串、legacy HTTP/2 语法、残留占位/缺模板失败。
+  - `local-user-deploy.sh --dry-run` 正反例矩阵：临时源码占位包下覆盖 test/production、system/user、single/split、selfsigned/letsencrypt/manual、自定义端口/路径/服务名/root 方法及参数/权限/端口/路径/源码包拒绝用例。
+  - `tls-cert.sh` 参数/校验/证书函数桩测试：CLI 用例、非 root 拒绝、`build_lineages`/`sanitize_name`、system/user/旧 `deploy.conf` 校验、登记字段校验、webroot/DNS/manual 认证解析与 certbot 参数、OpenSSL 证书-私钥匹配与 SAN 覆盖（含通配符边界）、live 证书缺失安全失败、deploy-hook 缺 lineage/未知 lineage 忽略。
+- 仍未由自动化覆盖、需目标机演练的部分：真实 certbot 签发/续期与 DNS 插件凭据、`nginx -t`/reload 失败后的 `.prev` 回滚、systemd/user 运行时进程切换、真实 HTTPS/WSS 与安全组。上线前按第 6 节与本章步骤执行。
+- JS/DOM/E2E 测试：`npm test` 运行核心 Node（`rules`/`smoke`/`auto`/`health-notice`/`server`）、`docs-links` 与部署测试，无需 `npm install`；`npm run test:jsdom` 运行 `dom`/`online`，`npm run test:e2e` 运行 Playwright Chromium。CI 使用 `npm ci` 安装锁定的开发依赖（`jsdom@26.1.0`、`@playwright/test@1.66.1`），检查成功标记并拒绝 `SKIP`/`FAIL`/`skipped`；真实目标机部署与浏览器人工检查仍需按清单完成。
 
 ### 14.9 常见失败处理（脚本场景）
 

@@ -3,10 +3,10 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | SS-DD-001 |
-| 版本 | v1.2 |
+| 版本 | v1.3 |
 | 编制日期 | 2026-12-29 |
 | 对应代码基线 | `main` 分支当前实现（2026-12-29）：`js/engine.js`、`js/bots.js`、`js/naming.js`、`js/table.js`、`js/ws.js`、`server.js`、`js/net.js`、`js/health-notice.js`、`js/app.js`、`index.html`、`css/style.css`、`css/health-notice.css`、`dep/welcome.html`、`dep/nginx.conf.tmpl`、`dep/lib/*.sh`、`dep/ecs-only-user-deploy.sh`、`dep/tls-cert.sh` |
-| 相关文档 | [`REQUIREMENTS.md`](./REQUIREMENTS.md)、[`HIGH_LEVEL_DESIGN.md`](./HIGH_LEVEL_DESIGN.md)、[`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`OPERATIONS.md`](./OPERATIONS.md) |
+| 相关文档 | [`REQUIREMENTS.md`](./REQUIREMENTS.md)、[`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`USER_GUIDE.md`](./USER_GUIDE.md)、[`ADR 索引`](./adr/README.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`OPERATIONS.md`](./OPERATIONS.md) |
 
 > 本文档面向开发、测试与维护人员，描述当前实现中的模块字段、状态机、接口格式、算法、脱敏与持久化细节。文档以源码为准；若调整实现，应同步更新本文件与测试。
 
@@ -984,12 +984,12 @@ body（状态类：fs-large / fs-xl / online-mode / spec-mode / pev-l1..l3 / pev
 
 #### 6.6.6 布局图与实现对应关系
 
-- 概要设计 [`HIGH_LEVEL_DESIGN.md`](./HIGH_LEVEL_DESIGN.md) 10.3 节嵌入了三张关键布局 SVG：
+- 架构文档 [`ARCHITECTURE.md`](./ARCHITECTURE.md) 第 5.8 节嵌入了三张关键布局 SVG：
   - `doc/images/ui-layout-pc.svg`：桌面三栏、状态条 11 药丸、左栏两卡、3×3 牌桌、右栏成员/欢迎、手牌与 PEV 操作栏、弹窗层级与滚动契约；
   - `doc/images/ui-layout-pad.svg`：平板竖屏（示例 820×1180），顶栏仅图标、侧栏隐藏、全宽牌桌、内容定高手牌区与整页滚动；
   - `doc/images/ui-layout-mobile.svg`：手机竖屏（示例 390×844），顶栏“☰ 菜单”开合、缩减状态条、三行牌桌、46×66 两行手牌、sticky 出牌栏与 420/360px 约束。
-- SVG 为根据本节变量、断点与 DOM 结构绘制的矢量示意图；修改布局关键尺寸/断点时，应同步更新 `css/style.css`、`js/app.js`、`doc/images/*.svg`、本文档 6.6 与 `HIGH_LEVEL_DESIGN.md` 第 10 章。
-- 自动化契约：`test/dom.js` 校验 DOM 结构、状态类、缩减药丸/PEV 类名与移动端类名；真实浏览器下还需人工检查 1440×900、1024×768、820×1180、390×844、320×568 五个代表视口无横向溢出、手牌不内滚、弹窗不遮顶栏。
+- SVG 为根据本节变量、断点与 DOM 结构绘制的矢量示意图；修改布局关键尺寸/断点时，应同步更新 `css/style.css`、`js/app.js`、`doc/images/*.svg`、本文档 6.6 与 `ARCHITECTURE.md` 第 5.8 节。
+- 自动化契约：`test/dom.js` 校验 DOM 结构、状态类、缩减药丸/PEV 类名与移动端类名；Playwright E2E（`npm run test:e2e`）在真实 Chromium 下检查移动端菜单与无横向溢出等关键布局；真实浏览器下仍需人工抽查 1440×900、1024×768、820×1180、390×844、320×568 五个代表视口无横向溢出、手牌不内滚、弹窗不遮顶栏。
 
 ---
 

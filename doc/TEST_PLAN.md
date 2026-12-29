@@ -3,13 +3,13 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | SS-TP-001 |
-| 版本 | v1.1 |
+| 版本 | v1.3 |
 | 编制日期 | 2026-12-29 |
 | 对应需求 | [`REQUIREMENTS.md`](./REQUIREMENTS.md) |
-| 相关文档 | [`HIGH_LEVEL_DESIGN.md`](./HIGH_LEVEL_DESIGN.md)、[`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)、[`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`OPERATIONS.md`](./OPERATIONS.md) |
+| 相关文档 | [`USER_GUIDE.md`](./USER_GUIDE.md)、[`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)、[`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`ADR 索引`](./adr/README.md)、[`OPERATIONS.md`](./OPERATIONS.md) |
 | 测试对象 | `main` 分支当前实现（静态前端、Node 服务端、共享领域模块、欢迎页及部署配置模板，2026-12-29） |
 
-> 本文档定义测试范围、测试策略、环境、用例矩阵、通过标准与回归机制，并记录当前可复现的测试基线。具体断言实现以 `test/*.js` 为准；新增或修改功能时应同步补充测试用例并更新本文件。
+> 本文档定义测试范围、测试策略、环境、用例矩阵、通过标准与回归机制，并记录当前可复现的测试基线。具体断言实现以 `test/*.js`、`test/deploy/*.test.sh` 与 `e2e/*.spec.js` 为准；新增或修改功能时应同步补充测试用例并更新本文件。
 
 ---
 
@@ -83,11 +83,11 @@
 | 项 | 要求 | 当前验证环境 |
 | --- | --- | --- |
 | 操作系统 | Linux/macOS/Windows 均可运行 Node 脚本 | Linux |
-| Node.js | 建议 20 LTS 或更高（README 基线） | Node.js 24 系列（开发环境实测） |
-| 浏览器 | 支持 HTML5、CSS Grid、ES5+、现代 WebSocket | 发布前以 Chrome/Edge/Safari/移动端浏览器抽查 |
-| 可选测试依赖 | `jsdom`（`test/dom.js`、`test/online.js`） | 本地通过仓库外临时安装 jsdom 26.1.0 + `NODE_PATH` 执行；CI 自动临时安装，不写入仓库依赖 |
-| 运行时依赖 | 无（站点和 `server.js` 零 npm 依赖） | 满足 |
-| 部署相关 | Nginx、systemd、TLS 证书（仅部署验收） | 按运维方案检查 |
+| Node.js | 建议 20 LTS 或更高 | Node.js 24.22.0（开发环境实测）；CI 矩阵 Node 20/24 |
+| 浏览器 | 支持 HTML5、CSS Grid、ES5+、现代 WebSocket | Playwright 1.66.1 Chromium（E2E）；发布前仍以 Chrome/Edge/Safari/移动端浏览器抽查 |
+| 可选测试依赖 | `devDependencies`：`jsdom@26.1.0`、`@playwright/test@1.66.1`（`package.json`，仅开发/CI） | `npm install` / `npm ci` 安装；未安装时 `npm test` 仍可运行核心 + 文档 + 部署测试 |
+| 运行时依赖 | 无（站点和 `server.js` 零 npm 依赖，`package.json` 无 `dependencies`） | 满足，CI 静态检查守卫 |
+| 部署相关 | Bash、OpenSSL（部署脚本测试）；真实 Nginx、systemd、TLS 证书仅目标机验收 | 部署测试在 CI Ubuntu 执行；目标机按运维方案检查 |
 
 ### 3.2 测试数据与环境变量
 
@@ -98,11 +98,13 @@
 
 ### 3.3 工具与断言方式
 
-- 使用 Node 内置 `assert` / 自定义 `ok`/`eq` 断言与测试驱动函数，无第三方测试框架。
-- `test/server.js` 通过 `require('../server.js')` 启动内存/本地测试服务器，使用 HTTP 请求与原生/Node WebSocket 客户端（含 `undici` 等）验证 REST/WS 行为。
+- 使用 Node 内置 `assert` / 自定义 `ok`/`eq` 断言与测试驱动函数；`test/run.js` 作为统一包装，检查退出码、各套成功标记并拒绝 `FAIL`/`SKIP`/`FAILED`。
+- `test/server.js` 通过 `require('../server.js')` 启动内存/本地测试服务器，使用 HTTP 请求与原生/Node WebSocket 客户端验证 REST/WS 行为。
 - `test/dom.js` 使用 `jsdom` 加载 `index.html`/脚本/样式，检查 DOM 结构、类名、状态变化与关键文本。
 - `test/online.js` 使用真实 `server.js` + jsdom 页面模拟多个真人玩家、机器人、看客，验证端到端流程。
-- 欢迎页与部署通过人工检查清单、截图、`curl`、浏览器 DevTools 完成。
+- `test/deploy/*.test.sh` 使用 Bash/OpenSSL 断言与临时目录：source `dep/lib/*.sh` 验证模板渲染，执行 `local-user-deploy.sh --dry-run` 正反例矩阵，source `dep/tls-cert.sh`（入口加 `BASH_SOURCE` 守卫）验证参数/配置/登记/认证解析/证书 SAN/部署前检查；不调用真实 certbot/Nginx、不写系统目录。
+- `e2e/game.spec.js` 使用 Playwright Chromium，`playwright.config.js` 的 `webServer` 启动真实 `node server.js`（测试端口与临时 `SS_DATA`），覆盖健康忠告、设置/规则弹窗、双人同屏、在线双页开桌落座与移动端；首次安装需 `npx playwright install chromium`。
+- 欢迎页与真实部署仍通过人工检查清单、截图、`curl`、浏览器 DevTools 完成。
 
 ---
 
@@ -111,11 +113,15 @@
 ### 4.1 测试层级
 
 ```text
-          人工验收（浏览器多尺寸 / Nginx / 真实移动设备）
+          人工/目标机验收（真实 Nginx / TLS / systemd / 多设备）
         ┌─────────────────────────────────────────────┐
+        │ e2e：Playwright Chromium 真实页面与双页在线   │
+        ├─────────────────────────────────────────────┤
         │ online：真实 server + jsdom 多玩家端到端      │
         ├─────────────────────────────────────────────┤
         │ dom：DOM / CSS 契约 / 交互与设置持久化         │
+        ├─────────────────────────────────────────────┤
+        │ deploy：模板 smoke / dry-run 矩阵 / 证书桩测试 │
         ├─────────────────────────────────────────────┤
         │ server：REST / WS / 心跳 / 静态 / 落盘         │
         ├─────────────────────────────────────────────┤
@@ -131,7 +137,23 @@
 
 ### 4.2 套件清单与运行命令
 
-运行目录：仓库根目录 `tractor-poker/`；如 `jsdom` 未安装到全局/当前解析路径，可设置 `NODE_PATH` 指向包含 `node_modules` 的目录。
+运行目录：仓库根目录 `tractor-poker/`。默认门禁无需 `npm install`：
+
+```bash
+npm test                # node test/run.js core：5 套 Node + docs-links + deploy
+npm run test:unit       # rules / smoke / auto / health-notice / server
+npm run test:docs       # node test/docs-links.js
+npm run test:deploy     # bash test/deploy/run.sh
+bash -n dep/*.sh dep/lib/*.sh test/deploy/*.sh
+```
+
+需要开发依赖（先 `npm install`；首次 E2E 前 `npx playwright install chromium`）：
+
+```bash
+npm run test:jsdom      # dom + online（缺 jsdom 会失败，不接受 SKIP）
+npm run test:e2e        # node test/run.js e2e → playwright test
+npm run test:all        # core + jsdom + e2e
+```
 
 | 套件 ID | 文件 | 类型 | 依赖 | 主要目标 | 运行命令 |
 | --- | --- | --- | --- | --- | --- |
@@ -140,27 +162,19 @@
 | T-AUTO | `test/auto.js` | 策略与托管 | 无 | 六种策略出牌多样性/合法性、整局四家出完、分数守恒、候选评估 | `node test/auto.js` |
 | T-SERVER | `test/server.js` | 服务端/协议集成 | 无 | 房间大厅、动作校验、定主两阶段、快照脱敏、静态/缓存/gzip、WS/鉴权/心跳、记录持久化、命名 | `node test/server.js` |
 | T-HEALTH | `test/health-notice.js` | 健康忠告组件时序/输入 | 无 | 假 DOM/假时钟：首屏 2 秒、180ms 淡出、真实输入拦截、程序化事件放行、BFCache 重放、可见性暂停/恢复、无持久化访问 | `node test/health-notice.js` |
-| T-DOM | `test/dom.js` | DOM/CSS/交互契约 | `jsdom`（缺失自动 SKIP） | 页面结构、三栏/响应式契约、状态条、评估、前几轮、规则/结算/托管、双人同屏、思考流程、健康忠告静态契约、无 JS 错误 | `node test/dom.js` |
-| T-ONLINE | `test/online.js` | 端到端在线 | `jsdom`（缺失自动 SKIP） | 真实服务 + 多页面：开桌/落座/转桌、看客、托管与接管、回顾落盘、离开回单机、反复进出、定主两阶段 | `node test/online.js` |
+| T-DOM | `test/dom.js` | DOM/CSS/交互契约 | `jsdom`（缺失打印 SKIP） | 页面结构、三栏/响应式契约、状态条、评估、前几轮、规则/结算/托管、双人同屏、思考流程、健康忠告静态契约、无 JS 错误 | `node test/dom.js` 或 `npm run test:dom`（包装拒绝 SKIP） |
+| T-ONLINE | `test/online.js` | 端到端在线 | `jsdom`（缺失打印 SKIP） | 真实服务 + 多页面：开桌/落座/转桌、看客、托管与接管、回顾落盘、离开回单机、反复进出、定主两阶段 | `node test/online.js` 或 `npm run test:online`（包装拒绝 SKIP） |
+| T-DEPLOY | `test/deploy/nginx-render.test.sh`、`local-dryrun.test.sh`、`tls-cert.test.sh`、`run.sh` | 部署脚本/模板/证书工具测试 | Bash、OpenSSL（无 npm） | 模板渲染 smoke（single/split/端口/证书目录/路由/敏感路径/残留占位失败）；`local-user-deploy.sh --dry-run` 正反例矩阵；`tls-cert.sh` CLI/root 守卫/配置/登记/认证解析/证书配对与 SAN/部署前检查 | `npm run test:deploy` 或 `bash test/deploy/run.sh` |
+| T-E2E | `e2e/game.spec.js`、`playwright.config.js` | 真实浏览器端到端 | `@playwright/test` + Chromium | 健康忠告展示/拦截/刷新重放/无存储抑制；规则与设置弹窗、双人同屏与字号；在线开桌/房间列表加入/双页落座开局；手机菜单开合、弹窗、无横向溢出 | `npm run test:e2e` |
+| T-DOCS | `test/docs-links.js` | 文档链接检查 | 无 | README/AGENTS/CONTRIBUTING/SECURITY/`doc/**/*.md`/`.github/**/*.md` 相对链接目标存在性 | `node test/docs-links.js` 或 `npm run test:docs` |
 
-带本地 `jsdom` 的示例：
-
-```bash
-cd /path/to/tractor-poker
-export NODE_PATH=/path/to/node_modules   # 例如 /tmp/opencode/jt/node_modules
-for t in rules smoke auto health-notice server dom online; do
-  echo \"== $t ==\"
-  node \"test/$t.js\" || exit 1
-done
-```
-
-> 注意：`dom`、`online` 在找不到 `jsdom` 时会打印 `SKIP` 并以退出码 0 结束。因此 CI/发布门禁必须检查日志中是否确实执行了断言，不能只看退出码。
+> 注意：`dom`、`online` 在找不到 `jsdom` 时会打印 `SKIP` 并以退出码 0 结束。因此 CI/发布门禁必须通过 `test/run.js`/`npm run test:jsdom` 检查日志中确实出现成功标记且无 `SKIP`/`FAIL`，不能只看裸 `node` 命令的退出码。
 
 ---
 
 ## 5. 测试基线判定
 
-**最近核对**：2026-12-29。**环境**：Linux、Node.js v24.22.0；jsdom 通过仓库外临时目录（26.1.0）+ `NODE_PATH` 提供。具体通过数随用例增删变化，本文档不再把固定计数作为门禁。
+**最近核对**：2026-12-29。**环境**：Linux、Node.js v24.22.0、npm 11.19.1、`jsdom@26.1.0`、`@playwright/test@1.66.1`（Chromium）。具体通过数随用例增删变化，本文档不把固定计数作为门禁。
 
 | 套件 | 命令 | 通过标准 | 覆盖说明 |
 | --- | --- | --- | --- |
@@ -169,11 +183,13 @@ done
 | T-AUTO | `node test/auto.js` | 退出码 0，输出 `ALL AUTO STRATEGY TESTS PASSED` | 6 种托管策略合法性、评估多样性、整局运行。 |
 | T-HEALTH | `node test/health-notice.js` | 退出码 0，输出 `health-notice: passed=<N> failed=0` | 纯 Node 假 DOM/假时钟：2 秒/180ms 时序、输入拦截、BFCache、可见性、无持久化。 |
 | T-SERVER | `node test/server.js` | 退出码 0，输出 `server: passed=<N> failed=0` | 大厅/裁剪/动作/定主两阶段/落盘/静态缓存压缩/房间 API/鉴权/WS 推送与心跳。 |
-| T-DOM | `node test/dom.js`（需 jsdom） | 退出码 0，输出 `ALL DOM TESTS PASSED` 且日志无 `SKIP`/`FAIL` | 18 个章节：DOM/CSS 契约、弹窗、布局、移动端、双人同屏、规则文案、无 JS 运行时错误。 |
-| T-ONLINE | `node test/online.js`（需 jsdom） | 退出码 0，输出 `online: passed=<N> failed=0` 且日志无 `SKIP`/`FAIL` | 11 个端到端章节：真实 `server.js` + jsdom 页面。 |
+| T-DOM | `npm run test:dom`（需 jsdom） | 退出码 0，输出 `ALL DOM TESTS PASSED` 且无 `SKIP`/`FAIL` | 18 个章节：DOM/CSS 契约、弹窗、布局、移动端、双人同屏、规则文案、无 JS 运行时错误。 |
+| T-ONLINE | `npm run test:online`（需 jsdom） | 退出码 0，输出 `online: passed=<N> failed=0` 且无 `SKIP`/`FAIL` | 11 个端到端章节：真实 `server.js` + jsdom 页面。 |
+| T-DEPLOY | `npm run test:deploy` | 退出码 0，输出 `deploy: passed=<N> failed=0` 且无 `FAIL`/`SKIP` | 模板渲染 smoke、dry-run 正反例、证书脚本 CLI/配置/证书函数桩测试（不执行真实签发/部署）。 |
+| T-E2E | `npm run test:e2e` | 退出码 0，输出 `N passed`，无 `skipped`/`failed` | Chromium 真实页面：健康忠告、规则/设置/双人同屏、在线双页、移动端。 |
 | T-DOCS | `node test/docs-links.js` | 退出码 0，输出 `broken=0` | 文档相对链接目标存在性。 |
 
-**判定规则**：退出码 0 + 对应成功标记 + 日志无 `FAIL`；`dom.js`/`online.js` 必须确认不是 `SKIP`（缺 jsdom 时仍以 0 退出）。当前全部 7 套 JS 测试与文档链接检查均通过。若通过数明显变化，应在提交说明/测试报告中记录新增或调整的用例，但不要把固定数字写死为门禁。
+**判定规则**：退出码 0 + 对应成功标记 + 日志无 `FAIL`/`FAILED`；`dom`/`online` 必须确认不是 `SKIP`（缺 jsdom 时裸命令仍以 0 退出，包装脚本会失败）。`node test/run.js core`/`jsdom`/`e2e`/`all` 统一执行这些检查。若通过数明显变化，应在提交说明/测试报告中记录新增或调整的用例，但不要把固定数字写死为门禁。
 
 ---
 
@@ -294,17 +310,28 @@ done
 | 可见性暂停/恢复 | 计时 500ms 后切后台暂停并清除 timer；后台停留 5 秒不消失；恢复可见后按剩余约 1500ms 继续，到点淡出隐藏；后台调 `show()` 先显示不计时，前台恢复后计满 2 秒。 | FR-24 |
 | 重复 show/dismiss 与无持久化 | `show()` 重置完整 2 秒；`dismiss()` 立即隐藏并清计时器；源码（去注释）不访问 localStorage/sessionStorage/document.cookie，且常量 `DURATION_MS=2000`/`FADE_MS=180`。 | FR-24 |
 
-### 6.8 T-DEPLOY：部署脚本、模板与证书工具（桩测试脚本待入库）
+### 6.8 T-DEPLOY：部署脚本、模板与证书工具（`test/deploy/`，CI 自动运行）
 
-> 说明：部署脚本的模板渲染 smoke、`--dry-run` 矩阵与 `tls-cert.sh` 端到端桩测试当前尚未随仓库提供（后续阶段迁入）；以下为人工/目标机验收清单，不由当前 CI 覆盖。CI 仅执行 `bash -n dep/*.sh dep/lib/*.sh`。
+`test/deploy/run.sh` 依次执行三个测试脚本，输出统一 `deploy: passed=<N> failed=0`；`test/run.js core` 与 CI `core` job 会运行它。测试只校验本地参数/模板/函数，不连接目标机、不调用真实 certbot/Nginx、不写系统目录。
 
 | 验证项 | 关键验证点 | 对应需求 |
 | --- | --- | --- |
-| 脚本语法 | `bash -n dep/*.sh dep/lib/*.sh` 全部通过；旧 `dep/nginx.conf`/`dep/nginx.single.conf` 不存在。 | FR-22/25 |
-| 模板渲染 smoke | 模拟 single/split 配置调用 `tp_render_nginx`，渲染结果无残留 `@@KEY@@`/条件标记；主域名/门户 `/` 内部重写返回 welcome，`/welcome` 302 `/welcome.html`，`/play/poker` 目标正确；single 含根 `/api/` 反代、`GAME_BASE_PATH` 301/302 与新旧敏感路径 404；split 游戏 server 与门户默认 404 正确。 | FR-22/25 |
-| 操作机 dry-run 正反例 | 验证 test IP+single+自签（system/user）、production system single/split、production user single、test user split、自定义端口与 `--game-base-path`；拒绝 production IP、user letsencrypt、production selfsigned 未 `--allow-selfsigned`、user 低端口、user 自定义路径/服务名、旧 `--domain`、缺 `--site-mode`/split 缺 game、保留 `/api/` 路径。 | FR-22/25 |
-| `tls-cert.sh` 端到端桩测试（待入库） | unshare fake root + stub certbot/nginx/systemctl：参数校验与非 root 拒绝；webroot/DNS/manual 认证与登记复用；`issue`/`renew`/`--lineage`/`--update-domains`/`--dry-run`/`--force`；deploy-hook 过滤与未知 lineage 忽略返回 0；证书原子部署、`.prev`、nginx 失败回滚；status 的 live 缺失/登记域名不一致/SAN 不覆盖失败并返回非零；不输出私钥/凭据。 | FR-25 |
-| 验收库静态/桩检查 | HTTP→HTTPS `Location` 精确目标、多主机名 `--resolve`/`--connect-to`、`--verify-tls`/`--insecure`、`--skip-verify` 跳过全部验收、single/split 与高端口 URL 生成（静态审查，真实 Nginx/HTTPS 需目标机验证）。 | FR-22/25 |
+| 脚本语法与静态检查 | `bash -n dep/*.sh dep/lib/*.sh test/deploy/*.sh` 全部通过；旧 `dep/nginx.conf`/`dep/nginx.single.conf` 不存在；CI 守卫 `package.json` 保持 `private` 且无运行时 `dependencies`。 | FR-22/25 |
+| 模板渲染 smoke（`nginx-render.test.sh`） | 调用 `tp_render_nginx` 渲染：single/system（`user` 指令、HTTP/HTTPS、`http2 on`、HTTP→HTTPS 301、`/` 内部重写欢迎页、`/welcome` 302、`/play/poker` 302 `/poker/`、`/poker/` 反代 Node 根、根 `/api/` 反代、敏感目录/说明文档/`package.json`/欢迎页 404、WebSocket Upgrade/超时、`$uri` 日志格式、安全头、TLS 协议、请求体上限、不含 split 域名/健康忠告注入）；split/自定义端口与证书目录（门户 apex+www 与游戏 server、`/play/poker` 302 游戏子域名并带端口、分离证书目录、游戏反代、欢迎页 404、不含 single 挂载/主机）；single/user（无 `user` 指令、8080/8443/18080、跳转保留端口、运行时目录）；legacy HTTP/2 语法；残留 `@@UNKNOWN@@` 与缺少模板必须失败。 | FR-22/25 |
+| 操作机 `--dry-run` 矩阵（`local-dryrun.test.sh`） | 临时目录放置 6 个源码占位包，覆盖 test/system/single/selfsigned+IP、production/user/single/manual、production/system/split/letsencrypt、production/user/split/manual、production/system/selfsigned+`--allow-selfsigned`、自定义端口/路径/Node 主机与 `--runtime-mode` 别名、system 自定义目录/服务名/root 方法、`--help` 与 `--rollback/--reconfigure/--skip-verify/--insecure` 等选项；反例拒绝缺 `--host`/`--site-mode`、旧 `--domain`、production IP、production 自签未显式允许、user `letsencrypt`、user 低端口、user 自定义系统路径、single 传 `--portal-domain`、split 缺域名/游戏域名是 IP、root SSH 用户、缺失/空源码包、非法 `--env/--site-mode/--game-base-path`、保留 `/api/`、端口冲突与未知参数；断言输出正交配置、拓扑、端口、路径、证书目录、TLS 校验与 root 策略。 | FR-22/25 |
+| `tls-cert.sh` 桩测试（`tls-cert.test.sh`） | 入口通过 `BASH_SOURCE` 守卫使函数可 source 测试：CLI `--help`/无参数/未知命令/命令顺序/认证方式互斥/`--dns-credentials`/`--manual-cleanup-hook`/manual challenge/renew/status 位置参数/deploy-hook 参数/未知选项；非 root 执行拒绝（root 环境跳过该断言）；`build_lineages` single/split 共享/分离；`sanitize_name`；system `deploy.conf` 加载、user 配置与旧 schema/缺失配置拒绝；`validate_registry_values` 合法与非法 lineage/目录/域名/认证方式/DNS/manual 字段；`resolve_auth_settings` webroot/DNS 插件前缀/manual hooks/非法 email/相对 webroot；`build_certbot_auth_args`；OpenSSL 生成测试证书验证 `cert_pair_valid`/`cert_covers_domains`（不匹配私钥、缺 SAN、通配符只覆盖单层）；`deploy_certificate_from_live` 缺 live 证书时安全失败；deploy-hook 缺 lineage 报错与未知 lineage 忽略返回 0。未覆盖真实 certbot 签发/续期/nginx reload/原子回滚，需目标机验收。 | FR-25 |
+| 验收库静态/目标机检查 | HTTP→HTTPS `Location` 精确目标、多主机名 `--resolve`/`--connect-to`、`--verify-tls`/`--insecure`、`--skip-verify` 跳过全部验收、single/split 与高端口 URL 生成由 `verify.sh` 实现并在目标机验收（7.2 节）。 | FR-22/25 |
+
+### 6.9 T-E2E：真实浏览器端到端（`e2e/game.spec.js`，Chromium）
+
+`playwright.config.js` 以 `webServer` 启动真实 `node server.js`（固定测试端口 `18129`，可被 `E2E_PORT` 覆盖；临时 `SS_DATA`，`SS_DECLARE_THINK_MS=0`、`SS_BOT_DELAY_MS=1`、`SS_PLAY_DELAY_MS=5`、`SS_TRICK_MS=5`、`SS_ABSENT_GRACE_MS=500`），每个用例收集 `pageerror` 并要求为空；`test/run.js e2e` 检查 `N passed` 且无 `skipped/failed`。
+
+| 用例 | 关键验证点 | 对应需求 |
+| --- | --- | --- |
+| 健康忠告 | 首屏可见、标准标题与正文；真实鼠标点击被遮罩拦截、设置弹窗保持隐藏；localStorage/sessionStorage 无 health/notice 抑制键；约 2 秒后隐藏且 25 张手牌可见；刷新后再次显示并再次拦截。 | FR-24 |
+| 规则/设置/双人同屏 | 规则弹窗打开/关闭与正文；设置弹窗打开/关闭；切换对家为真人对局重开并出现玩家 2 工具栏与 25 张手牌；字号按钮切换 `fs-large/fs-xl`；无页面错误。 | FR-07/09/12/14/15 |
+| 在线双页 | A 开桌获得二字房名并落座东；B 通过房间列表点选房名、填昵称加入并落座北；A 将西/南设为机器人并开始；双方大厅关闭、进入在线牌局、成员卡展示“东家/北家”、状态条显示房名。 | FR-16/17/18/19 |
+| 手机视口 | 390×844 下菜单按钮可见、初始 `aria-expanded=false`、展开后顶栏 `.open` 且规则按钮可见、规则弹窗可开/关；收起后页面/body/手牌区 `scrollWidth` 不超过视口/容器宽度。 | FR-12/14 |
 
 ---
 
@@ -354,17 +381,17 @@ done
 ### 8.1 进入测试准则
 
 - 需求/设计已更新，代码通过基本语法检查（如 `node --check server.js`、`node --check js/engine.js` 等）。
-- 测试环境具备 Node.js；运行 DOM/在线套件时 `jsdom` 可解析（或明确记录为 SKIP）。
+- 测试环境具备 Node.js；运行 DOM/在线套件时 `jsdom` 可解析，运行 E2E 时 Playwright Chromium 可用（不得以 `SKIP` 作为发布依据）。
 - 测试不依赖真实生产数据；临时目录可写；端口可用或由测试自行选择。
 - 变更点对应的测试已补充或明确回归范围。
 
 ### 8.2 退出/发布准则
 
-1. 7 套测试全部通过：`rules`、`smoke`、`auto`、`health-notice`、`server` 必须无额外依赖执行并 0 failed；`dom`、`online` 必须在具备 `jsdom` 的环境执行并 0 failed（不允许以 SKIP 作为发布依据）。
+1. 自动化门禁全部通过：`npm test`（5 套 Node 核心 + 文档链接 + 部署脚本测试）无失败；`npm run test:jsdom`（`dom`/`online`）无 `SKIP`/失败；`npm run test:e2e`（Chromium 真实页面）无 `skipped`/失败；`bash -n dep/*.sh dep/lib/*.sh test/deploy/*.sh` 与 `git diff --check` 通过。
 2. 新增/修改功能有对应测试或人工验收记录；无 S1/S2 级未关闭缺陷。
-3. 人工界面检查与部署验收清单通过；健康忠告首屏/刷新/BFCache 2 秒与输入拦截实测通过；single 主域名 `/` 欢迎页与 `/play/poker`→`/poker/`、split 门户 apex/www `/play/poker`→游戏子域名、游戏入口、single 根 `/api/` 与证书 SAN 实测通过；欢迎页占位备案号在正式上线前已替换。
-4. 文档与代码/配置一致（环境变量、接口、路径、链接、测试命令、双/单域名行为）。
-5. 发布包含 `js/health-notice.js`/`css/health-notice.css` 且不含临时测试数据/敏感令牌/证书私钥；备份已完成。
+3. 人工界面检查与目标机部署验收清单通过；健康忠告首屏/刷新/BFCache 2 秒与输入拦截实测通过；single 主域名 `/` 欢迎页与 `/play/poker`→`/poker/`、split 门户 apex/www `/play/poker`→游戏子域名、游戏入口、single 根 `/api/` 与证书 SAN 实测通过；欢迎页占位备案号在正式上线前已替换。部署自动化测试通过不能替代真实证书签发/Nginx/systemd 目标机演练。
+4. 文档与代码/配置一致（环境变量、接口、路径、链接、测试命令、双/单域名行为）；README/用户指南/架构/ADR/Skill/CI 描述同步。
+5. 发布包含 `js/health-notice.js`/`css/health-notice.css` 且不含 `node_modules/`、测试临时数据/敏感令牌/证书私钥；备份已完成。
 
 ### 8.3 缺陷分级
 
@@ -379,7 +406,7 @@ done
 
 1. 记录复现步骤、环境、预期/实际、日志与截图；优先保留最小复现与失败断言。
 2. 定位所属层：规则（engine）、策略（bots）、房间（table）、传输（server/ws/net）、表现（app/css/health-notice）、部署（nginx/scripts）。
-3. 修复后补充/调整自动化测试，确保先失败后通过；运行全部 7 套回归（无 jsdom 环境至少运行 5 套无依赖测试并记录 SKIP）。
+3. 修复后补充/调整自动化测试，确保先失败后通过；按改动范围运行 `npm test`，涉及 DOM/在线运行 `npm run test:jsdom`，涉及页面/交互运行 `npm run test:e2e`（不得以 `SKIP` 代替执行）。
 4. 涉及协议/数据格式/部署路径变更同步更新详细设计、运维方案与测试矩阵；S1/S2 需复盘根因。
 
 ---
@@ -388,13 +415,14 @@ done
 
 | 风险 | 影响 | 应对 |
 | --- | --- | --- |
-| `jsdom` 缺失导致 `dom`/`online` SKIP | 退出码仍为 0，误判通过 | 发布门禁检查日志是否含 `SKIP` 与通过计数；固定测试环境安装 `jsdom`。 |
+| `jsdom` 缺失导致 `dom`/`online` SKIP | 裸命令退出码仍为 0，误判通过 | 统一使用 `npm run test:jsdom`/`test/run.js`，检查成功标记并拒绝 `SKIP`/`FAIL`，CI 使用 `npm ci` 安装锁定开发依赖。 |
+| 真实浏览器/移动端问题在 jsdom 中不可见 | 响应式、遮罩拦截或 Playwright MCP 探索问题漏测 | 运行 `npm run test:e2e`（Chromium），保留 7.1 节多视口人工检查；MCP 仅辅助探索，回归需固化为 E2E。 |
 | 在线/心跳测试依赖定时器与机器负载 | 偶发超时/抖动 | 使用缩短的测试延时、合理等待窗口；避免并行运行多个占用端口的套件；失败先区分真实回归与环境抖动。 |
 | 随机牌局偶发边界 | 冒烟/自动测试不稳定 | 规则/策略断言用固定输入或确定性 `rng`；整局测试保留足够不变量断言（守恒、合法、四家出完）。 |
-| jsdom 无法验证真实布局/触摸 | 响应式或手势缺陷漏测 | 保留 DOM/CSS 契约测试，并在发布前进行 7.1 多视口人工检查；必要时补充浏览器自动化/截图对比。 |
+| jsdom 无法验证真实布局/触摸 | 响应式或手势缺陷漏测 | 保留 DOM/CSS 契约测试与 Playwright E2E，并在发布前进行 7.1 多视口人工检查；必要时补充截图对比。 |
 | 测试污染数据/端口冲突 | 干扰开发或真实记录 | 使用临时目录与测试注入；测试前后清理；不把默认 `data/` 当测试目录。 |
 | 仅测单机未测在线差异 | 在线状态机/脱敏/重连回归 | `server` 与 `online` 作为发布必跑；任何 `table.js`/`server.js`/`net.js` 改动必须同时跑两套。 |
-| 部署配置未实测 | HTTPS/WSS/屏蔽路径失效 | 按 7.2 在预发或生产低峰完整验收；证书到期前续期演练；核对 single/split 主域名 `/` 欢迎页、`/play/poker` 精确跳转、根 `/api/`、证书 SAN 与 system/user 权限边界。 |
+| 部署配置未实测 | HTTPS/WSS/屏蔽路径失效；模板/dry-run 自动化通过但目标机仍异常 | `npm run test:deploy` 持续覆盖模板渲染、dry-run 正反例与证书参数/函数；按 7.2 在预发或生产低峰完整验收真实证书、Nginx、systemd/service 与 WSS；证书到期前续期演练；核对 single/split 主域名 `/` 欢迎页、`/play/poker` 精确跳转、根 `/api/`、证书 SAN 与 system/user 权限边界。 |
 | 发布包过旧缺少健康忠告/新部署资产 | 游戏首屏无遮罩、部署脚本关键文件检查失败或仍为旧模板配置 | 部署前重建/同步 `tractor-poker.tar.gz` 并确认含 `js/health-notice.js`/`css/health-notice.css`/`dep/nginx.conf.tmpl`/`dep/lib/`/`dep/ecs-only-user-deploy.sh`/`dep/tls-cert.sh`；`--check-public`/人工验证健康忠告与 single/split 路由。 |
 | 健康忠告计时/BFCache/输入拦截回归 | 遮罩过早点消失、刷新不重放或真实操作穿透 | `T-HEALTH` 无依赖时序测试 + `T-DOM` 静态断言必须运行；真实浏览器验证打开/刷新/BFCache、可见性切换、reduced-motion 与清 Storage；禁止用持久化存储抑制。 |
 | 证书 SAN 漏域名或续期遗漏 | 门户 apex/www、游戏子域名或 single 主机名证书告警/不可用 | 上线前用 `tls-cert.sh status`/`openssl` 核对 SAN/有效期/私钥配对；多游戏子域名优先 DNS-01 通配符；续期/部署失败自动回滚 `.prev`，复验入口。 |
@@ -427,10 +455,10 @@ done
 | FR-19 | T-SERVER 动作校验/裁剪/鉴权/WS 裁剪；T-ONLINE 转桌/看客/出牌；`net` 只读门面 | DevTools 检查快照 |
 | FR-20 | T-SERVER 心跳/同名回来/WS 鉴权/主动拉快照；T-ONLINE 退出接管/反复进出 | 断网/刷新/代理超时实测 |
 | FR-21 | T-SERVER 完整一局记录/HTTP 记录/下一局；T-ONLINE 磁盘记录 | 重启后记录检查、备份恢复 |
-| FR-22 | T-SERVER 静态/缓存压缩/路径穿越/body 限制；T-SERVER 环境变量 | 7.2 部署验收全部项 |
-| FR-23 | 欢迎页 jsdom 交互检查（人工/脚本）、占位备案检查、`/play/poker` 入口静态检查 | 7.1 欢迎页多尺寸；7.2 门户欢迎页与双升扑克跳转 |
-| FR-24 | T-HEALTH 全部用例组；T-DOM 健康忠告静态契约 | 7.1 健康忠告打开/刷新/BFCache/可见性/无障碍；7.2 游戏健康标记与公共资产 |
-| FR-25 | T-SERVER 静态/路径安全；T-DEPLOY 模板渲染 smoke、dry-run 矩阵、`tls-cert.sh` 桩测试；脚本/模板审查 | 7.2 single/split 主域名欢迎页、`/play/poker` 跳转、根 `/api/`、证书 SAN、敏感路径 404、旧模式拒绝与 `--check-public` |
+| FR-22 | T-SERVER 静态/缓存压缩/路径穿越/body 限制；T-SERVER 环境变量；T-DEPLOY 模板渲染 smoke 与 dry-run 矩阵 | 7.2 部署验收全部项 |
+| FR-23 | T-E2E 页面加载/健康忠告与单机入口；欢迎页 jsdom 交互检查（人工/脚本）、占位备案检查、`/play/poker` 入口静态与 T-DEPLOY 模板渲染 smoke | 7.1 欢迎页多尺寸；7.2 门户欢迎页与双升扑克跳转 |
+| FR-24 | T-HEALTH 全部用例组；T-DOM 健康忠告静态契约；T-E2E 健康忠告真实点击拦截/刷新重放/无存储抑制 | 7.1 健康忠告打开/刷新/BFCache/可见性/无障碍；7.2 游戏健康标记与公共资产 |
+| FR-25 | T-SERVER 静态/路径安全；T-DEPLOY 模板渲染 smoke、dry-run 矩阵、`tls-cert.sh` 参数/配置/证书函数桩测试；脚本/模板审查 | 7.2 single/split 主域名欢迎页、`/play/poker` 跳转、根 `/api/`、证书 SAN、敏感路径 404、旧模式拒绝与 `--check-public` |
 | NFR-01 | T-SERVER 缓存压缩/广播去重/快照缓存；性能参考 | 上线前压测按需 |
 | NFR-02 | T-SERVER 心跳/落盘/坏文件；T-ONLINE 断线/接管/刷新 | 断网恢复演练 |
 | NFR-03 | T-SERVER 路径穿越/鉴权/裁剪/body 限制 | 7.2 屏蔽路径/日志/TLS 检查 |
@@ -451,7 +479,7 @@ done
 
 - 代码版本/提交：<git rev-parse HEAD 或工作区说明>
 - 环境：<OS / Node 版本 / jsdom 版本>
-- 执行范围：<rules / smoke / auto / health-notice / server / dom / online / 人工 / 部署>
+- 执行范围：<core（rules/smoke/auto/health-notice/server/docs-links/deploy） / jsdom（dom/online） / e2e / 人工 / 目标机部署>
 
 | 套件 | 退出码 | 通过数 | 失败数 | 备注 |
 | --- | --- | --- | --- | --- |
@@ -462,6 +490,8 @@ done
 | server |  |  |  |  |
 | dom |  |  |  | 需 jsdom，确认无 SKIP |
 | online |  |  |  | 需 jsdom，确认无 SKIP |
+| deploy |  |  |  | 模板 smoke / dry-run 矩阵 / 证书桩测试 |
+| e2e |  |  |  | Playwright Chromium，确认无 skipped |
 | docs-links |  |  |  | 无额外依赖 |
 
 - 失败/跳过明细：<用例、日志、关联缺陷>
@@ -472,22 +502,18 @@ done
 
 ### 11.2 最小回归清单
 
-- [ ] `node test/rules.js` 输出 `ALL RULE UNIT TESTS PASSED`
-- [ ] `node test/smoke.js` 输出 `ALL SMOKE TESTS PASSED`
-- [ ] `node test/auto.js` 输出 `ALL AUTO STRATEGY TESTS PASSED`
-- [ ] `node test/health-notice.js` 输出 `passed=<N> failed=0`（无需 jsdom）
-- [ ] `node test/server.js` 输出 `passed=<N> failed=0`
-- [ ] `node test/dom.js` 输出 `ALL DOM TESTS PASSED`（需 jsdom，确认非 `SKIP`）
-- [ ] `node test/online.js` 输出 `passed=<N> failed=0`（需 jsdom，确认非 `SKIP`）
-- [ ] `node test/docs-links.js` 输出 `broken=0`
+- [ ] `npm test` 退出码 0，输出包含各套成功标记与 `deploy: passed=<N> failed=0`、`test-run(core): ... failed=0 suites`
+- [ ] `npm run test:jsdom` 退出码 0，`dom`/`online` 均实际执行（非 `SKIP`）
+- [ ] `npm run test:e2e` 退出码 0，Playwright 输出 `N passed` 且无 `skipped/failed`
+- [ ] `bash -n dep/*.sh dep/lib/*.sh test/deploy/*.sh` 与 `git diff --check` 通过
 - [ ] 检查日志无 `SKIP`、无未捕获异常、无端口/临时目录残留
-- [ ] 修改涉及界面时完成多视口人工检查
+- [ ] 修改涉及界面时完成多视口人工检查（E2E 覆盖健康忠告、设置/规则、双人同屏、在线双页与手机无横向溢出）
 - [ ] 修改涉及健康忠告时实测打开、刷新、BFCache 重放与真实输入拦截
 - [ ] 修改涉及服务端/协议时完成 HTTPS/WSS、single/split 路由、根 `/api/` 与敏感路径屏蔽检查
-- [ ] 修改涉及部署脚本/模板/证书工具时运行 `bash -n`、模板渲染 smoke、`local-user-deploy.sh --dry-run` 矩阵、`tls-cert.sh` 桩测试与实机 `--check-public`（自动化脚本待入库，未入库前按人工验收并记录阻塞）
-- [ ] 文档链接、环境变量、接口字段与代码一致
+- [ ] 修改涉及部署脚本/模板/证书工具时运行 `npm run test:deploy`，并按改动范围执行目标机/实机 `--check-public`、证书签发/续期与 Nginx reload 验收
+- [ ] 文档链接、环境变量、接口字段与代码一致（`npm run test:docs`）
 
 ---
 
-*最近一次核对：2026-12-29，Linux + Node.js v24.22.0，jsdom 26.1.0 通过仓库外临时目录 `NODE_PATH` 提供。`rules`/`smoke`/`auto`/`health-notice`/`server`/`dom`/`online` 七套 JS 测试与 `docs-links` 均实际执行并通过；判定以成功标记 + 无 `SKIP`/`FAIL` 为准，不记录固定计数。部署模板 smoke、`local-user-deploy.sh --dry-run` 矩阵与 `tls-cert.sh` 桩测试的自动化脚本尚未随仓库提供（后续阶段迁入），当前不得视为 CI 已覆盖；真实 Nginx/HTTPS/实机部署与浏览器人工验收仍需在目标环境完成。*
+*最近一次核对：2026-12-29，Linux + Node.js v24.22.0、npm 11.19.1，开发依赖 `jsdom@26.1.0`、`@playwright/test@1.66.1`（Chromium）。`npm test`（核心 Node 5 套 + 文档链接 + 部署脚本测试）、`npm run test:jsdom` 与 `npm run test:e2e` 均实际执行并通过；判定以成功标记 + 无 `SKIP`/`FAIL`/`skipped` 为准，不记录固定计数作为门禁。`test/deploy/` 已入库并由 CI `core` job 执行，覆盖模板渲染 smoke、dry-run 矩阵与证书工具参数/校验/证书函数桩测试；真实 Nginx/HTTPS/证书签发/实机部署与浏览器人工验收仍需在目标环境完成。*
 "})

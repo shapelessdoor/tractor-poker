@@ -1,6 +1,6 @@
 # 参与贡献（CONTRIBUTING）
 
-欢迎提交问题、文档改进与代码贡献。提交前请阅读 `AGENTS.md`（项目规则正本）与本文档。
+欢迎提交问题、文档改进与代码贡献。提交前请阅读 `AGENTS.md`（项目规则正本）与本文档；玩家玩法与操作说明见 [`doc/USER_GUIDE.md`](doc/USER_GUIDE.md)，长期架构决策见 [`doc/adr/`](doc/adr/README.md)。
 
 ## 行为准则
 
@@ -11,52 +11,53 @@
 ## 开发环境
 
 - Node.js 20 LTS 或更高版本（开发环境实测 Node.js 24）。
-- 不需要 `npm install` 即可运行站点、服务端与 5 套无依赖测试；仓库刻意保持**零运行时 npm 依赖、无构建、无打包**。
-- 可选：需要运行 `test/dom.js` 与 `test/online.js` 时安装 `jsdom`（可放在仓库外并通过 `NODE_PATH` 指向）。
+- 运行站点、在线服务端与默认测试不需要 `npm install`：仓库刻意保持**零运行时 npm 依赖、无构建、无打包**。
+- 可选：运行 `test/dom.js` / `test/online.js` 与 Playwright E2E 需要开发依赖（`jsdom`、`@playwright/test`），仓库根 `package.json` 的 `devDependencies` 仅用于此：
 
 ```bash
-# 单机静态预览
-python3 -m http.server 8000
-
-# 在线服务端（默认 http://localhost:8080）
-node server.js
-
-# 无依赖测试（必需）
-node test/rules.js
-node test/smoke.js
-node test/auto.js
-node test/health-notice.js
-node test/server.js
-node test/docs-links.js
-
-# 可选 jsdom 测试
-node test/dom.js
-node test/online.js
-
-# 脚本与差异检查
-bash -n dep/*.sh dep/lib/*.sh
+# 默认门禁（无需 npm install）
+npm test                 # Node 核心 + 文档链接 + 部署脚本测试，检查成功标记/禁止 SKIP
+npm run test:unit
+npm run test:deploy      # bash test/deploy/run.sh
+npm run test:docs
+bash -n dep/*.sh dep/lib/*.sh test/deploy/*.sh
 git diff --check
+
+# 浏览器/DOM 测试（先安装开发依赖）
+npm install
+npm run test:jsdom       # dom + online（需要 jsdom，禁止 SKIP）
+npx playwright install chromium
+npm run test:e2e         # Playwright 真实页面端到端
+npm run test:all         # core + jsdom + e2e
 ```
 
-> `test/dom.js` / `test/online.js` 找不到 `jsdom` 时会打印 `SKIP` 并以退出码 0 结束。请不要把 `SKIP` 当作通过；CI 会临时安装 `jsdom` 并检查日志中确实出现成功标记且没有 `SKIP` / `FAIL`。
+也可以直接预览：
+
+```bash
+python3 -m http.server 8000   # 单机静态预览
+node server.js                # 在线服务端（默认 http://localhost:8080）
+```
+
+> `test/dom.js` / `test/online.js` 找不到 `jsdom` 时会打印 `SKIP` 并以退出码 0 结束。请不要把 `SKIP` 当作通过；`npm run test:jsdom` 与 CI 会检查成功标记并拒绝 `SKIP` / `FAIL`。部署测试（`npm run test:deploy`）覆盖 Nginx 模板渲染 smoke、`local-user-deploy.sh --dry-run` 正反例矩阵与 `tls-cert.sh` 参数/校验/证书函数桩测试；真实证书签发/目标机部署仍需按 `doc/OPERATIONS.md` 验收。
 
 ## 修改约定
 
-- 保持零运行时依赖、无构建、无打包与经典 `<script>` 加载方式；不引入框架、编译器或打包器。
+- 保持零运行时依赖、无构建、无打包与经典 `<script>` 加载方式；不引入框架、编译器或打包器；`package.json` 新增包只能进 `devDependencies`。
 - 前端沿用 ES5 兼容写法（`var` / `function` / IIFE），不要改成 ES Modules；不要破坏性重命名 UMD 全局名 `ShuangSheng*`。
 - 服务端只使用 Node.js 内置模块；优先把可复用逻辑写成纯函数并从 Node 直接测试。
 - 单机 `js/app.js` 与在线 `js/table.js` 共用同一套规则语义，改动规则/阶段时两边都要检查。
-- 行为、接口、环境变量、部署参数或测试命令变化时，同步更新 `doc/` 下对应文档与 `README.md`。
-- 不手改 `.claude/skills/gitnexus-*`；GitNexus 配置见 `AGENTS.md`（`.gitnexusrc` 已禁止其改写 `AGENTS.md` / `CLAUDE.md`）。
+- 行为、接口、环境变量、部署参数或测试命令变化时，同步更新 `doc/` 下对应文档、`README.md` 与项目专用 Skill（如涉及工作流/命令）；长期决策新增 ADR。
+- 不手改 `.claude/skills/gitnexus-*`；GitNexus 是可选本地工具（配置见 `AGENTS.md`，`.gitnexusrc` 已禁止其改写 `AGENTS.md` / `CLAUDE.md`）。
+- 项目级 Playwright MCP 配置在 `opencode.json`，项目 Skill 在 `.opencode/skills/tractor-poker/SKILL.md`；它们不是运行时或 CI 前置依赖。
 - 详见 [`AGENTS.md`](AGENTS.md) 的模块边界、测试门禁与安全约定。
 
 ## 提交与 PR
 
 - 推荐 Conventional Commits 风格，例如 `fix(nginx): ...`、`feat(deploy): ...`、`docs: ...`；提交保持聚焦。
 - PR 请使用 `.github/PULL_REQUEST_TEMPLATE.md`，写明：改动目的、涉及的模块、实际运行的测试命令与结果、文档更新、部署/安全影响。
-- 涉及部署脚本或 Nginx 模板的改动，请说明已执行的 `bash -n`、模板 smoke / `--dry-run` 与目标机验收情况；GitNexus 不覆盖 Shell/Nginx 模板。
+- 涉及部署脚本或 Nginx 模板的改动，请说明已执行的 `bash -n`、`npm run test:deploy`（模板 smoke / `--dry-run` 矩阵 / 证书桩测试）与目标机验收情况；GitNexus 不覆盖 Shell/Nginx 模板。
 - 不要在 PR 或日志中粘贴真实主机地址、密码、私钥或 token。
-- 合并前需通过 CI（无依赖套件 + 文档链接检查 + jsdom 套件）。
+- 合并前需通过 CI：Node 20/24 核心 Node + 文档链接 + 部署测试、Node 24 jsdom 套件与 Chromium Playwright E2E。
 
 ## 许可
 

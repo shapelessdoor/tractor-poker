@@ -3,13 +3,14 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | SS-ARCH-001 |
-| 版本 | v2.1 |
+| 版本 | v3.0 |
 | 编制日期 | 2026-12-29 |
 | 对应代码基线 | `tractor-poker` 仓库 `main` 分支当前实现（2026-12-29） |
 | 技术形态 | 零构建静态前端 + 零 npm 运行时依赖的 Node.js 服务端 |
-| 相关文档 | [`README.md`](../README.md)、[`REQUIREMENTS.md`](./REQUIREMENTS.md)、[`HIGH_LEVEL_DESIGN.md`](./HIGH_LEVEL_DESIGN.md)、[`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`OPERATIONS.md`](./OPERATIONS.md) |
+| 对应需求 | [`REQUIREMENTS.md`](./REQUIREMENTS.md) |
+| 相关文档 | [`README.md`](../README.md)、[`USER_GUIDE.md`](./USER_GUIDE.md)、[`REQUIREMENTS.md`](./REQUIREMENTS.md)、[`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)、[`ADR 索引`](./adr/README.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`OPERATIONS.md`](./OPERATIONS.md) |
 
-本文档描述项目的当前架构、模块边界、在线协议、数据模型、前端布局约束，以及在阿里云上使用 **Nginx（HTTPS）反向代理 Node.js `server.js`** 的部署建议。
+本文档是当前架构与概要设计的统一基线，描述项目的设计目标、系统上下文、模块边界、运行流程、在线协议、数据模型、前端交互与界面约束、质量属性，以及在阿里云上使用 **Nginx（HTTPS）反向代理 Node.js `server.js`** 的部署架构。原 `HIGH_LEVEL_DESIGN.md` 已合并入本文档；字段级算法、数据结构与协议示例见 [`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)，玩家操作说明见 [`USER_GUIDE.md`](./USER_GUIDE.md)。
 
 ---
 
@@ -19,12 +20,13 @@
 2. [模块与分层](#2-模块与分层)
 3. [运行模型与状态机](#3-运行模型与状态机)
 4. [在线协议与数据模型](#4-在线协议与数据模型)
-5. [前端架构与响应式布局](#5-前端架构与响应式布局)
+5. [前端架构、交互与界面设计](#5-前端架构交互与界面设计)
 6. [领域核心：规则、机器人与评估](#6-领域核心规则机器人与评估)
-7. [持久化、安全边界与已知限制](#7-持久化安全边界与已知限制)
+7. [持久化、安全边界、质量属性与已知限制](#7-持久化安全边界质量属性与已知限制)
 8. [部署架构：阿里云 + Nginx HTTPS 反向代理](#8-部署架构阿里云--nginx-https-反向代理)
 9. [测试与质量保障](#9-测试与质量保障)
 10. [关键架构演进摘要](#10-关键架构演进摘要)
+11. [需求到设计追踪](#11-需求到设计追踪)
 
 ---
 
@@ -82,6 +84,89 @@
 └─────────────────────────────────────────────────────────────────┘
 ```
 
+### 1.4 设计目标与原则
+
+设计目标：
+
+1. **规则一致**：单机、双人同屏与在线多人共用同一套规则引擎，避免规则分叉。
+2. **零构建零依赖**：前端无需打包、无需运行时 npm 包；服务端仅使用 Node.js 内置模块；降低部署和长期维护成本。
+3. **在线服务端权威**：在线牌局的阶段推进、隐藏信息、机器人与托管全部由服务端负责，客户端只发送动作意图。
+4. **稳定联网体验**：使用单条 WebSocket 长连接推送状态，具备心跳保活、自动重连、掉线接管与同名回座。
+5. **同页多端适配**：同一 HTML/CSS/JS 页面覆盖桌面与手机，通过响应式布局、字号、叠放、全屏和触控交互适配。
+6. **可部署可运维**：提供 Nginx HTTPS/WSS 模板、主题欢迎页、环境变量开关与文件化记录，支持小规模生产部署。
+
+设计约束：
+
+- 零构建、零运行时 npm 依赖（`test/dom.js`、`test/online.js` 可选依赖 `jsdom`；仓库根的 `package.json` 仅用于测试/开发工具，不进入运行时）。
+- 现有 UMD 全局命名（`ShuangShengEngine`、`ShuangShengBots`、`ShuangShengNaming`）保持不变，兼容浏览器与 Node 双环境。
+- 在线房间仅驻留单 Node 进程内存；不引入数据库。
+- 规则为简化但忠实的双升变体（不支持甩牌、严格拖拉机逐对匹配等）。
+- 当前无账号体系；安全边界依赖令牌、快照脱敏与部署层屏蔽。
+- 默认使用中文界面；兼容现代浏览器，服务端要求 Node.js 20 LTS+（开发实测 Node 24）。
+
+关键设计原则：
+
+| 原则 | 落地方式 |
+| --- | --- |
+| 单一事实源 | 规则集中在 `js/engine.js`；机器人/评估集中在 `js/bots.js`；在线房间状态只在 `Table`；快照只在 `Table.snapshot(token)` 裁剪。 |
+| 显式边界 | 领域模块纯逻辑、无 DOM 依赖；`net.js` 只负责搬运与门面；`app.js` 负责渲染与本地/在线编排；`table.js` 不直接操作 HTTP/WS。 |
+| 推送与动作分离 | 下行用 WebSocket 推送状态；上行统一用 HTTP JSON 动作；避免在 WS 上实现复杂双向业务协议。 |
+| 渐进降级 | 推送失败有手动拉取 `/api/state`；自动重连失败可手动重连；刷新时先渲染本地缓存快照；无 `dvh`/全屏时回退。 |
+| 纵深防御 | 服务端鉴权 + 动作校验 + 快照脱敏；静态路径规范化防穿越；Nginx 再屏蔽源码/数据/测试目录并避免日志记录 token。 |
+
+### 1.5 系统上下文与边界
+
+```text
+                        ┌──────────────────────────────┐
+                        │  玩家 / 房主 / 看客（浏览器）  │
+                        │  桌面浏览器 / 手机浏览器       │
+                        └──────────────┬───────────────┘
+                                       │ HTTPS / WSS
+                        ┌──────────────▼───────────────┐
+                        │      Nginx（生产反向代理）      │
+                        │  TLS、HTTP/2、静态欢迎页、gzip │
+                        └──────────────┬───────────────┘
+                                       │ HTTP / WebSocket（本机）
+                        ┌──────────────▼───────────────┐
+                        │   Node.js server.js（单进程）  │
+                        │ 静态服务 + REST API + WS 推送  │
+                        │ 内存房间 Table 与连接表        │
+                        └───────┬──────────────┬────────┘
+                                │              │
+                    ┌───────────▼───┐   ┌──────▼──────────────┐
+                    │ 浏览器本地存储  │   │ SS_DATA 记录目录     │
+                    │ ss-settings   │   │ <房间名>/round-NNN  │
+                    │ ss-room       │   │ JSON（每局一份）      │
+                    │ ss-cache:last │   └─────────────────────┘
+                    └───────────────┘
+```
+
+- **单机模式**：浏览器直接加载静态页面与共享规则模块，全部状态在页面内存中，不依赖 Node 服务端。
+- **在线模式**：浏览器经 Nginx 访问 Node；HTTP 负责建桌/加入/动作/记录查询，WebSocket 负责下行状态快照；记录落盘到 `SS_DATA`。
+- **可选外部**：阿里云证书服务/Let's Encrypt 提供 TLS；云监控/OSS 用于监控与备份；浏览器不直接访问外部服务。
+
+| 边界 | 说明 |
+| --- | --- |
+| 浏览器 ↔ 服务端 | JSON over HTTP 与 RFC 6455 WebSocket；令牌作为身份凭证；房间名公开可分享。 |
+| 服务端 ↔ 磁盘 | 同步写入单局记录 JSON；活跃房间不落盘；启动时创建数据目录。 |
+| 浏览器 ↔ 本地存储 | `localStorage` 保存设置/快照缓存，`sessionStorage` 保存房间会话。 |
+| Nginx ↔ Node | 仅反向代理本机 `127.0.0.1:8080`（或 `NODE_HOST:NODE_PORT`）；静态欢迎页由 Nginx 直接返回；屏蔽敏感路径。 |
+
+### 1.6 关键架构决策记录（ADR）
+
+关键架构决策以 ADR 形式记录在 [`doc/adr/`](./adr/README.md)，本文档描述现状，ADR 记录决策背景与权衡：
+
+| ADR | 决策 |
+| --- | --- |
+| [ADR-0001](./adr/0001-zero-build-static-frontend.md) | 零构建静态前端与零运行时 npm 依赖 |
+| [ADR-0002](./adr/0002-shared-umd-domain.md) | 共享领域层采用 UMD，单机与在线共用规则引擎 |
+| [ADR-0003](./adr/0003-server-authoritative-ws-http.md) | 服务端权威 + 零依赖 WebSocket 推送 + HTTP 动作上行 |
+| [ADR-0004](./adr/0004-in-memory-rooms-json-records.md) | 内存房间 + JSON 文件记录，不引入数据库 |
+| [ADR-0005](./adr/0005-orthogonal-deploy-unified-nginx.md) | 四维正交部署配置与统一 Nginx 模板 |
+| [ADR-0006](./adr/0006-health-game-notice-component.md) | 健康游戏忠告作为首屏公共组件 |
+| [ADR-0007](./adr/0007-gitnexus-optional-and-agents-policy.md) | GitNexus 作为可选本地工具，禁止改写 `AGENTS.md` / `CLAUDE.md` |
+| [ADR-0008](./adr/0008-documentation-structure.md) | 文档分层与单一正本：架构合并概要设计、README 只做入口 |
+
 ---
 
 ## 2. 模块与分层
@@ -90,17 +175,20 @@
 
 | 层 | 文件 | 职责 | 主要依赖 |
 | --- | --- | --- | --- |
-| 页面骨架 | `index.html` | DOM 结构、弹窗、图标元信息、脚本装载 | `css/style.css`、`js/*.js` |
+| 页面骨架 | `index.html` | DOM 结构、弹窗、图标元信息、首屏健康忠告静态遮罩与脚本装载 | `css/style.css`、`css/health-notice.css`、`js/*.js` |
 | 样式 | `css/style.css` | 三栏布局、响应式断点、手机适配、牌面/叠牌/弹窗样式 | — |
-| 领域层（双端同源） | `js/engine.js` | 牌堆、发牌、定主资格与组合、牌型判定、跟牌、计分、升级、记牌、评估、发牌牌风、理牌 | 无 |
+| 健康忠告 | `js/health-notice.js`、`css/health-notice.css` | 每次打开/刷新/BFCache 恢复展示 2 秒全屏忠告、真实输入拦截、可见性暂停/恢复、焦点管理；不使用持久化 | 浏览器 DOM |
+| 领域层（双端同源） | `js/engine.js` | 牌堆、发牌、定主资格与组合、牌型判定、跟牌、计分、升级、记牌、评估、发牌牌风、理牌、`Round` | 无 |
 | 领域层 | `js/bots.js` | 三档难度的定主/扣牌/出牌决策，6 种托管策略与出牌评估 | `engine.js` |
 | 领域层 | `js/naming.js` | 房名吉庆字、玩家文雅词取名（纯函数，UMD） | 无 |
-| 客户端传输 | `js/net.js` | REST 请求、WebSocket 连接、指数退避重连、快照缓存、快照→`Round` 门面 | `engine.js` |
+| 客户端传输 | `js/net.js` | REST 请求、WebSocket 连接、指数退避重连、快照缓存、快照→`Round` 只读门面 | `engine.js` |
 | 服务端对局 | `js/table.js` | 房间状态机（大厅→定主→扣底→出牌→结算→下一局）、座位/看客、机器人/托管、定时器、落盘、快照脱敏 | `engine.js`、`bots.js`、`naming.js`、Node `fs`/`path` |
-| 服务端 WebSocket | `js/ws.js` | 零依赖 RFC 6455：握手、帧编解码、掩码、分片、ping/pong、close | Node `crypto` |
+| 服务端 WebSocket | `js/ws.js` | 零依赖 RFC 6455：握手、帧编解码、掩码、分片、ping/pong、close、1MB 消息上限 | Node `crypto` |
 | 服务端入口 | `server.js` | HTTP 静态服务、REST API、WS 升级与广播、心跳、房间清理定时器、gzip/ETag/缓存头 | `table.js`、`ws.js`、`naming.js` |
 | 客户端应用 | `js/app.js` | 单机流程驱动、在线编排、所有 UI 渲染与交互、布局测量、本地设置、全屏/字号/移动端逻辑 | 浏览器 DOM、`engine.js`、`bots.js`、`naming.js`、`net.js` |
-| 测试 | `test/*.js` | 规则、自对弈冒烟、托管、健康忠告组件、服务端协议、DOM、在线端到端 | 生产代码、`jsdom`（仅 DOM/online） |
+| 欢迎页 | `dep/welcome.html` | 主题/topic 品牌欢迎页、链接滑动框、双升扑克 `/play/poker` 入口与备案占位 | 无（纯静态） |
+| 部署模板与库 | `dep/nginx.conf.tmpl`、`dep/lib/*.sh`、`dep/*.sh`、`dep/tls-cert.sh` | 唯一模板渲染 single/split、公共校验/渲染/验收库、操作机驱动、system 分权初始化与发布、user 全流程、证书维护 | Bash、Nginx、OpenSSL/Certbot（部署机） |
+| 测试与开发工具 | `test/`、`test/deploy/`、`e2e/`、`package.json`、`playwright.config.js` | 规则/冒烟/托管/健康忠告/服务端/DOM/在线测试、文档链接、部署脚本测试、Playwright 浏览器端到端与开发脚本 | Node.js、Bash、`jsdom`、`@playwright/test`（仅开发/CI） |
 
 ### 2.2 依赖方向
 
@@ -117,6 +205,42 @@ test/* ────────────────────────�
 - `engine.js`、`bots.js`、`naming.js` 不依赖 DOM 或 Node 专有 API（`table.js` 仅在 Node 下使用 `fs`/`path`）。
 - 浏览器端 UMD 暴露的全局对象供 `index.html` 按 `engine → bots → naming → net → app` 顺序加载；Node 通过 `require()` 加载。
 - `server.js` 的 `Table` 与客户端 `app.js` 都依赖同一套规则与机器人模块，规则改动可同时影响单机和在线行为。
+- `table.js` 不感知 HTTP/WS；它只暴露 `Table` 方法、快照与记录接口，由 `server.js` 编排传输层。
+- `net.js` 不负责渲染；`app.js` 通过 `Net.buildFacade(snap)` 使用与 `Round` 同形的只读对象，渲染路径单机/在线复用。
+- `server.js` 被 `require` 用于测试时不自动监听端口（仅在 `require.main === module` 时 `listen`），便于测试注入。
+
+### 2.3 分层视图
+
+```text
+┌─────────────────────────────────────────────────────────────────────┐
+│ 表现层（浏览器）                                                      │
+│   index.html + css/style.css + js/app.js                             │
+│   顶栏 / 状态条 / 三栏牌桌 / 手牌区 / 弹窗 / 响应式与交互编排             │
+├─────────────────────────────────────────────────────────────────────┤
+│ 客户端通信层（浏览器）                                                │
+│   js/net.js：fetch REST、WebSocket 连接与重连、会话/快照缓存、只读门面    │
+├─────────────────────────────────────────────────────────────────────┤
+│ 首屏公共组件（浏览器）                                                │
+│   css/health-notice.css + js/health-notice.js：健康游戏忠告遮罩与计时    │
+├─────────────────────────────────────────────────────────────────────┤
+│ 共享领域层（浏览器 & Node 共用，UMD）                                  │
+│   js/engine.js（规则引擎/Round） js/bots.js（机器人与评估）              │
+│   js/naming.js（房名/玩家文雅词取名）                                   │
+├─────────────────────────────────────────────────────────────────────┤
+│ 在线运行时层（Node）                                                  │
+│   js/table.js（房间状态机/托管/落盘/快照脱敏）                           │
+│   js/ws.js（零依赖 RFC 6455 握手、帧编解码、心跳）                       │
+├─────────────────────────────────────────────────────────────────────┤
+│ 宿主服务层（Node）                                                    │
+│   server.js：静态资源服务 + REST API + WS 升级/广播 + 房间回收 + 配置     │
+├─────────────────────────────────────────────────────────────────────┤
+│ 数据层                                                               │
+│   进程内存 rooms/streams + SS_DATA/<房间名>/round-NNN.json             │
+│   浏览器 localStorage / sessionStorage                               │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+部署与交付资产：`dep/nginx.conf.tmpl`（唯一统一模板，渲染 single/split）、`dep/lib/{common.sh,nginx-render.sh,verify.sh}`、`dep/local-user-deploy.sh`、`dep/ecs-root-setup.sh`、`dep/ecs-user-deploy.sh`、`dep/ecs-only-user-deploy.sh`、`dep/tls-cert.sh`、`dep/welcome.html`（品牌欢迎页）、`css/health-notice.css` + `js/health-notice.js`（首屏健康忠告公共组件）。质量资产：`test/`（Node/jsdom/部署脚本/文档链接）、`e2e/`（Playwright 真实浏览器）与 `doc/`。
 
 ---
 
@@ -174,6 +298,34 @@ lobby ──开始──▶ declare ──定主完成──▶ kitty ──扣�
   - `a(pos) = (pos + G.mySeat) % 4`：屏幕位置 → 座位。
 - 自己的座位始终在屏幕下方；出牌按逆时针 0 → 1 → 2 → 3 轮转。
 - 看客的 `mySeat` 固定为 `-1`（或视图占位），由 `isSpectator` 标记；看客的视图以东家为下方，不参与动作。
+
+### 3.5 关键流程概览
+
+**单机 / 双人同屏**：
+
+1. `app.js` 读取 `localStorage['ss-settings']`、绑定事件并创建本地 `Round`（洗牌、发牌、应用牌风）。
+2. 定主阶段由 `app.js` 驱动两阶段：定主思考倒计时与提前行动；思考结束后机器人/托管优先，真人按序弹窗；结束后确定庄家与底牌是否暗置。
+3. 扣底阶段：有人定主则庄家取 8 张并扣 8 张（真人弹窗或机器人策略）；无人定主则底牌全程暗置，跳过取/扣。
+4. 出牌循环：机器人/托管延迟后自动选择合法牌；真人在操作栏选牌提交；`Round.play` 校验合法性并推进，轮次完成后按展示时长停留并收分。
+5. 结算：`scoringResult` + `advanceRound` + `checkGameOver`；显示结算/统计并支持回顾、下一局或新比赛。全过程牌局状态只在页面内存，设置与统计通过本地存储持久化。
+
+**在线开桌、落座与对局**：
+
+1. 玩家通过 `POST /api/room` 或 `POST /api/join` 获取 `{code, token, seat, spectator, phase}` 并保存到 `sessionStorage['ss-room']`。
+2. 客户端连接 `GET /api/stream?code=&token=`（HTTPS 下自动 `wss://`），服务端鉴权后推送 `hello` 与首帧 `state`；客户端缓存快照并渲染。
+3. 落座、换位、转看客、房主设置、开始、定主、扣底、出牌、托管与下一局统一经 `POST /api/action` 提交，由 `Table.act()` 校验阶段/权限/牌权并推进状态机。
+4. 每次变更 `_changed()` 递增 `seq`，`broadcastSoon()` 合并广播；每条连接按自身 `token` 裁剪并序列化快照，同一 `seq` 不重复推送。
+5. 每局结束服务端同步写入 `SS_DATA/<房间名>/round-NNN.json`，结算快照仍经 WebSocket 推送；客户端通过 `/api/records`、`/api/record` 读取回顾。
+
+**断线、宽限与同名回座**：
+
+1. WebSocket 断开或牌局中主动离开时，服务端只标记 `connected=false`、记录 `lastSeen` 并保留座位，安排 `absentGraceMs + 100ms` 后重新 `_pump()`。
+2. 客户端按 `1000 * 2^retry`（上限 15 秒）自动重试最多 5 次；失败后状态条显示“点击重连”，点击触发 `Net.reconnect()`。
+3. 宽限期内重连成功则恢复连接并继续；超过 `SS_ABSENT_GRACE_MS`（默认 8000ms）后该座位由机器人/托管接管，牌局不中断。
+4. 以同名再次加入时，服务端查找“非机器人、`connected=false`、同名”的座位，作废旧令牌、签发新令牌并交还座位，随后 `_pump()` 恢复其出牌权。
+5. 页面刷新先读取 `sessionStorage` 会话与 `localStorage['ss-cache:last']` 缓存快照首屏渲染，再重建 WebSocket 并以 `/api/state` 兜底。看客掉线超过 5 分钟由服务端清理；大厅阶段主动退出会释放座位并删除令牌。
+
+完整的 Table 生命周期、房间回收与记录持久化见 [§7.1](#71-持久化与房间生命周期)。
 
 ---
 
@@ -262,7 +414,7 @@ lobby ──开始──▶ declare ──定主完成──▶ kitty ──扣�
 
 ---
 
-## 5. 前端架构与响应式布局
+## 5. 前端架构、交互与界面设计
 
 ### 5.1 应用状态与渲染
 
@@ -330,6 +482,137 @@ lobby ──开始──▶ declare ──定主完成──▶ kitty ──扣�
 - `sessionStorage['ss-room']`：当前在线房间码、令牌与昵称；
 - `localStorage['ss-cache:last']`：最近一次快照缓存（按 `code + token` 校验命中）。
 
+### 5.6 页面区域与信息层级
+
+```text
+┌─ topbar：字号 / 全屏 / 规则 / 统计 / 设置 / 联网（≤760px 收进 ☰ 菜单） ─┐
+├─ statusbar：局数 主牌 级牌 坐庄 阶段 房间 轮到谁 托管 记牌 前几轮 得分 ┤
+├─ board（三栏）                                                          ┤
+│  ├─ side-left：主牌大图标、本局得分与分牌明细                             │
+│  ├─ table-wrap：3×3 网格，四方名牌 + 中央出牌区/轮次提示                   │
+│  └─ side-right：本房人员（在线）/ 欢迎图（窄屏隐藏侧栏）                   │
+├─ hand-dock：玩家/对家工具栏 + 手牌（双人同屏两行，线上看客明牌面板）        │
+│  └─ pev-bar：出牌评估条 + 操作栏                                         │
+└─ modals：规则/统计/实时得分/设置/定主/扣牌/结算/游戏结束/记牌/前几轮/回顾/联网/大厅 ┘
+```
+
+| 区域 | 主要元素 | 信息层级/职责 |
+| --- | --- | --- |
+| 顶栏 `.topbar` | 品牌、字号、全屏、规则、统计、设置、联网；≤760px 收拢为“☰ 菜单” | 全局入口；`z-index: 60`，始终高于弹窗遮罩 |
+| 状态条 `#statusbar` | 局数、主牌、级牌、坐庄、阶段、房间、轮到、托管、记牌、前几轮、得分 | 牌局摘要与快捷入口；空间不足时由 `layoutStatusbar()` 切缩减文案 |
+| 左栏 `.side-left` | 当前定主大图标 `#trumpCard`、本局得分 `#scoreCard` | 桌面常驻信息；窄屏隐藏后由状态条药丸承接 |
+| 中央牌桌 `#table` | 3×3 网格：四方名牌 `#seat0..3`、出牌槽 `#slot0..3`、`#trickInfo`、`#centerMsg` | 核心交互区；名牌与出牌区各占网格单元，互不遮挡 |
+| 右栏 `.side-right` | 本房人员 `#memberCard`（在线）、欢迎卡（`img/welcome.png`） | 在线房间人员状态与品牌展示；≤1000px 隐藏 |
+| 手牌区 `#handDock` | 工具栏、玩家 1/2 手牌行、看客明牌面板、`#pevBar` | 选牌/理牌/托管与出牌操作；手牌区不内部滚动 |
+| 出牌评估与操作栏 | `#playEval`、`#pevBar`、`#actionbar` | 策略候选、推荐、清空、出牌；桌面分级缩减，手机端始终贴近底部 |
+| 弹窗层 `.modal` | 规则、统计、实时得分、设置、定主、扣牌、结算、结束、记牌、前几轮、回顾、联网、大厅 | 集中决策与只读查看；遮罩从顶栏下沿开始，顶栏常显 |
+
+渲染与状态流：事件/定时器/网络回调更新 `G` 或 `Round` → 统一 `render()` 或局部 `render*` 重绘状态条、牌桌、手牌、侧栏、操作栏与弹窗 → 布局函数按可用尺寸调整叠放、状态条文案、PEV 层级与移动端布局 → 单机与在线共享渲染逻辑，在线通过 `Net.buildFacade(snap)` 提供同形 `Round` 数据。
+
+### 5.7 交互设计与反馈降级
+
+角色与典型场景：
+
+| 角色 | 使用场景 | 关键诉求 | 对应需求 |
+| --- | --- | --- | --- |
+| 单机玩家（座位 0） | 单机 1 真人 + 3 机器人；完整进行定主、扣底、出牌、结算 | 规则透明、操作按钮就近、可看评估和推荐、可随时托管 | FR-01–FR-11 |
+| 同屏对家（座位 2） | 双人同屏：2 真人 + 2 机器人，玩家 2 拥有独立手牌与工具栏 | 两手牌不串操作，托管与分组顺序互相独立 | FR-07 |
+| 在线在座真人 | 开桌/加入、落座/换位、对局动作、断线重连、同名回座 | 状态实时同步、非法动作有明确反馈、弱网可恢复 | FR-16–FR-20 |
+| 在线房主（坐东真人） | 落座大厅管理空位/机器人、修改房间设置、开始牌局、结算后重开 | 主持入口清晰、设置对所有在座者同步 | FR-08、FR-17、FR-18 |
+| 在线看客 | 房间满员或牌局开始后加入，观看四家明牌与完整底牌数据 | 只读、不误触发出牌动作、可查看记录 | FR-17、FR-19 |
+| 部署/运维人员 | 通过脚本部署、校验、查看日志与回滚 | 权限最小化、步骤可重复、失败可定位 | FR-22、NFR-07/08 |
+
+交互设计原则：
+
+1. **当前回合优先**：牌桌中央出牌区与底部手牌/操作栏始终是视觉重心；轮到真人时出牌评估与操作按钮在拇指/鼠标易达区域出现。
+2. **局部反馈，减少打断**：选牌、切换策略、设置变更、托管开关以局部高亮和 toast 反馈；仅规则、统计、设置、定主、扣底、结算等需要集中决策的场景使用模态弹窗。
+3. **同源动作语义**：单机与在线共用按钮文案和入口；在线动作只提交意图（`POST /api/action`），以服务端快照为准，前端不本地推进牌局。
+4. **合法性与前置条件可见**：压不过的定主组合置灰并说明原因；不足 8 张不能确认扣底；非本家回合不显示可出牌按钮；非法动作或服务端拒绝用 toast/状态提示说明。
+5. **渐进披露与三级降级**：屏幕变窄时先缩减状态条药丸与出牌评估，再减少装饰与提示，不隐藏关键操作；触控屏保留足够大的按钮和弹窗关闭目标。
+6. **不丢失进度**：设置、字号、叠放、分组顺序持久化到 `localStorage['ss-settings']`；在线会话写入 `sessionStorage['ss-room']`；刷新页面先渲染最近快照再重连。
+7. **可恢复可解释**：断线时状态条显示“N 秒后重连”；自动重连失败后提供可点击的“点击重连”；掉线超过宽限期由机器人接管，同名回座后恢复座位与出牌权。
+
+反馈、异常与降级：
+
+| 场景 | 交互反馈 | 降级/恢复策略 |
+| --- | --- | --- |
+| 非法选牌/出牌 | 操作栏提示或本地拦截，非法牌组不提交；在线收到 409 时 toast 展示 `error` | 保留选中状态，可清空或点“推荐出牌”；客户端重新拉取状态校正 |
+| 定主组合被压制 | `#modalDeclare` 中置灰并标注原因；已用形式二锁主后不可改 | 可点“过”或选择其他可用组合；服务端拒绝后 `Net.fetchState()` 校正 |
+| 扣底未满 8 张 | “确认扣牌”不可用或提示需选 8 张 | 点击策略一键套用推荐 8 张，再手动调整 |
+| 状态条空间不足 | 自动切换缩减文案，仍放不下才按固定顺序折行 | 主牌/得分切到状态条药丸，人员/欢迎卡在窄屏隐藏 |
+| 出牌评估放不下 | 按完整→省提示→缩出法→隐藏出牌评估逐级下降 | 始终保留“推荐出牌”按钮逐次轮换候选；手机端仅允许第 2/3 级 |
+| 弹窗与顶栏 | 弹窗遮罩从顶栏下沿开始，顶栏始终可点 | 带 `[data-close]` 的弹窗可点 × 关闭，关闭按钮手机 ≥44px；定主/扣底/结算按流程按钮或服务端快照推进 |
+| 断线 | 状态条显示重连倒计时；失败显示“自动重连失败，点击重连” | 指数退避自动重连、点击手动重连、宽限后机器人接管、同名回座 |
+| 在线会话失效 | 401/404 提示重新加入；大厅等待态提供“离开房间/重新获取” | 清空缓存会话或重新加入；房间被回收时提示重新开桌 |
+
+> **实现口径**：NFR-04 按当前实现描述——`js/app.js` 未注册全局 Esc 关闭弹窗（仅全屏模式拦截 Esc 防止误退），带 `[data-close]` 的弹窗通过 ×/按钮关闭，定主/扣底/结算等流程弹窗由按钮或服务端快照推进。若未来要求全局 Esc 关闭，应补充实现、测试并同步更新需求与本文档。
+
+### 5.8 界面设计、布局图与视觉规范
+
+界面目标：一屏看清牌局（桌面在同一视口呈现顶栏、状态条、三栏与手牌/操作栏）；同页适配 PC/PAD/手机，不维护多套页面；重要操作不隐藏；视觉服务牌局（深绿毛毡、白色牌面、蓝/琥珀强调、字号三档、清晰当前回合）；无构建静态资产与本地图片，避免外部 CDN 依赖。
+
+#### 5.8.1 关键布局图
+
+**PC 端（桌面三栏）**
+
+![PC 端关键布局：三栏牌桌、状态条、手牌区与出牌评估栏](./images/ui-layout-pc.svg)
+
+> 图 5-1 PC 端关键布局（示例视口 1440×900）。宽度 ≥1201px 时 `.board` 为左栏 + 牌桌 + 右栏三列网格；≥1800px 整体字号/牌面放大一档；761–1023px 顶栏文字视觉隐藏仅留图标；≤1200px 或高度 ≤700px 改为上下堆叠。
+
+**PAD 端（竖屏）**
+
+![PAD 端关键布局：全宽牌桌、隐藏侧栏、底部手牌与出牌栏](./images/ui-layout-pad.svg)
+
+> 图 5-2 PAD 端关键布局（示例 820×1180 竖屏）。PAD 宽度通常落在 768–1023px：顶栏仅显示图标，不出现“☰ 菜单”；≤1000px 两侧栏隐藏，牌桌置顶并占满宽度，整页可滚动。横屏 1024px 时侧栏恢复显示，但宽度 ≤1200px 仍采用上下堆叠。
+
+**手机端（竖屏单屏壳）**
+
+![手机端关键布局：菜单收拢、状态条缩减、三行牌桌网格与 sticky 出牌栏](./images/ui-layout-mobile.svg)
+
+> 图 5-3 手机端关键布局（示例 390×844 竖屏）。≤760px 时顶栏 6 个按钮收进“☰ 菜单”；状态条自动切换缩减文案；牌桌改为三家名牌在上、出牌区居中、我在下的三行网格；手牌 46×66 自适应叠放，`.pev-bar` sticky 贴底；物理装不下时整页滚动兜底。
+
+> 布局图为根据当前 CSS 变量、媒体查询与 `index.html` 区域结构绘制的 SVG 示意图，用于表达区域关系、断点与关键尺寸；像素级细节以实际浏览器渲染和 `css/style.css` 为准，DOM/尺寸契约见 [`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md) 6.6 节。
+
+#### 5.8.2 响应式断点与降级策略
+
+| 断点/条件 | 布局变化 | 主要目的 |
+| --- | --- | --- |
+| `min-width: 1800px` | 牌面/字号整体放大，`--seat-info` 最大宽度增大 | 高分屏/超宽屏可读性 |
+| `max-width: 1400px` | 名牌最大宽度收窄，给中央出牌区让位 | 中等桌面宽度不互相挤压 |
+| `max-width: 1200px` 或 `max-height: 700px` | `.board` 改纵向 flex；牌桌 `order:-1` 置顶并伸展；两侧栏成自适应网格排在下方；页面可滚动 | 窄屏/矮屏保持牌桌完整 |
+| `max-width: 1000px` | 左右侧栏整体隐藏，牌桌与手牌占满宽度 | 平板竖屏/横屏手机避免牌桌被压扁 |
+| `min-width: 761px` 且 `max-width: 1023px` | 顶栏 6 按钮隐藏文字（`.tb-tx` 视觉隐藏但保留可访问名称），仅图标 | 防止平板竖屏顶栏折成多行 |
+| `max-width: 760px` | 牌面 44×63、手牌 46×66；顶栏 6 按钮收进“☰ 菜单”；牌桌改 3 行网格；按钮/输入触控目标放大；弹窗尺寸收紧 | 手机触屏操作与拇指可达 |
+| `max-width: 760px` 且 `min-height: 500px` | 单屏应用壳：`.board` 保底 296px，手牌区不压缩，装不下整页滚动 | 正常手机一屏完成牌局，不出现手牌内滚 |
+| `max-width: 760px` 且竖屏 | 隐藏两侧栏；由 `layoutMobilePortrait()` 分配牌桌与手牌区高度；`.pev-bar` sticky | 竖屏专注牌桌与手牌 |
+| `max-width: 420px` / `max-width: 360px` | 顶栏间距压缩；≤360px 隐藏品牌标题、`.my-info`、重置分组按钮；“前几轮”缩为 ⏱ 图标 | 320–360px 极小屏仍保持一屏 |
+| `prefers-reduced-motion: reduce` | 关闭动画与过渡 | 降低动效敏感用户不适 |
+
+#### 5.8.3 视觉与组件规范
+
+| 维度 | 设计规范 |
+| --- | --- |
+| 色彩 | 背景浅灰蓝 `--bg:#eef2f8`；卡片白 `--surface`；主操作蓝 `--brand:#2563eb`；强调/警示琥珀 `--accent:#f59e0b`；牌桌深绿 `--felt/#0f766e`；我方蓝色/对方琥珀色，红桃方块用红色 |
+| 字体与字号 | 系统中文无衬线字体栈；标准/大/特大三档由 `body.fs-large`、`body.fs-xl` 控制，可通过顶栏“Aa”切换并持久化 |
+| 牌与叠放 | 手牌桌面 58×83、手机 46×66；主牌在牌桌按 `--trick-scale` 放大（1×–3×）；五个区域叠放档位独立：强 30% / 中 50% / 弱 80% / 不 100% |
+| 状态表达 | 当前轮到 `badge-turn` 高亮；定主/庄/我方对方/机器人（紫）/掉线接管（琥珀）徽章；选中牌上浮 + 琥珀描边；托管/连接状态使用专属药丸 |
+| 弹窗层级 | `.modal` z-index 50，`#modalSettings` 55，顶栏 60；弹窗从 `inset: var(--topbar-h) 0 0 0` 开始，顶栏永不被遮罩压暗；关闭按钮手机 ≥44px |
+| 移动触控 | ≤760px 普通按钮最小高度 42px、操作栏按钮 ≥48px、策略按钮 ≥44px；手牌支持长按 400ms 拖动换组；`touch-action: manipulation` 防误双击缩放 |
+| 反馈组件 | toast 短提示；按钮禁用态 `opacity:0.45`；状态药丸可点击（记牌/前几轮/得分/房间重连）；带 `[data-close]` 的弹窗头提供 × 关闭按钮，流程弹窗由操作按钮推进 |
+
+#### 5.8.4 欢迎页与游戏首屏健康忠告
+
+- **欢迎页 `dep/welcome.html`**：与主应用共用“主题/topic”品牌语言；桌面主框居中并约占 `80vw × 80vh`，含品牌区、链接滑动框与 ICP/公安备案页脚；手机与矮屏使用专用媒体查询。滑动框支持按钮、圆点、方向键、Home/End、指针滑动和循环切换，并维护 `aria-hidden`、`tabindex` 与 `inert`，降动效偏好下关闭过渡。双升扑克卡片 CTA 使用域名无关路径 `/play/poker`，由 Nginx 按拓扑跳转；未来更多游戏通过新增 `.slide` 卡片扩展。
+- **健康游戏忠告**：`index.html` 的 `body` 最前静态放置 `#healthGameNotice` 全屏遮罩（`role="alertdialog"`、`aria-modal="true"`），独立加载 `css/health-notice.css` 与 `js/health-notice.js`（位于 `engine.js` 之前）。每次页面打开、刷新或 `pageshow.persisted`（BFCache 恢复）先显示约 2 秒并阻止真实操作（`ev.isTrusted` 拦截真实点击/键盘/指针，程序化测试事件放行），随后加 `is-leaving` 并在 180ms 后隐藏；`visibilitychange` 隐藏时暂停、可见时恢复。组件不使用 cookie/localStorage/sessionStorage 抑制，也不延迟游戏 `init()`；支持 `prefers-reduced-motion`、ARIA 与焦点管理；完全在前端实现，不在 Nginx/Lua 注入。
+
+### 5.9 可访问性与性能约束
+
+- 顶栏按钮同时包含内联 SVG 图标与 `.tb-tx` 文字，窄屏隐藏文字时读屏仍能读取可访问名称。
+- 规则/设置/统计/记牌等弹窗提供可点击的关闭按钮并保留语义标题与按钮；全屏模式提供顶栏退出入口并拦截浏览器默认 Esc 退出，防止误触。
+- 图片、牌面与字体全部本地提供；Nginx 对静态资源启用 gzip 与 `ETag/304`，入口页 `no-store`，避免手机端缓存旧版本入口。
+- 布局不依赖外部字体/图标库；SVG 图标内联，缺字时不会出现“豆腐块”图标。
+- 布局计算遵循“手牌区与牌桌永不内滚；只有侧栏可独立滚动；物理装不下时整页滚动兜底”，避免滚动吞掉手牌或被 sticky 操作栏遮挡。
+
 ---
 
 ## 6. 领域核心：规则、机器人与评估
@@ -365,11 +648,11 @@ lobby ──开始──▶ declare ──定主完成──▶ kitty ──扣�
 - 底牌分按坐庄人实际扣下的 8 张计算；底牌暗置局整副 8 张不计入本局；
 - 达到 A 且本局获胜即夺冠。
 
-完整规则与计分分档见 [README.md](../README.md#游戏规则)。
+玩家向完整规则与计分分档见 [`USER_GUIDE.md`](./USER_GUIDE.md#游戏规则)，字段级算法与评估策略见 [`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)。
 
 ---
 
-## 7. 持久化、安全边界与已知限制
+## 7. 持久化、安全边界、质量属性与已知限制
 
 ### 7.1 持久化与房间生命周期
 
@@ -398,9 +681,35 @@ lobby ──开始──▶ declare ──定主完成──▶ kitty ──扣�
 - 弹窗未注册全局 Esc 关闭（仅全屏模式拦截 Esc 防止误退），带 `[data-close]` 的弹窗通过 ×/按钮关闭；口径见 [`REQUIREMENTS.md`](./REQUIREMENTS.md) NFR-04。
 - `app.js` 仍是较大的表现层/编排层单文件，后续可按 `state` / `selectors` / `views` 拆分；单机与在线两套阶段机需通过行为测试保持一致。
 - `/api/records`、`/api/record` 仅凭房间名即可读取，没有账号体系；房间名为短词，生产部署应限制敏感数据写入，并可在 Nginx 层限制访问频率/记录日志。
-- WebSocket 令牌当前在查询参数中，Nginx 默认访问日志可能记录完整 URL；生产建议自定义日志格式不记录查询串，或后续改为首帧/子协议传递令牌。
+- WebSocket 令牌当前在查询参数中；统一 Nginx 模板通过 `main_no_query` 仅记录 `$uri`、不记录 `$args` 避免令牌进入访问日志；如改用其他代理/接入层，仍需保证不记录完整查询串，或后续改为首帧/子协议传递令牌。
 - 没有账号登录/权限系统、没有内置 TLS；HTTPS/WSS 由前置 Nginx 或负载均衡提供。
+- 房间名仅与内存活跃房间去重，进程重启后同名房间会与磁盘历史目录合并；如需严格唯一需外部存储/持久化分配。
+- 规则复杂度可继续增强（甩牌、严格拖拉机逐对匹配等），但需同步更新规则说明、评估与测试。
 - 未实现异步 `recordList`、记录分页、快照高频/低频拆分等延迟优化项。
+
+### 7.4 质量属性设计与权衡
+
+| 质量属性 | 设计手段 |
+| --- | --- |
+| 性能 | 零构建静态资源；gzip + ETag/304；广播合并与 seq 去重；快照序列化 1 秒缓存；单页无框架开销；WebSocket 单连接替代 SSE。 |
+| 可靠性 | 协议/业务双心跳；重连退避；断线宽限与机器人接管；同名回座；记录落盘；坏记录容错；房间回收关闭残留连接；定时器 `unref`。 |
+| 安全 | 服务端权威；快照裁剪；动作/令牌校验；路径规范化；body 与 WS 帧上限；Nginx 屏蔽敏感路径与日志去查询串；HTTPS/WSS。 |
+| 可维护性 | 领域/运行时/传输/表现分层；UMD 共享模块；健康忠告独立公共组件；中文注释；Node/jsdom/部署/端到端自动化测试；文档与 ADR 按决策配套。 |
+| 可用性 | 中文界面与提示；字号/全屏/叠放/触控拖拽；响应式媒体查询；欢迎页键盘与 ARIA 支持；健康忠告 `role="alertdialog"`/焦点管理/输入拦截；reduced-motion。 |
+| 可部署性 | 单 Node 进程零 npm 运行时依赖；环境变量配置；四维正交部署（测试/生产、system/user、single/split、自签/LE/manual）；统一模板与公共验收；system 分权最小提权与 user 全用户态；`tls-cert.sh` 稳定部署/回滚；欢迎页由主域名 Nginx 直接托管。 |
+| 可扩展性 | 协议信封化、动作 type 分发；领域模块可被未来客户端复用；但房间状态在单进程内存，水平扩展需架构改造。 |
+
+关键权衡：
+
+| 决策 | 收益 | 代价/限制 |
+| --- | --- | --- |
+| 零构建原生前端 | 部署简单、改完刷新即生效、无供应链依赖 | `app.js`/`style.css` 体积较大且集中；缺少打包期类型检查；测试依赖 jsdom 与真实浏览器互补。 |
+| 自研 RFC 6455 `ws.js` | 零 npm 运行时依赖、可控、支持心跳/上限 | 仅实现项目所需子集；复杂 WebSocket 扩展/压缩未实现；需自行保证协议正确性。 |
+| WebSocket 下行 + HTTP 动作上行 | 单条长连接推送、动作请求响应明确、实现简单 | 上行仍走短 HTTP 请求；每次动作有 HTTP 开销；需处理 HTTP 与 WS 的时序/重复广播。 |
+| 内存房间 + JSON 文件记录 | 无数据库运维、简单可控、记录可读可备份 | 单进程/单机限制；重启丢失活跃牌局；记录按房间名弱权限访问；并发写入靠同步写与事件循环单线程。 |
+| 服务端裁剪快照 | 防作弊、隐藏信息边界清晰 | 每连接单独序列化，连接多时 CPU 开销上升；用 seq/缓存/合并优化。 |
+| 单页多端响应式 | 维护一份页面、桌面/手机功能一致 | 布局逻辑复杂（CSS + JS 测量协同）；jsdom 无法测量真实尺寸，需要 Playwright 真实浏览器补充验证。 |
+| 无账号体系 | 开桌即玩、低门槛 | 令牌在 URL 查询参数中；记录仅凭房间名可读；依赖短房名和部署层限流/屏蔽，不适合敏感数据。 |
 
 ---
 
@@ -552,7 +861,7 @@ location = /poker { return 302 /poker/; }
 配置要点：
 
 - **门户/主域名最小暴露面**：`/` 与 `/welcome.html` 欢迎页 200、`/welcome` 302、favicon 200（仅 split 门户显式）；split 门户其他路径默认 404；single 根仅开放欢迎/跳转、根 `/api/` 与游戏前缀，其余 404。
-- **游戏与 single 敏感路径**：屏蔽 `server.js`、`data/dep/test/doc/.git/.gitnexus/.claude`、说明文档与隐藏目录；游戏屏蔽欢迎页；页面、健康忠告资源、`/api/*` 与 `/api/stream` 正常反代。
+- **游戏与 single 敏感路径**：屏蔽 `server.js`、`data/dep/test/doc/e2e/.git/.gitnexus/.claude/.opencode`、说明文档、开发配置（`package.json`/`package-lock.json`/`opencode.json`/`playwright.config.js`）与隐藏目录；游戏屏蔽欢迎页；页面、健康忠告资源、`/api/*` 与 `/api/stream` 正常反代。
 - **日志去查询串**：`main_no_query` 仅记录 `$uri`，不记录 `$args`，防止 `/api/stream?code=&token=` 令牌进入访问日志。
 - **WebSocket**：`proxy_http_version 1.1`、`Upgrade`/`Connection` 透传、`proxy_read_timeout 3600s` 大于默认心跳 25s；`proxy_buffering off` 保证快照/WS 及时。
 - **gzip/缓存/安全头**：Nginx 统一压缩并清空上游 `Accept-Encoding`；`server_tokens off`；`X-Content-Type-Options`/`X-Frame-Options`/`Referrer-Policy`；HSTS 默认注释，全站 HTTPS 稳定后再启用；`client_max_body_size 128k`。
@@ -618,17 +927,24 @@ sudo bash dep/tls-cert.sh renew --conf /etc/tractor-poker/deploy.conf --dry-run
 ```bash
 cd tractor-poker
 
+npm test                 # 核心 Node 5 套 + docs-links + deploy，无需 npm install
+npm run test:jsdom       # dom + online（需要 jsdom，禁止 SKIP）
+npm run test:e2e         # Playwright Chromium（先 npm install + npx playwright install chromium）
+npm run test:all         # core + jsdom + e2e
+
+# 也可以直接单跑
 node test/rules.js
 node test/smoke.js
 node test/auto.js
 node test/health-notice.js   # 健康忠告 2 秒/输入拦截/BFCache，无依赖
 node test/server.js
-node test/dom.js      # 需要 jsdom；否则自动 SKIP
-node test/online.js   # 需要 jsdom；真实 server.js + jsdom 页面，耗时较长
-node test/docs-links.js  # 文档相对链接检查，无额外依赖
+node test/dom.js             # 需要 jsdom；否则打印 SKIP
+node test/online.js          # 需要 jsdom；真实 server.js + jsdom 页面，耗时较长
+node test/docs-links.js      # 文档相对链接检查，无额外依赖
+bash test/deploy/run.sh      # 模板 smoke + dry-run 矩阵 + tls-cert.sh 桩测试
 ```
 
-CI（`.github/workflows/ci.yml`）在 Node 20/24 上运行 5 套无依赖测试，并在临时安装 `jsdom` 后运行 `dom`/`online`；判定以成功标记 + 日志无 `SKIP`/`FAIL` 为准，不能只看退出码。
+根 `package.json` 不声明运行时 `dependencies`，仅提供脚本与 `devDependencies`（`jsdom@26.1.0`、`@playwright/test@1.66.1`）；`test/run.js` 包装检查成功标记并拒绝 `FAIL`/`SKIP`/`skipped`。CI（`.github/workflows/ci.yml`）在 Node 20/24 上运行核心 Node + 文档链接 + 部署测试，在 Node 24 上 `npm ci` 后运行 `dom`/`online`，并安装 Chromium 运行 Playwright E2E。
 
 覆盖重点：
 
@@ -641,14 +957,17 @@ CI（`.github/workflows/ci.yml`）在 Node 20/24 上运行 5 套无依赖测试�
 | `server` | 房名/取名、开桌加入、房间列表、落座/机器人、动作校验、WebSocket 推送与心跳、静态/路径穿越、回顾落盘、大厅字段、定主两阶段拒绝/改定主 |
 | `dom` | 真实 DOM 渲染与交互、弹窗、评估按钮、布局断点/状态条/PEV 缩减、移动端、回顾/记牌/统计、规则文案、健康忠告静态契约 |
 | `online` | 真实服务端 + 两个/多个 jsdom 页面：大厅、看客、转桌、断线接管、房间列表、在线设置同步、定主两阶段、回顾持久化 |
+| `deploy` | Nginx 模板 single/split 渲染 smoke（路由/敏感路径/日志/占位）、`local-user-deploy.sh --dry-run` 正反例矩阵、`tls-cert.sh` CLI/配置/登记/认证/证书 SAN 与部署前检查桩测试 |
+| `e2e` | Chromium 真实页面：健康忠告展示/拦截/刷新/无持久化、规则/设置/双人同屏、在线双页开桌落座、手机菜单与无横向溢出 |
 | `docs-links` | 文档相对链接目标存在性（零依赖） |
 
 ### 9.2 开发注意事项
 
 - 修改规则/状态机时同时检查 `app.js`（单机）与 `table.js`（在线）两条路径，避免行为漂移。
-- 修改 UI 布局时关注 jsdom 与真实浏览器差异：jsdom 中尺寸多为 0，布局测试通过显式调用布局函数/类名契约与真实浏览器测量补充。
+- 修改 UI 布局时关注 jsdom 与真实浏览器差异：jsdom 中尺寸多为 0，布局测试通过显式调用布局函数/类名契约，Playwright E2E 与人工多视口检查补充。
 - 文档与界面默认使用中文，代码注释也以中文为主；交互控件需保留 `aria`/键盘可用性相关的既有行为。
 - 提交前运行全部可用测试，并确保 `git status` 干净；生产变更建议先在 Nginx 后验证 WSS 握手与心跳。
+- 项目级 Playwright MCP 配置（`opencode.json`）与项目 Skill（`.opencode/skills/tractor-poker/SKILL.md`）仅辅助本地开发，不进入 CI/运行时门槛；真实部署测试通过后仍需目标机 Nginx/证书/服务验收。
 
 ---
 
@@ -664,7 +983,23 @@ CI（`.github/workflows/ci.yml`）在 Node 20/24 上运行 5 套无依赖测试�
 | 界面与移动端打磨 | 三栏重排、状态条缩减药丸、出牌评估三级缩减、桌面/手牌高度协同、叠放区域设置、字号三档、王牌字形对齐、图标与元信息 |
 | 最新定主机制 | 定主两阶段：定主思考期真人优先提前行动，定主中机器人优先且可改定主，在线房间设置同步 |
 | 统一部署与健康忠告 | 正交 `DEPLOY_ENV/RUNTIME_MODE/SITE_MODE/TLS_MODE`、统一模板 `nginx.conf.tmpl`、system 分权与 user 全用户态流程、`tls-cert.sh` 证书维护；主域名 `/` 始终展示欢迎页，single `/play/poker` 跳转 `/poker/`，split 跳转游戏子域名；游戏首屏独立健康忠告公共组件（2 秒遮挡、真实输入拦截、BFCache 重放、无持久化、不延迟 `init()`） |
+| 文档与工程门禁 | 概要设计合并入架构文档，新增用户指南与 ADR；部署脚本测试入库并接入 CI；新增开发脚本、Playwright 端到端与项目专用 Skill/MCP 配置 |
 
 ---
 
-*本文档描述当前 `tractor-poker` 实现；如代码与文档不一致，以代码和测试为准。*
+## 11. 需求到设计追踪
+
+| 需求编号 | 架构/概要设计对应位置 | 主要承载模块 |
+| --- | --- | --- |
+| FR-01/02/03/05/06/08 | 3.1、3.3、3.5、6.1、6.2、5.6–5.8 | `engine.js`、`bots.js`、`app.js`、`table.js` |
+| FR-04 | 3.2、3.3、3.5、4.1、4.2、5.7 | `app.js`、`table.js`、`server.js` |
+| FR-07/12/13/14/15 | 5.1–5.9、6.2 | `app.js`、`index.html`、`css/style.css`、`net.js` |
+| FR-09/10/11 | 5.3、5.7、5.8、6.1、6.2 | `bots.js`、`engine.js`、`table.js`、`app.js` |
+| FR-16/17/18/19/20/21 | 3.2、3.5、4.1–4.3、5.7、6.3、7.1 | `server.js`、`table.js`、`net.js`、`ws.js`、`naming.js` |
+| FR-22/23/25 | 5.8.4、7.4、8、9 | `server.js`、`dep/nginx.conf.tmpl`、`dep/lib/*.sh`、`dep/welcome.html`、`dep/ecs-root-setup.sh`、`dep/ecs-user-deploy.sh`、`dep/ecs-only-user-deploy.sh`、`dep/local-user-deploy.sh`、`dep/tls-cert.sh` |
+| FR-24 | 5.8.4、7.4、8.1、9.1 | `index.html`、`css/health-notice.css`、`js/health-notice.js`、`test/dom.js`、`test/health-notice.js`、`e2e/` |
+| NFR-01–09 | 1.4、1.5、5–9 | 全系统与部署配置 |
+
+---
+
+*本文档描述当前 `tractor-poker` 实现；如代码与文档不一致，以代码和测试为准。字段级定义、具体算法与接口 JSON 示例见 [`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)。*
