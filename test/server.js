@@ -13,6 +13,8 @@ var http = require('http');
 var net = require('net');
 var crypto = require('crypto');
 var zlib = require('zlib');
+// Node 20 没有全局 WebSocket；测试使用零依赖最小 RFC 6455 客户端。
+var WebSocket = require('./ws-client.js');
 
 // 必须在 require server.js 之前设好
 var TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ss-server-'));
@@ -333,10 +335,20 @@ async function tableTests() {
     '真人提前定主后不能再提交第二次：' + dupR.error);
   ok(rs1.round.pendingType === null, '思考阶段不设置 pending，等倒计时结束');
 
+  // 机器人连续行动间隔可短至 1ms，轮询快照可能错过「改定主」提示窗口；
+  // 用状态变更监听同步抓取当时的裁剪快照，避免依赖轮询时序。
   var overrideSnap = null;
+  tr.onStateChange(function (table) {
+    var s = table.snapshot(r0.token);
+    if (s.round && s.round.bestDeclaration &&
+        s.round.bestDeclaration.seat === 1 &&
+        s.round.bestDeclaration.strength === 2 &&
+        /改定主/.test(s.round.centerMsg || '')) {
+      overrideSnap = s;
+    }
+  });
   await waitUntil(function () {
     var s = tr.snapshot(r0.token);
-    overrideSnap = s;
     return s.round && s.round.bestDeclaration && s.round.bestDeclaration.seat === 1;
   }, 4000).catch(function () { return null; });
   ok(overrideSnap && overrideSnap.round.bestDeclaration &&

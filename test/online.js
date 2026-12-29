@@ -122,13 +122,15 @@ function makeFetch() {
   };
 }
 
-/* ---- 注入页面的 WebSocket（用 Node 自带的 RFC 6455 客户端）----
+/* ---- 注入页面的 WebSocket（Node 22+ 用内置 RFC 6455 客户端，Node 20 用测试客户端）----
  *
  * 不用 jsdom 自带的实现：细节不可控（尤其是 ping/pong 与 close code）。
  * 这里换掉之后顺便把每条连接登记下来，收尾时一次性关掉，
  * 免得残留连接把 srv.server.close() 拖住。 */
+const TestWebSocket = require('./ws-client.js');
+const BaseWebSocket = typeof globalThis.WebSocket === 'function' ? globalThis.WebSocket : TestWebSocket;
 const liveWS = [];
-class TrackedWS extends WebSocket {
+class TrackedWS extends BaseWebSocket {
   constructor(url) {
     super(url);
     liveWS.push(this);

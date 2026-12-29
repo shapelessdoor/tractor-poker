@@ -27,7 +27,8 @@ function trackPageErrors(page) {
 }
 
 async function gotoAndWaitNotice(page, pathname) {
-  await page.goto(pathname || '/');
+  // 用 commit 而非等待 load：资源加载很慢时，等 load 返回可能已经超过 2 秒忠告时长。
+  await page.goto(pathname || '/', { waitUntil: 'commit' });
   const notice = page.locator('#healthGameNotice');
   await expect(notice).toBeVisible();
   await expect(notice).toBeHidden({ timeout: 8000 });
@@ -36,7 +37,7 @@ async function gotoAndWaitNotice(page, pathname) {
 test('健康游戏忠告展示约 2 秒、拦截真实点击、刷新后重现且不写存储抑制', async ({ page }) => {
   const errors = trackPageErrors(page);
   await setLocalSettings(page);
-  await page.goto('/');
+  await page.goto('/', { waitUntil: 'commit' });
   const notice = page.locator('#healthGameNotice');
   await expect(notice).toBeVisible();
   await expect(page.locator('#healthGameNoticeTitle')).toHaveText('健康游戏忠告');
@@ -59,7 +60,7 @@ test('健康游戏忠告展示约 2 秒、拦截真实点击、刷新后重现�
   await expect(page.locator('#hand0 .card')).toHaveCount(25);
 
   // 刷新后再次显示并再次拦截，验证非持久化抑制。
-  await page.reload();
+  await page.reload({ waitUntil: 'commit' });
   await expect(notice).toBeVisible();
   const box2 = await page.locator('#btnSettings').boundingBox();
   expect(box2).not.toBeNull();
