@@ -546,7 +546,8 @@ server {
     ssl_certificate     /etc/nginx/ssl/example.com/fullchain.pem;
     ssl_certificate_key /etc/nginx/ssl/example.com/privkey.pem;
 
-    location = / { alias /opt/tractor-poker/dep/welcome.html; }
+    # 根路径内部重写到精确文件 location，避免 location = / 直接 alias 文件被 index 模块追加 index.html 导致 500
+    location = / { rewrite ^ /welcome.html last; }
     location = /welcome.html { alias /opt/tractor-poker/dep/welcome.html; }
     location = /welcome { return 302 /welcome.html; }
     location = /play/poker { return 302 https://poker.example.com/; }
