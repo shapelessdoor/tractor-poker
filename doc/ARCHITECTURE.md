@@ -3,9 +3,9 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | SS-ARCH-001 |
-| 版本 | v3.0 |
-| 编制日期 | 2026-12-29 |
-| 对应代码基线 | `tractor-poker` 仓库 `main` 分支当前实现（2026-12-29） |
+| 版本 | v3.1 |
+| 编制日期 | 2026-12-30 |
+| 对应代码基线 | `tractor-poker` 仓库 `main` 分支当前实现（2026-12-30） |
 | 技术形态 | 零构建静态前端 + 零 npm 运行时依赖的 Node.js 服务端 |
 | 对应需求 | [`REQUIREMENTS.md`](./REQUIREMENTS.md) |
 | 相关文档 | [`README.md`](../README.md)、[`USER_GUIDE.md`](./USER_GUIDE.md)、[`REQUIREMENTS.md`](./REQUIREMENTS.md)、[`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)、[`ADR 索引`](./adr/README.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`OPERATIONS.md`](./OPERATIONS.md) |
@@ -166,6 +166,7 @@
 | [ADR-0006](./adr/0006-health-game-notice-component.md) | 健康游戏忠告作为首屏公共组件 |
 | [ADR-0007](./adr/0007-gitnexus-optional-and-agents-policy.md) | GitNexus 作为可选本地工具，禁止改写 `AGENTS.md` / `CLAUDE.md` |
 | [ADR-0008](./adr/0008-documentation-structure.md) | 文档分层与单一正本：架构合并概要设计、README 只做入口 |
+| [ADR-0009](./adr/0009-source-preparation-and-manifest.md) | 源码准备与部署解耦、环境×版本策略矩阵、`source-manifest.env` 锁定与 GitHub 镜像兜底 |
 
 ---
 
@@ -187,7 +188,7 @@
 | 服务端入口 | `server.js` | HTTP 静态服务、REST API、WS 升级与广播、心跳、房间清理定时器、gzip/ETag/缓存头 | `table.js`、`ws.js`、`naming.js` |
 | 客户端应用 | `js/app.js` | 单机流程驱动、在线编排、所有 UI 渲染与交互、布局测量、本地设置、全屏/字号/移动端逻辑 | 浏览器 DOM、`engine.js`、`bots.js`、`naming.js`、`net.js` |
 | 欢迎页 | `dep/welcome.html` | 主题/topic 品牌欢迎页、链接滑动框、双升扑克 `/play/poker` 入口与备案占位 | 无（纯静态） |
-| 部署模板与库 | `dep/nginx.conf.tmpl`、`dep/lib/*.sh`、`dep/*.sh`、`dep/tls-cert.sh` | 唯一模板渲染 single/split、公共校验/渲染/验收库、操作机驱动、system 分权初始化与发布、user 全流程、证书维护 | Bash、Nginx、OpenSSL/Certbot（部署机） |
+| 部署模板与库 | `dep/nginx.conf.tmpl`、`dep/lib/*.sh`、`dep/*.sh`、`dep/tls-cert.sh` | 唯一模板渲染 single/split、公共校验/渲染/源码清单/验收库、操作机源码准备与部署驱动、system 分权初始化与发布、user 全流程、证书维护 | Bash、Nginx、Git/curl、OpenSSL/Certbot（部署机） |
 | 测试与开发工具 | `test/`、`test/deploy/`、`e2e/`、`package.json`、`playwright.config.js` | 规则/冒烟/托管/健康忠告/服务端/DOM/在线测试、文档链接、部署脚本测试、Playwright 浏览器端到端与开发脚本 | Node.js、Bash、`jsdom`、`@playwright/test`（仅开发/CI） |
 
 ### 2.2 依赖方向
@@ -240,7 +241,7 @@ test/* ────────────────────────�
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
-部署与交付资产：`dep/nginx.conf.tmpl`（唯一统一模板，渲染 single/split）、`dep/lib/{common.sh,nginx-render.sh,verify.sh}`、`dep/local-user-deploy.sh`、`dep/ecs-root-setup.sh`、`dep/ecs-user-deploy.sh`、`dep/ecs-only-user-deploy.sh`、`dep/tls-cert.sh`、`dep/welcome.html`（品牌欢迎页）、`css/health-notice.css` + `js/health-notice.js`（首屏健康忠告公共组件）。质量资产：`test/`（Node/jsdom/部署脚本/文档链接）、`e2e/`（Playwright 真实浏览器）与 `doc/`。
+部署与交付资产：`dep/nginx.conf.tmpl`（唯一统一模板，渲染 single/split）、`dep/lib/{common.sh,nginx-render.sh,source.sh,verify.sh}`、`dep/local-user-source.sh`（源码准备与 manifest 生成）、`dep/local-user-deploy.sh`（校验/上传/分派）、`dep/ecs-root-setup.sh`、`dep/ecs-user-deploy.sh`、`dep/ecs-only-user-deploy.sh`、`dep/tls-cert.sh`、`dep/welcome.html`（品牌欢迎页）、`css/health-notice.css` + `js/health-notice.js`（首屏健康忠告公共组件）。质量资产：`test/`（Node/jsdom/部署脚本/文档链接）、`e2e/`（Playwright 真实浏览器）与 `doc/`。
 
 ---
 
@@ -726,6 +727,8 @@ lobby ──开始──▶ declare ──定主完成──▶ kitty ──扣�
 | `SITE_MODE` | `single` / `split` | single：主域名 `/` 欢迎页、`/play/poker` → `/poker/`、`/poker/` 与根 `/api/` 反代 Node；split：门户 apex/www 欢迎页、`/play/poker` → 游戏子域名、游戏子域名 `/` 为游戏 |
 | `TLS_MODE` | `selfsigned` / `letsencrypt` / `manual` | 单域名独立证书；多域名默认合并 SAN 证书（分目录时分离）；`tls-cert.sh` 仅用于 system/Let's Encrypt，禁止 `--nginx` 自动改配置；production 自签需显式 `--allow-selfsigned`，user 禁止 `letsencrypt` |
 
+**源码准备与版本锁定（ADR-0009）**：部署前先在操作机运行 `dep/local-user-source.sh --env <production|test> --version <initial|latest-stable>` 生成六个源码包与 `source-manifest.env`，再由 `dep/local-user-deploy.sh` 读取并校验同一清单。`test/initial` 使用本地 `../source/` 现有工具链基线并现场打包最新工作区；`test/latest-stable` 现场打包工作区并联网获取最新稳定工具链；`production/initial` 从 GitHub 获取业务 tag `v1.1.0` 与固定基线工具链；`production/latest-stable` 联网解析最新稳定业务 tag 与工具链。`production` 默认写独立 `../source-production/`，不污染测试基线；清单通过白名单安全解析（禁止直接 `source`），操作机校验环境一致性与六包 SHA-256，目标机按上传后的同一清单版本构建。GitHub tags 读取优先官方 API，失败后回退镜像 `git ls-remote`；源码 clone 与 PCRE2 子模块按“官方 → 国内镜像”逐个探测、单次失败即切换（默认 `gh-proxy.com`、`ghproxy.net`，`TP_SOURCE_GITHUB_MIRRORS` 可覆盖或置空关闭），避免官方网络不通时长时间阻塞。
+
 **路由不变量**：主域名/门户域名 `/` 永远直接内部重写返回 `dep/welcome.html`（200），`/welcome` 302 `/welcome.html`；欢迎页 CTA 固定 `/play/poker`，由 Nginx 按拓扑决定目标。
 
 ```text
@@ -756,7 +759,7 @@ single 拓扑
 
 1. **ECS 与系统**
    - 试运行/小规模：通用型 2 核 2GB/4GB（Ubuntu 22.04 64 位为脚本基线）；目标约 2000 并发需 4 核 8GB 起并先完成架构分片改造（单进程内存状态不支持直接横向扩展）。
-   - 源码基线：Nginx `1.31.11`（静态 OpenSSL `4.1.1`、PCRE2 `10.50` JIT、zlib `1.4`）；Node `v24.22.0` 官方 tar（需 >=20）。
+   - 初始源码基线：Nginx `1.31.11`（静态 OpenSSL `4.1.1`、PCRE2 `10.50` JIT、zlib `1.4`）；Node `v24.22.0` 官方 tar（需 >=20）；实际版本由 `source-manifest.env` 锁定，`latest-stable` 实时解析最新稳定版。
 2. **域名与备案**
    - split：门户 apex（`example.com`）、`www.example.com`、游戏子域名（`poker.example.com`）解析到 ECS 公网 IP；
    - single：主域名（或测试 IP）解析到服务器；中国大陆地域对外 Web 服务需 ICP 备案，海外/香港地域按业务合规选择。
@@ -871,14 +874,18 @@ location = /poker { return 302 /poker/; }
 
 ### 8.5 上线、证书与验收
 
-推荐在操作机执行 `dep/local-user-deploy.sh` 完成校验/上传/分派/验收（参数与矩阵见 `OPERATIONS.md` 第 14 章）；目标机脚本分别为 system 的 `ecs-root-setup.sh` + `ecs-user-deploy.sh` 与 user 的 `ecs-only-user-deploy.sh`。
+推荐在操作机分两步执行：先 `dep/local-user-source.sh` 准备源码与 `source-manifest.env`，再 `dep/local-user-deploy.sh` 读取清单完成校验/上传/分派/验收（参数与矩阵见 `OPERATIONS.md` 第 14 章）；目标机脚本分别为 system 的 `ecs-root-setup.sh` + `ecs-user-deploy.sh` 与 user 的 `ecs-only-user-deploy.sh`，它们会从上传后的清单读取同一组工具链/Node 版本。
 
 ```bash
-# 操作机：测试单域名 IP + user 自签（默认 8080/8443/18080）
+# 操作机：先准备源码（test 默认 ../source/，production 默认 ../source-production/）
+bash dep/local-user-source.sh --env test --version initial
+bash dep/local-user-source.sh --env production --version latest-stable
+
+# 操作机：测试单域名 IP + user 自签（默认 8080/8443/18080，读取 ../source/）
 bash dep/local-user-deploy.sh --host 203.0.113.10 \
   --env test --priv-mode user --site-mode single --public-host 203.0.113.10
 
-# 操作机：生产 split + system + Let's Encrypt
+# 操作机：生产 split + system + Let's Encrypt（读取 ../source-production/）
 bash dep/local-user-deploy.sh --host <PROD_HOST> \
   --env production --priv-mode system --site-mode split \
   --portal-domain example.com --game-domain poker.example.com --email ops@example.com
@@ -941,7 +948,7 @@ node test/server.js
 node test/dom.js             # 需要 jsdom；否则打印 SKIP
 node test/online.js          # 需要 jsdom；真实 server.js + jsdom 页面，耗时较长
 node test/docs-links.js      # 文档相对链接检查，无额外依赖
-bash test/deploy/run.sh      # 模板 smoke + dry-run 矩阵 + tls-cert.sh 桩测试
+bash test/deploy/run.sh      # 模板 smoke + 源码准备 fixture + dry-run 矩阵 + tls-cert.sh 桩测试
 ```
 
 根 `package.json` 不声明运行时 `dependencies`，仅提供脚本与 `devDependencies`（`jsdom@26.1.0`、`@playwright/test@1.66.1`）；`test/run.js` 包装检查成功标记并拒绝 `FAIL`/`SKIP`/`skipped`。CI（`.github/workflows/ci.yml`）在 Node 20/24 上运行核心 Node + 文档链接 + 部署测试，在 Node 24 上 `npm ci` 后运行 `dom`/`online`，并安装 Chromium 运行 Playwright E2E。
@@ -957,7 +964,7 @@ bash test/deploy/run.sh      # 模板 smoke + dry-run 矩阵 + tls-cert.sh 桩�
 | `server` | 房名/取名、开桌加入、房间列表、落座/机器人、动作校验、WebSocket 推送与心跳、静态/路径穿越、回顾落盘、大厅字段、定主两阶段拒绝/改定主 |
 | `dom` | 真实 DOM 渲染与交互、弹窗、评估按钮、布局断点/状态条/PEV 缩减、移动端、回顾/记牌/统计、规则文案、健康忠告静态契约 |
 | `online` | 真实服务端 + 两个/多个 jsdom 页面：大厅、看客、转桌、断线接管、房间列表、在线设置同步、定主两阶段、回顾持久化 |
-| `deploy` | Nginx 模板 single/split 渲染 smoke（路由/敏感路径/日志/占位）、`local-user-deploy.sh --dry-run` 正反例矩阵、`tls-cert.sh` CLI/配置/登记/认证/证书 SAN 与部署前检查桩测试 |
+| `deploy` | Nginx 模板 single/split 渲染 smoke（路由/敏感路径/日志/占位）、`local-user-source.sh` 离线 fixture 矩阵（环境×版本策略、manifest/SHA-256、tar 排除项）、`local-user-deploy.sh --dry-run` 正反例矩阵（含 manifest 缺失/坏哈希/环境不一致）、`tls-cert.sh` CLI/配置/登记/认证/证书 SAN 与部署前检查桩测试 |
 | `e2e` | Chromium 真实页面：健康忠告展示/拦截/刷新/无持久化、规则/设置/双人同屏、在线双页开桌落座、手机菜单与无横向溢出 |
 | `docs-links` | 文档相对链接目标存在性（零依赖） |
 
@@ -996,7 +1003,7 @@ bash test/deploy/run.sh      # 模板 smoke + dry-run 矩阵 + tls-cert.sh 桩�
 | FR-07/12/13/14/15 | 5.1–5.9、6.2 | `app.js`、`index.html`、`css/style.css`、`net.js` |
 | FR-09/10/11 | 5.3、5.7、5.8、6.1、6.2 | `bots.js`、`engine.js`、`table.js`、`app.js` |
 | FR-16/17/18/19/20/21 | 3.2、3.5、4.1–4.3、5.7、6.3、7.1 | `server.js`、`table.js`、`net.js`、`ws.js`、`naming.js` |
-| FR-22/23/25 | 5.8.4、7.4、8、9 | `server.js`、`dep/nginx.conf.tmpl`、`dep/lib/*.sh`、`dep/welcome.html`、`dep/ecs-root-setup.sh`、`dep/ecs-user-deploy.sh`、`dep/ecs-only-user-deploy.sh`、`dep/local-user-deploy.sh`、`dep/tls-cert.sh` |
+| FR-22/23/25 | 5.8.4、7.4、8、9 | `server.js`、`dep/nginx.conf.tmpl`、`dep/lib/*.sh`、`dep/welcome.html`、`dep/ecs-root-setup.sh`、`dep/ecs-user-deploy.sh`、`dep/ecs-only-user-deploy.sh`、`dep/local-user-source.sh`、`dep/local-user-deploy.sh`、`dep/tls-cert.sh` |
 | FR-24 | 5.8.4、7.4、8.1、9.1 | `index.html`、`css/health-notice.css`、`js/health-notice.js`、`test/dom.js`、`test/health-notice.js`、`e2e/` |
 | NFR-01–09 | 1.4、1.5、5–9 | 全系统与部署配置 |
 

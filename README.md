@@ -44,17 +44,18 @@ tractor-poker/
 │   └── app.js               前端应用层：渲染、交互、单机流程、在线编排、布局
 ├── server.js                静态站 + REST API + WebSocket 推送（仅内置模块）
 ├── dep/
-│   ├── local-user-deploy.sh 操作机侧校验/上传/分派/验收驱动
+│   ├── local-user-source.sh 操作机侧源码准备/版本解析/source-manifest.env 生成
+│   ├── local-user-deploy.sh 操作机侧清单校验/上传/分派/验收驱动
 │   ├── ecs-root-setup.sh    system 模式 root 初始化与配置变更
 │   ├── ecs-user-deploy.sh   system 模式普通用户日常发布/回滚/探活
 │   ├── ecs-only-user-deploy.sh user 模式全程普通用户部署
 │   ├── tls-cert.sh          system/Let's Encrypt 证书签发/续期/部署/状态
 │   ├── nginx.conf.tmpl      唯一 Nginx 模板（single/split 条件渲染）
-│   ├── lib/                 common.sh / nginx-render.sh / verify.sh
+│   ├── lib/                 common.sh / nginx-render.sh / source.sh / verify.sh
 │   └── welcome.html         门户主题欢迎页（含 `/play/poker` 入口）
 ├── test/
 │   ├── *.js                 规则/冒烟/托管/健康忠告/服务端/DOM/在线/文档链接
-│   └── deploy/              Nginx 渲染 smoke、部署 dry-run 矩阵、证书脚本测试
+│   └── deploy/              源码准备 fixture、Nginx 渲染 smoke、部署 dry-run 矩阵、证书脚本测试
 ├── e2e/                     Playwright 真实浏览器端到端测试
 ├── doc/
 │   ├── USER_GUIDE.md        玩家指南：规则、操作、在线、常见问题
@@ -63,7 +64,7 @@ tractor-poker/
 │   ├── REQUIREMENTS.md      需求与验收口径
 │   ├── TEST_PLAN.md         测试方案与门禁
 │   ├── OPERATIONS.md        部署与运维手册
-│   ├── adr/                 架构决策记录（ADR 索引与 0001–0008）
+│   ├── adr/                 架构决策记录（ADR 索引与 0001–0009）
 │   └── images/              布局 SVG 示意图
 ├── .github/                 PR 模板与 CI 工作流
 ├── .opencode/skills/        项目专用 Skill（含 MCP/门禁/部署约定）
@@ -87,8 +88,8 @@ tractor-poker/
 npm test                 # 等价于 node test/run.js core，检查成功标记且禁止 SKIP/FAIL
 npm run test:unit        # rules/smoke/auto/health-notice/server
 npm run test:docs        # 文档相对链接检查
-npm run test:deploy      # bash test/deploy/run.sh（模板 smoke / dry-run 矩阵 / 证书桩测试）
-bash -n dep/*.sh dep/lib/*.sh
+npm run test:deploy      # bash test/deploy/run.sh（源码准备 fixture / 模板 smoke / dry-run 矩阵 / 证书桩测试）
+bash -n dep/*.sh dep/lib/*.sh test/deploy/*.sh
 git diff --check
 ```
 
@@ -111,7 +112,7 @@ npm run test:all         # core + jsdom + e2e
 | `test/dom.js` | jsdom 真实 DOM：渲染、弹窗、评估、布局契约、移动端、规则文案、回顾与统计、健康忠告静态断言 |
 | `test/online.js` | 真实 `server.js` + jsdom 多页面：大厅、看客、转桌、断线接管、房间列表、在线设置、定主两阶段、回顾持久化 |
 | `test/docs-links.js` | `doc/` 与 `.github/` 下 Markdown 相对链接目标存在性 |
-| `test/deploy/*.test.sh` | `test/deploy/run.sh`：Nginx 模板渲染 smoke、`local-user-deploy.sh --dry-run` 正反例、`tls-cert.sh` 参数/校验桩测试 |
+| `test/deploy/*.test.sh` | `test/deploy/run.sh`：`local-user-source.sh` 离线 fixture 矩阵（环境×版本策略、manifest/SHA-256、tar 排除项）、Nginx 模板渲染 smoke、`local-user-deploy.sh --dry-run` 正反例（含清单缺失/坏哈希/环境不一致）、`tls-cert.sh` 参数/校验桩测试 |
 | `e2e/game.spec.js` | Chromium：健康忠告展示/拦截/淡出、设置与规则弹窗、单机开局交互、在线开桌/落座双页、移动端菜单与无横向溢出 |
 
 > `test/dom.js`、`test/online.js` 缺 `jsdom` 时会打印 `SKIP` 并退出 0，**不能把 `SKIP` 当作通过**；`npm run test:jsdom` 与 CI 会检查成功标记并拒绝 `SKIP`/`FAIL`。CI 在 Node 20/24 上运行无依赖套件、部署测试与文档检查，在 Node 24 上运行 jsdom 套件，并安装 Chromium 运行 Playwright E2E。测试细节与矩阵见 [`doc/TEST_PLAN.md`](doc/TEST_PLAN.md)。
@@ -121,11 +122,17 @@ npm run test:all         # core + jsdom + e2e
 推荐 Nginx（HTTPS/WSS、HTTP/2、反向代理）在前、Node.js `server.js` 在后，不把 Node 端口暴露公网。四维正交配置为 `DEPLOY_ENV`（production/test）× `RUNTIME_MODE`（system/user）× `SITE_MODE`（single/split）× `TLS_MODE`（selfsigned/letsencrypt/manual），所有模式共用唯一模板 `dep/nginx.conf.tmpl` 与验收语义；主域名/门户 `/` 始终返回 `dep/welcome.html`，`/play/poker` 按拓扑跳转，敏感路径 404，访问日志不记录查询串。
 
 ```bash
-# 测试：单域名 IP + 自签 + user 模式（操作机执行；示例地址均为占位）
+# 第一步：按环境与版本策略准备六个源码包并生成 source-manifest.env（操作机执行）
+# test 默认写回 ../source/；production 默认写独立目录 ../source-production/
+bash dep/local-user-source.sh --env test --version initial              # 本地工具链基线 + 本地最新业务代码
+bash dep/local-user-source.sh --env production --version latest-stable # GitHub 最新稳定 tag/工具链；也可用 --version initial 固定基线
+
+# 第二步：部署（本地清单会随包上传并把同一版本传给目标机）
+# 测试：单域名 IP + 自签 + user 模式（示例地址均为占位；默认读取 ../source/）
 bash dep/local-user-deploy.sh --host 203.0.113.10 \
   --env test --priv-mode user --site-mode single --public-host 203.0.113.10
 
-# 生产：双域名 + system + Let's Encrypt（证书由 tls-cert.sh 维护）
+# 生产：双域名 + system + Let's Encrypt（证书由 tls-cert.sh 维护；默认读取 ../source-production/）
 bash dep/local-user-deploy.sh --host <PROD_HOST> \
   --env production --priv-mode system --site-mode split \
   --portal-domain example.com --game-domain poker.example.com --email ops@example.com
@@ -136,7 +143,8 @@ bash dep/local-user-deploy.sh --host <PROD_HOST> \
   --tls-mode manual
 ```
 
-- `--dry-run` 仅校验参数/本地源码包并打印计划；操作机默认需要六个源码包（详见 `OPERATIONS.md`）。首次/配置变化时 system 模式由 root 执行初始化，日常由 `ecs-user` 低权发布；user 模式全程普通用户。
+- 源码准备策略：`test + initial` 读取同级 `source/` 现有工具链基线并现场打包本地工作区（只更新 app tar 与 manifest）；`test + latest-stable` 现场打包本地代码并联网获取最新稳定工具链；`production + initial` 从 GitHub 获取业务 `v1.1.0` 与固定基线工具链；`production + latest-stable` 联网解析最新稳定业务 tag 与工具链。`production + initial` 需远端仓库已创建 `v1.1.0` tag。GitHub tags 读取（官方 API → 镜像 `git ls-remote`）与源码 clone（官方 → 国内镜像）单次不通即切换，镜像由 `TP_SOURCE_GITHUB_MIRRORS` 控制（默认内置 `gh-proxy.com`、`ghproxy.net`，显式置空可关闭）；详见 [`doc/OPERATIONS.md`](doc/OPERATIONS.md) 第 14.3 节。
+- `local-user-deploy.sh` 强制校验 `source-manifest.env` 的环境一致性、六个包名与 SHA-256；`--dry-run` 仅做本地清单/包/参数校验并打印计划；自定义输出目录时用 `--source-dir` 指向已准备的目录。首次/配置变化时 system 模式由 root 执行初始化，日常由 `ecs-user` 低权发布；user 模式全程普通用户。
 - 上线前替换 `dep/welcome.html` 页脚备案号占位；安全组仅开放所需 HTTP/HTTPS（user 高端口）与受限 SSH；HTTPS 页面自动使用 `wss://`。
 - 完整参数、首次部署、证书、回滚、上线验证与故障处理见 [`doc/OPERATIONS.md`](doc/OPERATIONS.md)；部署架构与路由细节见 [`doc/ARCHITECTURE.md` 第 8 章](doc/ARCHITECTURE.md#8-部署架构阿里云--nginx-https-反向代理)。
 
@@ -150,7 +158,7 @@ bash dep/local-user-deploy.sh --host <PROD_HOST> \
 | [`doc/REQUIREMENTS.md`](doc/REQUIREMENTS.md) | 需求与验收口径 |
 | [`doc/TEST_PLAN.md`](doc/TEST_PLAN.md) | 测试策略、套件矩阵、通过与回归标准 |
 | [`doc/OPERATIONS.md`](doc/OPERATIONS.md) | 部署、证书、验收、监控、备份与故障处理 |
-| [`doc/adr/`](doc/adr/README.md) | 架构决策记录（8 个已接受 ADR） |
+| [`doc/adr/`](doc/adr/README.md) | 架构决策记录（9 个已接受 ADR，含 ADR-0009 源码准备与 manifest 版本锁定） |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | 贡献流程、本地门禁与 PR 约定 |
 | [`AGENTS.md`](AGENTS.md) | 唯一 AI/协作者规则正本、仓库地图与工具策略 |
 | [`SECURITY.md`](SECURITY.md) | 安全边界与漏洞私下报告渠道 |

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# 部署脚本测试入口：统一执行模板渲染/部署 dry-run/证书工具测试并输出聚合结果。
+# 部署脚本测试入口：统一执行模板渲染/源码准备/部署 dry-run/证书工具测试并输出聚合结果。
 set -Eeuo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 SCRIPTS=(
     "nginx-render.test.sh"
+    "local-source.test.sh"
     "local-dryrun.test.sh"
     "tls-cert.test.sh"
 )

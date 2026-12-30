@@ -9,7 +9,7 @@
 - 共享领域模块（`js/engine.js`、`js/bots.js`、`js/naming.js`）为 UMD，可在浏览器与 Node.js 共用，并暴露全局 `ShuangShengEngine` / `ShuangShengBots` / `ShuangShengNaming`。
 - 服务端 `server.js` / `js/table.js` / `js/ws.js` 为 CommonJS，只使用 Node.js 内置模块；**零运行时 npm 依赖**。根目录 `package.json` 仅提供开发/测试脚本与 `devDependencies`（`jsdom`、`@playwright/test`），站点与服务端运行时不使用 `node_modules`。
 - 在线模式由服务端权威驱动，手写 RFC 6455 WebSocket；每局记录落盘到 `SS_DATA/<房间名>/round-NNN.json`。
-- 部署脚本在 `dep/`，所有模式共用唯一模板 `dep/nginx.conf.tmpl` 与 `dep/lib/*.sh`；配置维度为 `DEPLOY_ENV` × `RUNTIME_MODE` × `SITE_MODE` × `TLS_MODE`。部署测试在 `test/deploy/`。
+- 部署脚本在 `dep/`，所有模式共用唯一模板 `dep/nginx.conf.tmpl` 与 `dep/lib/*.sh`；配置维度为 `DEPLOY_ENV` × `RUNTIME_MODE` × `SITE_MODE` × `TLS_MODE`。源码准备与部署已解耦：先 `dep/local-user-source.sh` 按环境/版本策略生成六包与 `source-manifest.env`，再 `dep/local-user-deploy.sh` 强制校验清单环境与 SHA-256 并传到目标机锁定同一版本（ADR-0009）。部署测试在 `test/deploy/`。
 - 真实浏览器端到端测试在 `e2e/`（Playwright，`playwright.config.js`）；项目级 Playwright MCP 配置在 `opencode.json`，专用 Skill 在 `.opencode/skills/tractor-poker/SKILL.md`。
 - 文档与界面默认中文；Node.js 建议 20 LTS 或更高（开发实测 24）。
 
@@ -22,8 +22,8 @@
 | `js/table.js` | 在线房间状态机、阶段推进、快照裁剪、记录落盘 | 单机 `app.js` 与在线 `table.js` 的规则/阶段行为必须一致；隐藏信息只留在服务端 |
 | `js/ws.js`、`server.js` | 零依赖 WebSocket、HTTP/REST、静态资源服务与安全边界 | 只用 Node 内置模块；不得放松路径校验、body 限制、静态暴露面与鉴权 |
 | `js/health-notice.js`、`css/health-notice.css` | 首屏 2 秒健康游戏忠告公共组件 | 不访问 cookie/Storage 做抑制、不延迟 `init()`；保留 BFCache/可见性/输入拦截行为 |
-| `dep/` | 操作机/ECS 部署驱动、Nginx 模板、证书维护、HTTP/HTTPS 验收 | 公共逻辑放 `dep/lib/`；不得写入真实 IP/密码/私钥/凭据；改动需 `bash -n`、`bash test/deploy/run.sh` 与目标机验收 |
-| `test/`、`test/deploy/` | Node/jsdom 测试、文档链接检查、部署脚本测试（模板渲染 smoke / dry-run 矩阵 / 证书桩测试）与测试入口 `test/run.js` | 新行为/修复必须补测试；缺 `jsdom` 时 `dom/online` 会 `SKIP` 且退出码 0，不能当作通过；Node 测试不依赖 `node_modules`，`e2e` 除外 |
+| `dep/` | 操作机源码准备/ECS 部署驱动、Nginx 模板、证书维护、HTTP/HTTPS 验收 | 公共逻辑放 `dep/lib/`；源码准备与版本锁定按 ADR-0009（先 `local-user-source.sh` 再 `local-user-deploy.sh`）；不得写入真实 IP/密码/私钥/凭据；改动需 `bash -n`、`bash test/deploy/run.sh` 与目标机验收 |
+| `test/`、`test/deploy/` | Node/jsdom 测试、文档链接检查、部署脚本测试（源码准备 fixture / 模板渲染 smoke / dry-run 矩阵 / 证书桩测试）与测试入口 `test/run.js` | 新行为/修复必须补测试；缺 `jsdom` 时 `dom/online` 会 `SKIP` 且退出码 0，不能当作通过；Node 测试不依赖 `node_modules`，`e2e` 除外 |
 | `e2e/`、`playwright.config.js` | Playwright Chromium 真实页面端到端测试（健康忠告、弹窗/单机、在线双页、移动端） | 依赖仅限 `devDependencies`；测试数据放临时目录，不污染 `data/`；保持无需构建即可对 `node server.js` 运行 |
 | `doc/` | 需求、架构/概要设计、用户指南、详细设计、ADR、测试、运维文档 | 行为/接口/命令/配置/部署变化必须同步更新；与代码冲突时以代码与测试为准并修正文档；ADR 记录长期决策 |
 | `opencode.json`、`.opencode/skills/` | 项目级 Playwright MCP 与项目专用 Skill | 仅辅助开发，不进入运行时/CI 门槛；MCP/Skill 不可用时不得阻塞任务；不得写真实凭据 |
@@ -72,7 +72,7 @@ git diff --check
 - 规则/牌型/评分/机器人/托管：`test/rules.js`、`test/smoke.js`、`test/auto.js`。
 - 在线协议/房间/服务端/静态服务：`test/server.js`；有 jsdom 环境时补 `test/online.js`。
 - 页面/弹窗/布局/交互/健康忠告：`test/health-notice.js`；有 jsdom 环境时补 `test/dom.js`；真实浏览器布局/交互用 `npm run test:e2e`（或经 Playwright MCP 验证并固化为 E2E）。
-- 部署脚本/模板/证书：`bash -n dep/*.sh dep/lib/*.sh test/deploy/*.sh`、`bash test/deploy/run.sh`（模板渲染 smoke、`local-user-deploy.sh --dry-run` 正反例、`tls-cert.sh` 参数/校验/证书函数桩测试）；真实证书签发/Nginx/服务切换或目标机验收仍需另行执行。GitNexus 不解析 Shell/Nginx 模板，不能替代这些检查。
+- 部署脚本/模板/证书：`bash -n dep/*.sh dep/lib/*.sh test/deploy/*.sh`、`bash test/deploy/run.sh`（`local-user-source.sh` 本地 git/`file://` fixture 环境×版本策略与 manifest/SHA-256、模板渲染 smoke、`local-user-deploy.sh --dry-run` 正反例含清单缺失/坏哈希/环境不一致、`tls-cert.sh` 参数/校验/证书函数桩测试）；真实上游下载/证书签发/Nginx/服务切换或目标机验收仍需另行执行。GitNexus 不解析 Shell/Nginx 模板，不能替代这些检查。
 - 文档：`node test/docs-links.js`，并核对命令、环境变量、路径、文件引用与代码一致；ADR/README/用户指南/架构/详细设计/测试/运维同步。
 
 **通过标准**：退出码 0，且日志出现对应成功标记（如 `failed=0`、`ALL ... PASSED`、`deploy: passed=<N> failed=0`、Playwright `N passed`），日志无 `SKIP`、无 `FAIL`、无 `FAILED`。`test/dom.js` 与 `test/online.js` 缺 `jsdom` 时会打印 `SKIP` 并正常退出，**不能只看退出码**；`test/run.js`、`npm run test:jsdom` 与 CI 都会拒绝 `SKIP`。CI 工作流 `.github/workflows/ci.yml` 在 Node 20/24 上运行核心 Node + 文档链接 + 部署测试，在 Node 24 上安装 `jsdom`/Playwright 依赖并运行 DOM/在线与 Chromium E2E。
@@ -84,6 +84,7 @@ git diff --check
 - 服务端/在线房间仅用 Node 内置模块；优先把可复用逻辑写成纯函数，便于 Node 直接测试。
 - 默认中文文案与中文注释；交互控件保留既有 `aria-*`、键盘与移动端触控行为。
 - **不得提交真实内网/公网 IP、密码、私钥、token、DNS 凭据或玩家记录**。文档、脚本与示例统一使用 `<TEST_HOST>`、`<PROD_HOST>`、`203.0.113.x`、`example.com` 等占位。
+- **源码准备与版本锁定**：遵循 ADR-0009，先运行 `dep/local-user-source.sh` 生成 `source-manifest.env` 再运行 `dep/local-user-deploy.sh`；禁止直接 `source` 解析清单，禁止跨环境混用清单或手工篡改哈希；`latest-stable` 不把易过期的版本号写死为测试/文档门禁。
 - 不输出或记录私钥、密码或含 token 的查询串；部署与验收日志需脱敏。`data/` 为运行时目录，不入库。
 
 ## 文档约定

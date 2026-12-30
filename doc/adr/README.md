@@ -14,10 +14,11 @@
 | [ADR-0006](./0006-health-game-notice-component.md) | 健康游戏忠告作为首屏公共组件 | Accepted | 2026-12-29 |
 | [ADR-0007](./0007-gitnexus-optional-and-agents-policy.md) | GitNexus 作为可选本地工具，禁止改写 `AGENTS.md` / `CLAUDE.md` | Accepted | 2026-12-29 |
 | [ADR-0008](./0008-documentation-structure.md) | 文档分层与单一正本：架构合并概要设计、README 只做入口 | Accepted | 2026-12-29 |
+| [ADR-0009](./0009-source-preparation-and-manifest.md) | 源码准备与部署解耦、环境×版本策略矩阵与 `source-manifest.env` 锁定 | Accepted | 2026-12-30 |
 
 ## 如何新增 ADR
 
-1. 复制以下模板为 `NNNN-short-kebab-title.md`（四位递增编号，例如 `0009-...md`）。
+1. 复制以下模板为 `NNNN-short-kebab-title.md`（四位递增编号，例如 `0010-...md`）。
 2. 写清背景、决策、后果（收益与代价/约束）及关联文档/代码。
 3. 在本文索引表增加一行，并检查相对链接（`node test/docs-links.js`）。
 4. 若决策改变既有行为，同步更新 `doc/ARCHITECTURE.md`、`doc/DETAILED_DESIGN.md`、`doc/USER_GUIDE.md`、`doc/TEST_PLAN.md`、`doc/OPERATIONS.md` 中受影响的内容；已接受的旧 ADR 不重写历史，可追加“后续状态”或新建 ADR 标记取代关系。

@@ -14,17 +14,19 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TP_LOG_NAME="ecs-only-user-deploy"
 # shellcheck source=lib/common.sh
 . "$SCRIPT_DIR/lib/common.sh"
+# shellcheck source=lib/source.sh
+. "$SCRIPT_DIR/lib/source.sh"
 # shellcheck source=lib/nginx-render.sh
 . "$SCRIPT_DIR/lib/nginx-render.sh"
 # shellcheck source=lib/verify.sh
 . "$SCRIPT_DIR/lib/verify.sh"
 TP_NGINX_TEMPLATE="$SCRIPT_DIR/nginx.conf.tmpl"
 
-NGINX_VERSION="${NGINX_VERSION:-1.31.11}"
-OPENSSL_VERSION="${OPENSSL_VERSION:-4.1.1}"
-PCRE2_VERSION="${PCRE2_VERSION:-10.50}"
-ZLIB_VERSION="${ZLIB_VERSION:-1.4}"
-NODE_VERSION="${NODE_VERSION:-24.22.0}"
+NGINX_VERSION="${NGINX_VERSION:-$TP_SOURCE_DEFAULT_NGINX_VERSION}"
+OPENSSL_VERSION="${OPENSSL_VERSION:-$TP_SOURCE_DEFAULT_OPENSSL_VERSION}"
+PCRE2_VERSION="${PCRE2_VERSION:-$TP_SOURCE_DEFAULT_PCRE2_VERSION}"
+ZLIB_VERSION="${ZLIB_VERSION:-$TP_SOURCE_DEFAULT_ZLIB_VERSION}"
+NODE_VERSION="${NODE_VERSION:-$TP_SOURCE_DEFAULT_NODE_VERSION}"
 
 # CLI raw values
 ENV_ARG=""
@@ -91,7 +93,7 @@ usage() {
   --node-port <端口>               默认 18080（非特权端口，必须 >=1024）
   --source <目录>                  业务代码源目录（默认本脚本上一级仓库）
   --source-dir <目录>              源码包目录（首次/重编译 Nginx 需要 4 个源码包与 Node tar）
-  --node-tarball <文件>            node-v24.22.0-linux-x64.tar.xz 路径（默认在源码包目录寻找）
+  --node-tarball <文件>            node-v<version>-linux-x64.tar.xz 路径（默认按源码清单/基线版本在源码包目录寻找）
   --force-nginx-build              强制重新源码编译用户态 Nginx
   --skip-restart                   仅同步并语法检查，不启停或重载进程、不探活
   --no-backup                      跳过部署前备份
@@ -256,6 +258,9 @@ fi
 if [ -n "$SOURCE_PKG_DIR" ]; then
     [[ "$SOURCE_PKG_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "--source-dir 必须是绝对路径且只含字母数字与 _./-：$SOURCE_PKG_DIR"
     [ -d "$SOURCE_PKG_DIR" ] || die "源码包目录不存在：$SOURCE_PKG_DIR"
+    if [ -s "${SOURCE_PKG_DIR}/${TP_SOURCE_MANIFEST_NAME}" ]; then
+        tp_source_manifest_load "${SOURCE_PKG_DIR}/${TP_SOURCE_MANIFEST_NAME}"
+    fi
 fi
 if [ -n "$NODE_TARBALL" ]; then
     [[ "$NODE_TARBALL" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "--node-tarball 必须是绝对路径且只含字母数字与 _./-：$NODE_TARBALL"
@@ -421,12 +426,19 @@ build_user_nginx() {
     tar -xzf "${SOURCE_PKG_DIR}/pcre2-${PCRE2_VERSION}.tar.gz" -C "$build_dir" || die "解压 PCRE2 源码失败"
     tar -xzf "${SOURCE_PKG_DIR}/zlib-${ZLIB_VERSION}.tar.gz" -C "$build_dir" || die "解压 zlib 源码失败"
     src_root="${build_dir}/nginx-${NGINX_VERSION}"
-    [ -x "${src_root}/configure" ] || die "找不到 Nginx configure：${src_root}"
+    local configure_script
+    if [ -x "${src_root}/configure" ]; then
+        configure_script="./configure"
+    elif [ -x "${src_root}/auto/configure" ]; then
+        configure_script="./auto/configure"
+    else
+        die "找不到 Nginx configure（configure 或 auto/configure）：${src_root}"
+    fi
     jobs="$(nproc 2>/dev/null || echo 2)"
     [ "$jobs" -le 4 ] || jobs=4
     cfg_log="${build_dir}/configure.log"
     make_log="${build_dir}/make.log"
-    if ! (cd "$src_root" && ./configure \
+    if ! (cd "$src_root" && "$configure_script" \
         --prefix="${NGINX_PREFIX}" \
         --sbin-path="${NGINX_BIN}" \
         --conf-path="${NGINX_CONF}" \

@@ -14,6 +14,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TP_LOG_NAME="ecs-root-setup"
 # shellcheck source=lib/common.sh
 . "$SCRIPT_DIR/lib/common.sh"
+# shellcheck source=lib/source.sh
+. "$SCRIPT_DIR/lib/source.sh"
 # shellcheck source=lib/nginx-render.sh
 . "$SCRIPT_DIR/lib/nginx-render.sh"
 TP_NGINX_TEMPLATE="$SCRIPT_DIR/nginx.conf.tmpl"
@@ -50,10 +52,10 @@ FORCE_NGINX_BUILD=0
 ALLOW_SELFSIGNED=0
 NODE_MIN_MAJOR="${NODE_MIN_MAJOR:-20}"
 NODE_LTS_MAJOR="${NODE_LTS_MAJOR:-24}"
-NGINX_VERSION="${NGINX_VERSION:-1.31.11}"
-OPENSSL_VERSION="${OPENSSL_VERSION:-4.1.1}"
-PCRE2_VERSION="${PCRE2_VERSION:-10.50}"
-ZLIB_VERSION="${ZLIB_VERSION:-1.4}"
+NGINX_VERSION="${NGINX_VERSION:-$TP_SOURCE_DEFAULT_NGINX_VERSION}"
+OPENSSL_VERSION="${OPENSSL_VERSION:-$TP_SOURCE_DEFAULT_OPENSSL_VERSION}"
+PCRE2_VERSION="${PCRE2_VERSION:-$TP_SOURCE_DEFAULT_PCRE2_VERSION}"
+ZLIB_VERSION="${ZLIB_VERSION:-$TP_SOURCE_DEFAULT_ZLIB_VERSION}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 TMP_FILES=()
 TMP_DIRS=()
@@ -265,6 +267,9 @@ esac
 [ -s "$TP_NGINX_TEMPLATE" ] || die "找不到统一 Nginx 模板：$TP_NGINX_TEMPLATE"
 if [ -n "$SOURCE_DIR" ]; then
     normalize_abs_path "$SOURCE_DIR" "--source-dir"; SOURCE_DIR="$TP_NORM_PATH"
+    if [ -s "${SOURCE_DIR}/${TP_SOURCE_MANIFEST_NAME}" ]; then
+        tp_source_manifest_load "${SOURCE_DIR}/${TP_SOURCE_MANIFEST_NAME}"
+    fi
     for f in \
         "nginx-${NGINX_VERSION}.tar.gz" \
         "openssl-${OPENSSL_VERSION}.tar.gz" \
@@ -599,7 +604,7 @@ fi
 
 # ---------- 8. Nginx（可选源码编译 + 统一模板渲染，先备份） ----------
 build_nginx_from_source() {
-    local build_dir src_root jobs cfg_log make_log
+    local build_dir src_root configure_script jobs cfg_log make_log
     log "源码编译 Nginx ${NGINX_VERSION}（OpenSSL ${OPENSSL_VERSION}, PCRE2 ${PCRE2_VERSION}, zlib ${ZLIB_VERSION}），耗时较长请耐心等待"
     build_dir="$(mktemp -d "${TMPDIR:-/tmp}/tractor-poker-nginx-build.XXXXXX")"
     TMP_DIRS+=("$build_dir")
@@ -608,12 +613,18 @@ build_nginx_from_source() {
     tar -xzf "${SOURCE_DIR}/pcre2-${PCRE2_VERSION}.tar.gz" -C "$build_dir" || die "解压 PCRE2 源码失败"
     tar -xzf "${SOURCE_DIR}/zlib-${ZLIB_VERSION}.tar.gz" -C "$build_dir" || die "解压 zlib 源码失败"
     src_root="${build_dir}/nginx-${NGINX_VERSION}"
-    [ -x "${src_root}/configure" ] || die "找不到 Nginx configure：${src_root}"
+    if [ -x "${src_root}/configure" ]; then
+        configure_script="./configure"
+    elif [ -x "${src_root}/auto/configure" ]; then
+        configure_script="./auto/configure"
+    else
+        die "找不到 Nginx configure（configure 或 auto/configure）：${src_root}"
+    fi
     cfg_log="${build_dir}/configure.log"
     make_log="${build_dir}/make.log"
     jobs="$(nproc 2>/dev/null || echo 2)"
     [ "$jobs" -le 4 ] || jobs=4
-    if ! (cd "$src_root" && ./configure \
+    if ! (cd "$src_root" && "$configure_script" \
         --prefix=/usr/local/nginx \
         --sbin-path=/usr/sbin/nginx \
         --conf-path=/etc/nginx/nginx.conf \

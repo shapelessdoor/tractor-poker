@@ -3,11 +3,11 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | SS-TP-001 |
-| 版本 | v1.3 |
-| 编制日期 | 2026-12-29 |
+| 版本 | v1.4 |
+| 编制日期 | 2026-12-30 |
 | 对应需求 | [`REQUIREMENTS.md`](./REQUIREMENTS.md) |
 | 相关文档 | [`USER_GUIDE.md`](./USER_GUIDE.md)、[`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)、[`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`ADR 索引`](./adr/README.md)、[`OPERATIONS.md`](./OPERATIONS.md) |
-| 测试对象 | `main` 分支当前实现（静态前端、Node 服务端、共享领域模块、欢迎页及部署配置模板，2026-12-29） |
+| 测试对象 | `main` 分支当前实现（静态前端、Node 服务端、共享领域模块、欢迎页、部署配置模板与源码准备/清单锁定，2026-12-30） |
 
 > 本文档定义测试范围、测试策略、环境、用例矩阵、通过标准与回归机制，并记录当前可复现的测试基线。具体断言实现以 `test/*.js`、`test/deploy/*.test.sh` 与 `e2e/*.spec.js` 为准；新增或修改功能时应同步补充测试用例并更新本文件。
 
@@ -64,7 +64,7 @@
 | 页面与交互 | `js/app.js`、`index.html`、`css/style.css`：渲染、弹窗、状态条、三栏/移动端布局契约、字号、叠放、拖拽分组、托管、评估、回顾、前几轮、双人同屏、定主思考。 |
 | 端到端在线流程 | 真实 `server.js` + 两个/多个 jsdom 页面：开桌、加入、大厅、转桌、看客、托管、退出接管、回顾、反复进出、定主两阶段。 |
 | 健康游戏忠告 | `index.html` 静态遮罩、`css/health-notice.css`、`js/health-notice.js`：2 秒展示 + 180ms 淡出、真实输入拦截与程序化事件放行、BFCache/可见性重放、无 cookie/Storage 抑制、不延迟 `init()`、ARIA/降动效。 |
-| 欢迎页与部署资产 | `dep/welcome.html` 的交互/可访问性/响应式布局与 `/play/poker` 跳转；统一模板 `dep/nginx.conf.tmpl` 渲染 single/split、`dep/lib/*.sh` 公共库、`local-user-deploy.sh`/`ecs-root-setup.sh`/`ecs-user-deploy.sh`/`ecs-only-user-deploy.sh`/`tls-cert.sh` 的参数校验、配置/证书/权限模式与验收。 |
+| 欢迎页与部署资产 | `dep/welcome.html` 的交互/可访问性/响应式布局与 `/play/poker` 跳转；统一模板 `dep/nginx.conf.tmpl` 渲染 single/split、`dep/lib/*.sh` 公共库、`local-user-source.sh` 的源码准备/环境×版本策略与 `source-manifest.env` 生成、`local-user-deploy.sh`/`ecs-root-setup.sh`/`ecs-user-deploy.sh`/`ecs-only-user-deploy.sh`/`tls-cert.sh` 的参数校验、配置/证书/权限模式与验收。 |
 | 文档一致性 | 需求/概设/详设/测试/运维文档与代码、命令、环境变量、链接一致。 |
 
 ### 2.2 范围外/人工补充
@@ -102,7 +102,7 @@
 - `test/server.js` 通过 `require('../server.js')` 启动内存/本地测试服务器，使用 HTTP 请求与原生/Node WebSocket 客户端验证 REST/WS 行为。
 - `test/dom.js` 使用 `jsdom` 加载 `index.html`/脚本/样式，检查 DOM 结构、类名、状态变化与关键文本。
 - `test/online.js` 使用真实 `server.js` + jsdom 页面模拟多个真人玩家、机器人、看客，验证端到端流程。
-- `test/deploy/*.test.sh` 使用 Bash/OpenSSL 断言与临时目录：source `dep/lib/*.sh` 验证模板渲染，执行 `local-user-deploy.sh --dry-run` 正反例矩阵，source `dep/tls-cert.sh`（入口加 `BASH_SOURCE` 守卫）验证参数/配置/登记/认证解析/证书 SAN/部署前检查；不调用真实 certbot/Nginx、不写系统目录。
+- `test/deploy/*.test.sh` 使用 Bash/OpenSSL 断言与临时目录：用本地 git/`file://` fixture 验证 `local-user-source.sh` 的环境×版本策略、manifest 生成与 GitHub 镜像候选生成，source `dep/lib/*.sh` 验证模板渲染与白名单清单解析，执行 `local-user-deploy.sh --dry-run` 正反例矩阵（含清单缺失/坏哈希/环境不一致），source `dep/tls-cert.sh`（入口加 `BASH_SOURCE` 守卫）验证参数/配置/登记/认证解析/证书 SAN/部署前检查；不调用真实 certbot/Nginx、不写系统目录。
 - `e2e/game.spec.js` 使用 Playwright Chromium，`playwright.config.js` 的 `webServer` 启动真实 `node server.js`（测试端口与临时 `SS_DATA`），覆盖健康忠告、设置/规则弹窗、双人同屏、在线双页开桌落座与移动端；首次安装需 `npx playwright install chromium`。
 - 欢迎页与真实部署仍通过人工检查清单、截图、`curl`、浏览器 DevTools 完成。
 
@@ -121,7 +121,7 @@
         ├─────────────────────────────────────────────┤
         │ dom：DOM / CSS 契约 / 交互与设置持久化         │
         ├─────────────────────────────────────────────┤
-        │ deploy：模板 smoke / dry-run 矩阵 / 证书桩测试 │
+        │ deploy：源码 fixture / 模板 smoke / dry-run / 证书桩 │
         ├─────────────────────────────────────────────┤
         │ server：REST / WS / 心跳 / 静态 / 落盘         │
         ├─────────────────────────────────────────────┤
@@ -164,7 +164,7 @@ npm run test:all        # core + jsdom + e2e
 | T-HEALTH | `test/health-notice.js` | 健康忠告组件时序/输入 | 无 | 假 DOM/假时钟：首屏 2 秒、180ms 淡出、真实输入拦截、程序化事件放行、BFCache 重放、可见性暂停/恢复、无持久化访问 | `node test/health-notice.js` |
 | T-DOM | `test/dom.js` | DOM/CSS/交互契约 | `jsdom`（缺失打印 SKIP） | 页面结构、三栏/响应式契约、状态条、评估、前几轮、规则/结算/托管、双人同屏、思考流程、健康忠告静态契约、无 JS 错误 | `node test/dom.js` 或 `npm run test:dom`（包装拒绝 SKIP） |
 | T-ONLINE | `test/online.js` | 端到端在线 | `jsdom`（缺失打印 SKIP） | 真实服务 + 多页面：开桌/落座/转桌、看客、托管与接管、回顾落盘、离开回单机、反复进出、定主两阶段 | `node test/online.js` 或 `npm run test:online`（包装拒绝 SKIP） |
-| T-DEPLOY | `test/deploy/nginx-render.test.sh`、`local-dryrun.test.sh`、`tls-cert.test.sh`、`run.sh` | 部署脚本/模板/证书工具测试 | Bash、OpenSSL（无 npm） | 模板渲染 smoke（single/split/端口/证书目录/路由/敏感路径/残留占位失败）；`local-user-deploy.sh --dry-run` 正反例矩阵；`tls-cert.sh` CLI/root 守卫/配置/登记/认证解析/证书配对与 SAN/部署前检查 | `npm run test:deploy` 或 `bash test/deploy/run.sh` |
+| T-DEPLOY | `test/deploy/nginx-render.test.sh`、`local-source.test.sh`、`local-dryrun.test.sh`、`tls-cert.test.sh`、`run.sh` | 部署脚本/源码准备/模板/证书工具测试 | Bash、Git、OpenSSL（无 npm） | `local-user-source.sh` 离线 fixture 矩阵（环境×版本策略、manifest/SHA-256、tar 排除项）；模板渲染 smoke（single/split/端口/证书目录/路由/敏感路径/残留占位失败）；`local-user-deploy.sh --dry-run` 正反例矩阵（含清单缺失/坏哈希/环境不一致）；`tls-cert.sh` CLI/root 守卫/配置/登记/认证解析/证书配对与 SAN/部署前检查 | `npm run test:deploy` 或 `bash test/deploy/run.sh` |
 | T-E2E | `e2e/game.spec.js`、`playwright.config.js` | 真实浏览器端到端 | `@playwright/test` + Chromium | 健康忠告展示/拦截/刷新重放/无存储抑制；规则与设置弹窗、双人同屏与字号；在线开桌/房间列表加入/双页落座开局；手机菜单开合、弹窗、无横向溢出 | `npm run test:e2e` |
 | T-DOCS | `test/docs-links.js` | 文档链接检查 | 无 | README/AGENTS/CONTRIBUTING/SECURITY/`doc/**/*.md`/`.github/**/*.md` 相对链接目标存在性 | `node test/docs-links.js` 或 `npm run test:docs` |
 
@@ -174,7 +174,7 @@ npm run test:all        # core + jsdom + e2e
 
 ## 5. 测试基线判定
 
-**最近核对**：2026-12-29。**环境**：Linux、Node.js v24.22.0、npm 11.19.1、`jsdom@26.1.0`、`@playwright/test@1.66.1`（Chromium）。具体通过数随用例增删变化，本文档不把固定计数作为门禁。
+**最近核对**：2026-12-30。**环境**：Linux、Node.js v24.22.0、npm 11.19.1、`jsdom@26.1.0`、`@playwright/test@1.66.1`（Chromium）。具体通过数随用例增删变化，本文档不把固定计数作为门禁。
 
 | 套件 | 命令 | 通过标准 | 覆盖说明 |
 | --- | --- | --- | --- |
@@ -185,7 +185,7 @@ npm run test:all        # core + jsdom + e2e
 | T-SERVER | `node test/server.js` | 退出码 0，输出 `server: passed=<N> failed=0` | 大厅/裁剪/动作/定主两阶段/落盘/静态缓存压缩/房间 API/鉴权/WS 推送与心跳。 |
 | T-DOM | `npm run test:dom`（需 jsdom） | 退出码 0，输出 `ALL DOM TESTS PASSED` 且无 `SKIP`/`FAIL` | 18 个章节：DOM/CSS 契约、弹窗、布局、移动端、双人同屏、规则文案、无 JS 运行时错误。 |
 | T-ONLINE | `npm run test:online`（需 jsdom） | 退出码 0，输出 `online: passed=<N> failed=0` 且无 `SKIP`/`FAIL` | 11 个端到端章节：真实 `server.js` + jsdom 页面。 |
-| T-DEPLOY | `npm run test:deploy` | 退出码 0，输出 `deploy: passed=<N> failed=0` 且无 `FAIL`/`SKIP` | 模板渲染 smoke、dry-run 正反例、证书脚本 CLI/配置/证书函数桩测试（不执行真实签发/部署）。 |
+| T-DEPLOY | `npm run test:deploy` | 退出码 0，输出 `deploy: passed=<N> failed=0` 且无 `FAIL`/`SKIP` | 源码准备离线 fixture 矩阵、模板渲染 smoke、dry-run 正反例（含 manifest 校验）、证书脚本 CLI/配置/证书函数桩测试（不执行真实签发/部署）。 |
 | T-E2E | `npm run test:e2e` | 退出码 0，输出 `N passed`，无 `skipped`/`failed` | Chromium 真实页面：健康忠告、规则/设置/双人同屏、在线双页、移动端。 |
 | T-DOCS | `node test/docs-links.js` | 退出码 0，输出 `broken=0` | 文档相对链接目标存在性。 |
 
@@ -312,13 +312,14 @@ npm run test:all        # core + jsdom + e2e
 
 ### 6.8 T-DEPLOY：部署脚本、模板与证书工具（`test/deploy/`，CI 自动运行）
 
-`test/deploy/run.sh` 依次执行三个测试脚本，输出统一 `deploy: passed=<N> failed=0`；`test/run.js core` 与 CI `core` job 会运行它。测试只校验本地参数/模板/函数，不连接目标机、不调用真实 certbot/Nginx、不写系统目录。
+`test/deploy/run.sh` 依次执行四个测试脚本，输出统一 `deploy: passed=<N> failed=0`；`test/run.js core` 与 CI `core` job 会运行它。测试只校验本地参数/模板/函数与本地 git/`file://` fixture，不连接目标机、不调用真实 certbot/Nginx、不写系统目录；不依赖真实网络下载。
 
 | 验证项 | 关键验证点 | 对应需求 |
 | --- | --- | --- |
 | 脚本语法与静态检查 | `bash -n dep/*.sh dep/lib/*.sh test/deploy/*.sh` 全部通过；旧 `dep/nginx.conf`/`dep/nginx.single.conf` 不存在；CI 守卫 `package.json` 保持 `private` 且无运行时 `dependencies`。 | FR-22/25 |
+| 源码准备 fixture 矩阵（`local-source.test.sh`） | 用本地 git 仓库与 `file://` dist/index/下载页 fixture：test+initial 读取本地基线包、仅更新 app tar 与 manifest、不覆盖基线；test+latest-stable 解析最新稳定工具链且保留旧基线、删除输出目录后自动创建；production+initial 取业务 tag `v1.1.0` 与固定基线工具链；production+latest-stable 取最高正式 semver 业务 tag 与最新稳定工具链；Node `SHASUMS256` 不符、production+initial 缺 tag、缺基线包、非法 `--env`/`--version` 拒绝；app tar 顶层 `tractor-poker/` 与排除 `.git`/`node_modules`/`data`/`test`/`e2e`/`doc`；manifest 字段、旧基线哈希、新包内容与 app/包 SHA-256；GitHub 镜像候选顺序/逗号分隔/空字符串关闭/非 GitHub URL 不追加（不访问真实网络）。 | FR-22/25 |
 | 模板渲染 smoke（`nginx-render.test.sh`） | 调用 `tp_render_nginx` 渲染：single/system（`user` 指令、HTTP/HTTPS、`http2 on`、HTTP→HTTPS 301、`/` 内部重写欢迎页、`/welcome` 302、`/play/poker` 302 `/poker/`、`/poker/` 反代 Node 根、根 `/api/` 反代、敏感目录/说明文档/`package.json`/欢迎页 404、WebSocket Upgrade/超时、`$uri` 日志格式、安全头、TLS 协议、请求体上限、不含 split 域名/健康忠告注入）；split/自定义端口与证书目录（门户 apex+www 与游戏 server、`/play/poker` 302 游戏子域名并带端口、分离证书目录、游戏反代、欢迎页 404、不含 single 挂载/主机）；single/user（无 `user` 指令、8080/8443/18080、跳转保留端口、运行时目录）；legacy HTTP/2 语法；残留 `@@UNKNOWN@@` 与缺少模板必须失败。 | FR-22/25 |
-| 操作机 `--dry-run` 矩阵（`local-dryrun.test.sh`） | 临时目录放置 6 个源码占位包，覆盖 test/system/single/selfsigned+IP、production/user/single/manual、production/system/split/letsencrypt、production/user/split/manual、production/system/selfsigned+`--allow-selfsigned`、自定义端口/路径/Node 主机与 `--runtime-mode` 别名、system 自定义目录/服务名/root 方法、`--help` 与 `--rollback/--reconfigure/--skip-verify/--insecure` 等选项；反例拒绝缺 `--host`/`--site-mode`、旧 `--domain`、production IP、production 自签未显式允许、user `letsencrypt`、user 低端口、user 自定义系统路径、single 传 `--portal-domain`、split 缺域名/游戏域名是 IP、root SSH 用户、缺失/空源码包、非法 `--env/--site-mode/--game-base-path`、保留 `/api/`、端口冲突与未知参数；断言输出正交配置、拓扑、端口、路径、证书目录、TLS 校验与 root 策略。 | FR-22/25 |
+| 操作机 `--dry-run` 矩阵（`local-dryrun.test.sh`） | fixture 先运行 `local-user-source.sh` 生成 app tar 与 `source-manifest.env`，覆盖 test/system/single/selfsigned+IP、production/user/single/manual、production/system/split/letsencrypt、production/user/split/manual、production/system/selfsigned+`--allow-selfsigned`、自定义端口/路径/Node 主机与 `--runtime-mode` 别名、system 自定义目录/服务名/root 方法、`--help` 与 `--rollback/--reconfigure/--skip-verify/--insecure` 等选项；断言输出正交配置、拓扑、端口、路径、证书目录、TLS 校验、root 策略、源码清单环境/版本与 app commit；反例拒绝缺 `--host`/`--site-mode`、旧 `--domain`、production IP、production 自签未显式允许、user `letsencrypt`、user 低端口、user 自定义系统路径、single 传 `--portal-domain`、split 缺域名/游戏域名是 IP、root SSH 用户、缺 manifest、缺源码包、源码包 SHA-256 与清单不一致、非法清单字段、清单环境与 `--env` 不一致、非法 `--env/--site-mode/--game-base-path`、保留 `/api/`、端口冲突与未知参数。 | FR-22/25 |
 | `tls-cert.sh` 桩测试（`tls-cert.test.sh`） | 入口通过 `BASH_SOURCE` 守卫使函数可 source 测试：CLI `--help`/无参数/未知命令/命令顺序/认证方式互斥/`--dns-credentials`/`--manual-cleanup-hook`/manual challenge/renew/status 位置参数/deploy-hook 参数/未知选项；非 root 执行拒绝（root 环境跳过该断言）；`build_lineages` single/split 共享/分离；`sanitize_name`；system `deploy.conf` 加载、user 配置与旧 schema/缺失配置拒绝；`validate_registry_values` 合法与非法 lineage/目录/域名/认证方式/DNS/manual 字段；`resolve_auth_settings` webroot/DNS 插件前缀/manual hooks/非法 email/相对 webroot；`build_certbot_auth_args`；OpenSSL 生成测试证书验证 `cert_pair_valid`/`cert_covers_domains`（不匹配私钥、缺 SAN、通配符只覆盖单层）；`deploy_certificate_from_live` 缺 live 证书时安全失败；deploy-hook 缺 lineage 报错与未知 lineage 忽略返回 0。未覆盖真实 certbot 签发/续期/nginx reload/原子回滚，需目标机验收。 | FR-25 |
 | 验收库静态/目标机检查 | HTTP→HTTPS `Location` 精确目标、多主机名 `--resolve`/`--connect-to`、`--verify-tls`/`--insecure`、`--skip-verify` 跳过全部验收、single/split 与高端口 URL 生成由 `verify.sh` 实现并在目标机验收（7.2 节）。 | FR-22/25 |
 
@@ -358,6 +359,7 @@ npm run test:all        # core + jsdom + e2e
 
 | 检查项 | 命令/方法 | 期望 |
 | --- | --- | --- |
+| 源码清单与版本锁定 | 检查操作机 `source-manifest.env` 与目标机上传目录同名清单；核对清单环境/版本策略/业务 commit/六包 SHA-256，确认目标机 Nginx/Node 实际版本与清单一致 | `local-user-deploy.sh` 通过清单校验并上传同一清单；目标机脚本按清单版本编译/安装，不出现本地校验 A、远端构建 B；禁止直接 `source` 清单或跨环境混用。 |
 | system Node 服务 | `systemctl status tractor-poker`；`curl -i http://127.0.0.1:8080/api/rooms` | active (running)；HTTP 200 JSON；日志无启动错误；部署目录含 `js/health-notice.js`、`css/health-notice.css`、`dep/nginx.conf.tmpl`。 |
 | user 运行时 | `bash ~/tractor-poker-runtime/bin/status.sh`；`curl -i http://127.0.0.1:18080/api/rooms` | 普通用户态 Node/Nginx 运行；Node 仅监听 127.0.0.1:18080（或配置端口）；不调用 root/sudo/apt/系统 systemd；`crontab @reboot` 幂等回退已安装。 |
 | Nginx 配置与模板 | system：`nginx -t`、`systemctl reload nginx`、检查 `/etc/nginx/nginx.conf`；user：`runtime/bin/reload-nginx.sh`、检查 `runtime/conf/nginx.conf` 与 `run/nginx.conf.applied.sha256` | 语法通过、重载成功；配置由 `nginx.conf.tmpl` 渲染且无残留占位；single 一个主 HTTPS server，split 门户 portal_hosts（含 apex+www）与游戏两个 HTTPS server；证书目录/Node 上游/日志路径与 `deploy.conf` 一致；配置 hash stamp 与当前一致。 |
@@ -423,7 +425,7 @@ npm run test:all        # core + jsdom + e2e
 | 测试污染数据/端口冲突 | 干扰开发或真实记录 | 使用临时目录与测试注入；测试前后清理；不把默认 `data/` 当测试目录。 |
 | 仅测单机未测在线差异 | 在线状态机/脱敏/重连回归 | `server` 与 `online` 作为发布必跑；任何 `table.js`/`server.js`/`net.js` 改动必须同时跑两套。 |
 | 部署配置未实测 | HTTPS/WSS/屏蔽路径失效；模板/dry-run 自动化通过但目标机仍异常 | `npm run test:deploy` 持续覆盖模板渲染、dry-run 正反例与证书参数/函数；按 7.2 在预发或生产低峰完整验收真实证书、Nginx、systemd/service 与 WSS；证书到期前续期演练；核对 single/split 主域名 `/` 欢迎页、`/play/poker` 精确跳转、根 `/api/`、证书 SAN 与 system/user 权限边界。 |
-| 发布包过旧缺少健康忠告/新部署资产 | 游戏首屏无遮罩、部署脚本关键文件检查失败或仍为旧模板配置 | 部署前重建/同步 `tractor-poker.tar.gz` 并确认含 `js/health-notice.js`/`css/health-notice.css`/`dep/nginx.conf.tmpl`/`dep/lib/`/`dep/ecs-only-user-deploy.sh`/`dep/tls-cert.sh`；`--check-public`/人工验证健康忠告与 single/split 路由。 |
+| 发布包过旧缺少健康忠告/新部署资产 | 游戏首屏无遮罩、部署脚本关键文件检查失败或仍为旧模板配置 | 部署前运行 `dep/local-user-source.sh` 重新准备源码与 `source-manifest.env`，确认业务包含 `js/health-notice.js`/`css/health-notice.css`/`dep/nginx.conf.tmpl`/`dep/lib/`（含 `source.sh`）/`dep/local-user-source.sh`/`dep/ecs-only-user-deploy.sh`/`dep/tls-cert.sh`；`--check-public`/人工验证健康忠告与 single/split 路由。 |
 | 健康忠告计时/BFCache/输入拦截回归 | 遮罩过早点消失、刷新不重放或真实操作穿透 | `T-HEALTH` 无依赖时序测试 + `T-DOM` 静态断言必须运行；真实浏览器验证打开/刷新/BFCache、可见性切换、reduced-motion 与清 Storage；禁止用持久化存储抑制。 |
 | 证书 SAN 漏域名或续期遗漏 | 门户 apex/www、游戏子域名或 single 主机名证书告警/不可用 | 上线前用 `tls-cert.sh status`/`openssl` 核对 SAN/有效期/私钥配对；多游戏子域名优先 DNS-01 通配符；续期/部署失败自动回滚 `.prev`，复验入口。 |
 | 欢迎页/备案信息占位遗漏 | 合规问题 | 上线检查清单逐项核对备案号、`/play/poker` 链接与品牌文案。 |
@@ -455,10 +457,10 @@ npm run test:all        # core + jsdom + e2e
 | FR-19 | T-SERVER 动作校验/裁剪/鉴权/WS 裁剪；T-ONLINE 转桌/看客/出牌；`net` 只读门面 | DevTools 检查快照 |
 | FR-20 | T-SERVER 心跳/同名回来/WS 鉴权/主动拉快照；T-ONLINE 退出接管/反复进出 | 断网/刷新/代理超时实测 |
 | FR-21 | T-SERVER 完整一局记录/HTTP 记录/下一局；T-ONLINE 磁盘记录 | 重启后记录检查、备份恢复 |
-| FR-22 | T-SERVER 静态/缓存压缩/路径穿越/body 限制；T-SERVER 环境变量；T-DEPLOY 模板渲染 smoke 与 dry-run 矩阵 | 7.2 部署验收全部项 |
+| FR-22 | T-SERVER 静态/缓存压缩/路径穿越/body 限制；T-SERVER 环境变量；T-DEPLOY 源码准备 fixture、清单/SHA-256 校验、模板渲染 smoke 与 dry-run 矩阵 | 7.2 部署验收全部项（含源码清单与版本锁定） |
 | FR-23 | T-E2E 页面加载/健康忠告与单机入口；欢迎页 jsdom 交互检查（人工/脚本）、占位备案检查、`/play/poker` 入口静态与 T-DEPLOY 模板渲染 smoke | 7.1 欢迎页多尺寸；7.2 门户欢迎页与双升扑克跳转 |
 | FR-24 | T-HEALTH 全部用例组；T-DOM 健康忠告静态契约；T-E2E 健康忠告真实点击拦截/刷新重放/无存储抑制 | 7.1 健康忠告打开/刷新/BFCache/可见性/无障碍；7.2 游戏健康标记与公共资产 |
-| FR-25 | T-SERVER 静态/路径安全；T-DEPLOY 模板渲染 smoke、dry-run 矩阵、`tls-cert.sh` 参数/配置/证书函数桩测试；脚本/模板审查 | 7.2 single/split 主域名欢迎页、`/play/poker` 跳转、根 `/api/`、证书 SAN、敏感路径 404、旧模式拒绝与 `--check-public` |
+| FR-25 | T-SERVER 静态/路径安全；T-DEPLOY 源码准备 fixture、清单/SHA-256/环境一致性校验、模板渲染 smoke、dry-run 矩阵、`tls-cert.sh` 参数/配置/证书函数桩测试；脚本/模板审查 | 7.2 single/split 主域名欢迎页、`/play/poker` 跳转、根 `/api/`、证书 SAN、敏感路径 404、旧模式拒绝与 `--check-public` |
 | NFR-01 | T-SERVER 缓存压缩/广播去重/快照缓存；性能参考 | 上线前压测按需 |
 | NFR-02 | T-SERVER 心跳/落盘/坏文件；T-ONLINE 断线/接管/刷新 | 断网恢复演练 |
 | NFR-03 | T-SERVER 路径穿越/鉴权/裁剪/body 限制 | 7.2 屏蔽路径/日志/TLS 检查 |
@@ -490,7 +492,7 @@ npm run test:all        # core + jsdom + e2e
 | server |  |  |  |  |
 | dom |  |  |  | 需 jsdom，确认无 SKIP |
 | online |  |  |  | 需 jsdom，确认无 SKIP |
-| deploy |  |  |  | 模板 smoke / dry-run 矩阵 / 证书桩测试 |
+| deploy |  |  |  | 源码准备 fixture / 模板 smoke / dry-run 矩阵（manifest 校验）/ 证书桩测试 |
 | e2e |  |  |  | Playwright Chromium，确认无 skipped |
 | docs-links |  |  |  | 无额外依赖 |
 
@@ -510,10 +512,10 @@ npm run test:all        # core + jsdom + e2e
 - [ ] 修改涉及界面时完成多视口人工检查（E2E 覆盖健康忠告、设置/规则、双人同屏、在线双页与手机无横向溢出）
 - [ ] 修改涉及健康忠告时实测打开、刷新、BFCache 重放与真实输入拦截
 - [ ] 修改涉及服务端/协议时完成 HTTPS/WSS、single/split 路由、根 `/api/` 与敏感路径屏蔽检查
-- [ ] 修改涉及部署脚本/模板/证书工具时运行 `npm run test:deploy`，并按改动范围执行目标机/实机 `--check-public`、证书签发/续期与 Nginx reload 验收
+- [ ] 修改涉及源码准备/部署脚本/模板/证书工具时运行 `npm run test:deploy`（含 `local-user-source.sh` fixture 与 dry-run manifest 校验），并按改动范围执行目标机/实机 `--check-public`、证书签发/续期与 Nginx reload 验收
 - [ ] 文档链接、环境变量、接口字段与代码一致（`npm run test:docs`）
 
 ---
 
-*最近一次核对：2026-12-29，Linux + Node.js v24.22.0、npm 11.19.1，开发依赖 `jsdom@26.1.0`、`@playwright/test@1.66.1`（Chromium）。`npm test`（核心 Node 5 套 + 文档链接 + 部署脚本测试）、`npm run test:jsdom` 与 `npm run test:e2e` 均实际执行并通过；判定以成功标记 + 无 `SKIP`/`FAIL`/`skipped` 为准，不记录固定计数作为门禁。`test/deploy/` 已入库并由 CI `core` job 执行，覆盖模板渲染 smoke、dry-run 矩阵与证书工具参数/校验/证书函数桩测试；真实 Nginx/HTTPS/证书签发/实机部署与浏览器人工验收仍需在目标环境完成。*
+*最近一次核对：2026-12-30，Linux + Node.js v24.22.0、npm 11.19.1，开发依赖 `jsdom@26.1.0`、`@playwright/test@1.66.1`（Chromium）。`npm test`（核心 Node 5 套 + 文档链接 + 部署脚本测试）、`npm run test:jsdom` 与 `npm run test:e2e` 均实际执行并通过；判定以成功标记 + 无 `SKIP`/`FAIL`/`skipped` 为准，不记录固定计数作为门禁。`test/deploy/` 已入库并由 CI `core` job 执行，覆盖 `local-user-source.sh` 离线 fixture 矩阵（环境×版本策略、manifest/SHA-256）、模板渲染 smoke、dry-run 矩阵（含清单/坏哈希/环境不一致）与证书工具参数/校验/证书函数桩测试；真实 Nginx/HTTPS/证书签发/实机部署与浏览器人工验收仍需在目标环境完成。*
 "})

@@ -3,9 +3,9 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | SS-OPS-001 |
-| 版本 | v2.2 |
-| 编制日期 | 2026-12-29 |
-| 对应代码基线 | `main` 分支当前实现（2026-12-29） |
+| 版本 | v2.3 |
+| 编制日期 | 2026-12-30 |
+| 对应代码基线 | `main` 分支当前实现（2026-12-30） |
 | 适用系统 | `tractor-poker` Web 版双升扑克（静态前端 + 零依赖 Node.js 在线服务） |
 | 相关文档 | [`REQUIREMENTS.md`](./REQUIREMENTS.md)、[`USER_GUIDE.md`](./USER_GUIDE.md)、[`DETAILED_DESIGN.md`](./DETAILED_DESIGN.md)、[`TEST_PLAN.md`](./TEST_PLAN.md)、[`ARCHITECTURE.md`](./ARCHITECTURE.md)、[`ADR 索引`](./adr/README.md)、[`../README.md`](../README.md) |
 
@@ -106,8 +106,8 @@ SS_DATA/<房间名>/round-NNN.json（持久化磁盘，位于 Web 根外）
 | 项 | 要求/建议 |
 | --- | --- |
 | 操作系统 | 主流 Linux 发行版（Alibaba Cloud Linux / CentOS / Ubuntu / Debian）；官方推荐 Ubuntu 22.04 64 位 2 核 2GB ECS |
-| Node.js | **20 LTS 或更高**（源码部署基线 `v24.22.0`，官方 `node-v24.22.0-linux-x64.tar.xz`）；user 模式可使用运行时安装或已有的 >=20 Node |
-| Nginx | 支持 WebSocket、HTTP/2；源码基线 `1.31.11`（静态 OpenSSL `4.1.1`、PCRE2 `10.50` JIT、zlib `1.4`）；模板按版本自动选择 `http2 on;`（>=1.25.1）或 `listen ... http2` |
+| Node.js | **20 LTS 或更高**；初始基线 `v24.22.0`（官方 `node-v24.22.0-linux-x64.tar.xz`），`latest-stable` 由源码准备脚本解析最新 LTS；user 模式可使用运行时安装或已有的 >=20 Node |
+| Nginx | 支持 WebSocket、HTTP/2；初始基线 `1.31.11`（静态 OpenSSL `4.1.1`、PCRE2 `10.50` JIT、zlib `1.4`），实际版本由 `source-manifest.env` 锁定；模板按版本自动选择 `http2 on;`（>=1.25.1）或 `listen ... http2` |
 | 进程管理 | system 模式使用系统 systemd（`tractor-poker.service`、nginx）；user 模式绝不调用系统服务管理器/包管理器，使用用户态 Nginx/Node + `$HOME/tractor-poker-runtime/bin/{start,stop,restart,reload,status}-*.sh` 与用户 `crontab @reboot` 回退 |
 | 证书 | `dep/tls-cert.sh` 统一签发/续期/部署/状态（root 执行）。单域名独立证书；多域名默认合并 SAN 证书，支持 Webroot/HTTP-01、DNS 插件（如通配符 DNS-01）与 manual hooks；不采用 `certbot --nginx` 自动改配置。测试默认自签；生产默认严格校验，system production 默认 `letsencrypt`，user production 默认 `manual`；production 自签需显式 `--allow-selfsigned` |
 | 域名/备案 | production 禁止 IP 主机名；split 门户 apex/www 与游戏子域名解析到服务器；test 允许单域名 IP + 自签，split 测试用测试域名 + curl `--resolve`/hosts；中国大陆地域需 ICP 备案；欢迎页备案号上线前替换 |
@@ -191,10 +191,11 @@ sudo chown -R tractor:tractor /var/lib/tractor-poker/data
 - `server.js`（Node 服务，支持 `HOST` 环境变量，默认 `127.0.0.1`）
 - `dep/welcome.html`（主域名/门户欢迎页）
 - `dep/nginx.conf.tmpl`（唯一统一模板，包含 `# @@IF:SINGLE@@`/`# @@IF:SPLIT@@` 条件块与 `@@KEY@@` 占位符）
-- `dep/lib/{common.sh,nginx-render.sh,verify.sh}`
+- `dep/lib/{common.sh,nginx-render.sh,source.sh,verify.sh}`
 - `dep/ecs-root-setup.sh`、`dep/ecs-user-deploy.sh`（system 分权初始化与发布）
 - `dep/ecs-only-user-deploy.sh`（user 全流程）
-- `dep/local-user-deploy.sh`（操作机驱动）
+- `dep/local-user-source.sh`（操作机源码准备与 `source-manifest.env` 生成）
+- `dep/local-user-deploy.sh`（操作机校验/上传/分派驱动）
 - `dep/tls-cert.sh`（root 证书工具）
 
 可选：`README.md` 等文件可保留（Nginx 已屏蔽）。system 的 `dep/ecs-user-deploy.sh` 默认用 `rsync --delete` 同步并排除 `.git/`、`.gitnexus/`、`.claude/`、`.opencode/`、`data/`、`test/`、`doc/`、`e2e/`、`package.json`、`package-lock.json`、`playwright.config.js`、`opencode.json`，只保留运行所需代码与 `dep/`；user 模式同步策略相同并额外安装 Node/Nginx 运行时。**不要部署** `.git/`、真实证书私钥、备份文件、测试临时数据；`deploy.conf` 与证书不入库。旧 `dep/nginx.conf`、`dep/nginx.single.conf`、`--domain` 参数与旧 `deploy.conf` 自动推断已删除，不兼容。
@@ -328,7 +329,7 @@ WantedBy=multi-user.target
 
 ## 5. 首次部署步骤
 
-> **推荐路径**：在操作机执行 `dep/local-user-deploy.sh`，由脚本按四种正交配置分派目标机流程：system 模式由 root 运行 `dep/ecs-root-setup.sh` 完成系统/账号/swap/Node/systemd/Nginx/证书目录初始化，再由 `ecs-user` 运行 `dep/ecs-user-deploy.sh` 同步/备份/重启/探活；user 模式只由普通用户运行 `dep/ecs-only-user-deploy.sh` 完成首次初始化与后续部署，绝不触发 root/sudo。完整参数、时序与权限模型见第 14 章。以下 5.1–5.5 为手工部署/排障参考；若手工执行请保持与脚本一致的目录权限和统一模板渲染结果。
+> **推荐路径**：在操作机先执行 `dep/local-user-source.sh --env <env> --version <initial|latest-stable>` 准备源码与 `source-manifest.env`，再执行 `dep/local-user-deploy.sh`（读取并校验同一清单），由脚本按四种正交配置分派目标机流程：system 模式由 root 运行 `dep/ecs-root-setup.sh` 完成系统/账号/swap/Node/systemd/Nginx/证书目录初始化，再由 `ecs-user` 运行 `dep/ecs-user-deploy.sh` 同步/备份/重启/探活；user 模式只由普通用户运行 `dep/ecs-only-user-deploy.sh` 完成首次初始化与后续部署，绝不触发 root/sudo。完整参数、时序与权限模型见第 14 章。以下 5.1–5.5 为手工部署/排障参考；若手工执行请保持与脚本一致的目录权限和统一模板渲染结果。
 
 ### 5.1 部署前准备
 
@@ -336,7 +337,7 @@ WantedBy=multi-user.target
 2. 完成域名解析：split 将门户 apex（`example.com`）、`www.example.com`、游戏子域名（`poker.example.com`）解析到服务器；single 将主域名（或测试 IP）指向服务器；确认 ICP 备案状态符合要求。
 3. 安全组/防火墙按模式放行：system 默认 80/443；user 默认 8080/8443（所有 user 端口须 >=1024）；**Node 监听端口始终不要对公网开放**。
 4. 准备证书：测试默认自签；production system 默认 `letsencrypt`（可改用 `manual` 或显式 `--allow-selfsigned` 仅限临时联调）；user production 默认 `manual`（禁止 `letsencrypt`）。使用 `tls-cert.sh` 或手工放置正式 `fullchain.pem`/`privkey.pem`。
-5. 准备代码与六个源码包（操作机上一级 `../source/`：Nginx/OpenSSL/PCRE2/zlib/Node/tractor-poker）；确认包含 `css/health-notice.css`、`js/health-notice.js`、`dep/nginx.conf.tmpl`、`dep/lib/` 与新部署脚本；旧模板与 `--domain` 不再可用。
+5. 准备源码与清单：运行 `dep/local-user-source.sh --env <production|test> --version <initial|latest-stable>`。test 默认使用 `../source/`（现有基线包 + 现场打包本地最新业务代码），production 默认输出独立目录 `../source-production/` 并从 GitHub/Node 官方站点获取；脚本生成统一的 `source-manifest.env`。确认业务包包含 `css/health-notice.css`、`js/health-notice.js`、`dep/nginx.conf.tmpl`、`dep/lib/` 与新部署脚本；旧模板与 `--domain` 不再可用。
 6. 规划 `SS_DATA` 与备份：system 为 `/var/lib/tractor-poker/data` 与 `~/tractor-poker-backups`；user 为 `$HOME/tractor-poker-runtime/data` 与运行时备份目录；确认磁盘容量。
 7. 替换 `dep/welcome.html` 页脚 ICP/公安备案号占位（如已取得）；核对双升扑克 CTA 固定为 `/play/poker`；所有模式主域名 `/` 均展示 `welcome.html`。
 
@@ -377,10 +378,10 @@ curl -i http://127.0.0.1:8080/api/rooms
 
 ### 5.3 安装与配置 Nginx
 
-推荐通过 `dep/local-user-deploy.sh` 或目标机脚本自动渲染唯一模板 `dep/nginx.conf.tmpl`，不要手工 `sed` 旧占位模板：
+推荐通过 `dep/local-user-deploy.sh` 或目标机脚本自动渲染唯一模板 `dep/nginx.conf.tmpl`，不要手工 `sed` 旧占位模板；目标机源码目录应与六个包一起包含 `source-manifest.env`，远端脚本会优先按清单版本构建（无清单时才回退默认基线）：
 
 ```bash
-# system 首次初始化/配置变更（root；由 local 脚本自动提权调用）
+# system 首次初始化/配置变更（root；由 local 脚本自动提权调用；--source-dir 下含 source-manifest.env）
 bash dep/ecs-root-setup.sh --env production --site-mode split \
   --portal-domain example.com --game-domain poker.example.com \
   --source-dir /home/ecs-user/source \
@@ -592,7 +593,9 @@ rm -rf \"$TMP\"
 **推荐（操作机 `local-user-deploy.sh` 或目标机脚本）**：
 
 ```bash
-# 操作机：按原配置再次发布（system 配置匹配且无模板/证书目录变化时自动跳过 root；user 绝不探测/执行 root）
+# 操作机：先按环境/版本策略准备并锁定源码（production 默认写入 ../source-production/）
+bash dep/local-user-source.sh --env production --version latest-stable
+# 再按原配置发布（system 配置匹配且无模板/证书目录变化时自动跳过 root；user 绝不探测/执行 root）
 # 若需自定义模板/配置变更：system 加 --reconfigure/--force-nginx-build 触发 root 重配
 bash dep/local-user-deploy.sh --host <PROD_HOST> --env production --priv-mode system \
   --site-mode split --portal-domain example.com --game-domain poker.example.com \
@@ -923,12 +926,14 @@ ss -lntp | grep -E ':80|:443|:8080'
 
 | 文件 | 执行者 | 职责 |
 | --- | --- | --- |
-| `dep/local-user-deploy.sh` | 操作机普通用户 | 校验六个源码包/源码目录、上传、按环境/权限形态/拓扑/证书方式分派远端流程、执行服务版本与 HTTP/HTTPS/路由验收、支持回滚与 dry-run |
+| `dep/local-user-source.sh` | 操作机普通用户 | 按 `--env` × `--version` 准备六个源码包（本地打包/本地基线/上游 git/官方 Node tar），GitHub 上游单次不通自动切换国内镜像，生成 `source-manifest.env`；`test` 默认写回 `../source/`，`production` 默认写独立 `../source-production/` |
+| `dep/local-user-deploy.sh` | 操作机普通用户 | 强制读取 `source-manifest.env` 并校验环境、文件名与六个包含 SHA-256；上传清单与包并复核远端哈希，按环境/权限形态/拓扑/证书方式分派远端流程、执行服务版本与 HTTP/HTTPS/路由验收、支持回滚与 dry-run |
 | `dep/ecs-root-setup.sh` | system 模式 root（首次/配置/模板/证书目录变更） | 安装源码版 Nginx/Node（或复用满足版本 Node）、swap、journald、systemd 服务单元、系统账号与目录、受限免密 sudoers、证书目录与自签占位、渲染统一模板到 `/etc/nginx/nginx.conf`、写 `/etc/tractor-poker/deploy.conf`（含 `DEPLOY_USER`、`NGINX_TEMPLATE_SHA256`） |
 | `dep/ecs-user-deploy.sh` | system 模式普通用户 `ecs-user` | 读取 `/etc/tractor-poker/deploy.conf` 新 schema，备份代码（保留 5 份）、rsync 同步、只读权限、`node --check`、仅通过受限免密 sudo 执行服务 start/restart/stop/status、本机探活与 `--check-public` 验收；不写系统配置/Nginx/证书、不读取数据写权限 |
 | `dep/ecs-only-user-deploy.sh` | user 模式普通用户 | **唯一用户态全流程脚本**：首次初始化 Node/用户态 Nginx 软件与配置、证书准备/自签、同步代码、备份/回滚、生成 `runtime/bin/*` 进程脚本与幂等 `crontab @reboot` 回退、启动/重载、验活；绝不调用 root/sudo/apt/系统 systemd，固定使用 `$HOME/tractor-poker-runtime` |
 | `dep/tls-cert.sh` | root（system 证书维护） | 读取 `deploy.conf` 与登记目录；`issue/renew/status/deploy-hook` 管理 Let's Encrypt 证书，原子部署到稳定目录并保留 `.prev`，`nginx -t`/reload 失败回滚；不采用 `--nginx`，不输出私钥 |
 | `dep/lib/common.sh` | 所有脚本 | `deploy.conf` 读写、配置校验（`tp_validate_profile`）、域名/IP 归一化与校验、端口/路径校验、自签工具 |
+| `dep/lib/source.sh` | 操作机与目标机脚本 | 默认基线版本与官方上游地址；`source-manifest.env` 白名单字段/格式校验与安全解析（禁止直接 `source`）；版本格式校验 |
 | `dep/lib/nginx-render.sh` | 部署脚本 | 渲染唯一模板 `dep/nginx.conf.tmpl` 为完整主配置 |
 | `dep/lib/verify.sh` | 部署/验收脚本 | 按当前配置校验 HTTP→HTTPS、欢迎页、入口跳转、健康忠告标记、API、敏感路径 404、HTTP/2；统一处理 `--resolve`/`--connect-to` 与证书严格/`-k` 策略 |
 
@@ -938,22 +943,24 @@ ss -lntp | grep -E ':80|:443|:8080'
 - user 模式**绝不**探测或执行 root 作业；目标机不需要也不应授予 sudo/root，不调用 apt/systemctl，不使用 `/etc/nginx`、`/var/lib` 等系统路径。端口必须 >=1024（默认 HTTP 8080、HTTPS 8443、Node 18080）；运行时全部位于 `$HOME/tractor-poker-runtime`。
 - 旧 `--domain` 兼容分支、旧 `deploy.conf` 推断、`dep/nginx.conf` 与 `dep/nginx.single.conf` 已移除，不兼容；不得写入真实内网 IP、密码或私钥，示例统一使用 `<TEST_HOST>`、`203.0.113.x`、`example.com`。
 
-### 14.3 源码版本基线与前置条件
+### 14.3 源码版本策略、基线与前置条件
 
-操作机仓库上一级默认 `../source/` 放置六个包（可用 `--source-dir` 指定）：
+源码准备与部署已解耦：先运行 `dep/local-user-source.sh` 生成源码包与 `source-manifest.env`，再运行 `dep/local-user-deploy.sh` 读取清单并校验部署。环境 × 版本策略矩阵：
 
-```text
-nginx-1.31.11.tar.gz
-openssl-4.1.1.tar.gz
-pcre2-10.50.tar.gz
-zlib-1.4.tar.gz
-node-v24.22.0-linux-x64.tar.xz
-tractor-poker.tar.gz        # 由仓库重建，含最新 dep/ 与全部运行代码
-```
+| 环境 | `--version initial` | `--version latest-stable` |
+| --- | --- | --- |
+| `test` | 业务代码现场打包本地最新工作区；五个工具链包读取 `--source-dir`（默认 `../source/`）现有基线包，只更新 `tractor-poker.tar.gz` 与 manifest，不改写现有基线包 | 业务代码仍现场打包本地最新工作区；工具链联网解析并获取最新稳定版，最新包写入输出目录（不删除旧基线文件；输出目录不存在时自动创建），app 仍为本地工作区 |
+| `production` | 业务代码从 GitHub 获取固定初始 tag `v1.1.0`（需仓库已创建该 tag）；Nginx/OpenSSL/PCRE2/zlib 从 GitHub git 获取固定基线，Node 使用官方预编译 tar 并校验 `SHASUMS256.txt` | 业务代码从 GitHub 获取最新正式 semver `vX.Y.Z` tag；工具链联网解析并获取最新稳定版，Node 使用官方最新 LTS 预编译 tar |
 
+- 默认输出目录：`test` 使用 `--source-dir`（默认仓库上一级 `../source/`，可用 `--out-dir` 覆盖）；`production` 使用独立 `--out-dir`（默认仓库上一级 `../source-production/`），避免污染测试现有包。`local-user-deploy.sh` 的 `--source-dir` 默认值随 `--env` 自动选择同名目录。
+- 初始固定版本基线集中在 `dep/lib/source.sh`：Nginx `1.31.11`、OpenSSL `4.1.1`、PCRE2 `10.50`、zlib `1.4`、Node `24.22.0`、业务 `v1.1.0`。`latest-stable` 每次运行实时解析，不在脚本、文档或测试中把易过期的“最新版本号”写成门禁。
+- 上游来源与最新稳定版解析：业务 `https://github.com/shapelessdoor/tractor-poker.git`（最高正式 `vX.Y.Z`）；Nginx `https://github.com/nginx/nginx.git`（按 `https://nginx.org/en/download.html` 的 `Stable version` 取 `release-<ver>`）；OpenSSL `https://github.com/openssl/openssl.git`（最高正式非预发布 `openssl-<ver>`）；PCRE2 `https://github.com/PCRE2Project/pcre2.git`（最高正式非 RC `pcre2-<ver>`，有 `.gitmodules` 时递归初始化子模块并检查目录非空）；zlib `https://github.com/madler/zlib.git`（最高正式 `v<ver>`）；Node 从 `https://nodejs.org/dist/index.json` 取最新 LTS（`lts != false`），下载 `https://nodejs.org/dist/v<ver>/node-v<ver>-linux-x64.tar.xz`。
+- GitHub 镜像与失败切换：GitHub tags 优先通过官方 API（`TP_SOURCE_GITHUB_API_URL`，默认 `https://api.github.com`；可用 `TP_SOURCE_GITHUB_TOKEN` 或 `GITHUB_TOKEN` 避免限流）读取；API 失败后按镜像顺序执行 `git ls-remote`（单次 20s 超时），最后再试官方 git。源码 clone 按“官方 → 各镜像”候选顺序逐个进行连接探测（`curl` 连接 3s/总计 8s）与单次克隆尝试（120s 超时），探测不通或失败立即切换下一个资源，官方 `github.com` 探测失败后在同进程内缓存跳过（镜像仍逐个尝试）；PCRE2 子模块通过 `url.<前缀>https://github.com/.insteadOf` 沿用父仓库镜像并在失败时切换前缀/直连。镜像规则为 `<镜像前缀>/<原始 GitHub URL>`，默认前缀为 `https://gh-proxy.com`、`https://ghproxy.net`；可用 `TP_SOURCE_GITHUB_MIRRORS`（空格/逗号/分号分隔）覆盖顺序，显式设为空字符串可关闭镜像；非 GitHub URL（含测试 `file://`）不追加镜像。第三方镜像可用性不作保证，必要时替换为自建或可用镜像。
+- 产物约定：`nginx-<ver>.tar.gz`、`openssl-<ver>.tar.gz`、`pcre2-<ver>.tar.gz`、`zlib-<ver>.tar.gz`、`node-v<ver>-linux-x64.tar.xz`、`tractor-poker.tar.gz` 与 `source-manifest.env`。业务包固定顶层目录 `tractor-poker/`，排除 `.git`/`.gitnexus`/`.claude`/`.opencode`/`data`/`node_modules`/`test`/`doc`/`e2e`/`test-results`/`playwright-report`/`blob-report`/`package.json`/`package-lock.json`/`playwright.config.js`/`opencode.json`，与远端 rsync 排除保持一致。
+- `source-manifest.env` 采用白名单 `KEY='value'` 格式，记录 `SOURCE_ENV`、`SOURCE_VERSION_POLICY`、`SOURCE_GENERATED_AT`、业务来源/ref/commit、五个工具链版本、六个包名与各自 SHA-256。`dep/lib/source.sh` 仅通过 `grep`/`sed` 读取并校验字段/枚举/版本格式/文件名 basename/64 位小写十六进制哈希，**禁止直接 `source` 解析**。
 - 目标机基线 Ubuntu 22.04 64 位 2C2G；system 模式需要目标机可用的普通部署账号（默认 `ecs-user`）SSH 登录；root 初始化可通过 `su`/`sudo` 提权（或交互/环境变量提供 root 凭据），不要求开启 root SSH 登录。
-- 操作机需有 `bash`、`ssh`、`scp`、`rsync`、`tar`、`curl`、`openssl`、`sha256sum`；远端需对应基础工具。SSH 私钥权限 600/400，可用 `--ssh-key/-i`、`SSH_KEY` 或交互输入路径；非交互密码只通过环境变量 `REMOTE_PASS`/`REMOTE_ROOT_PASS` 临时提供，禁止写入脚本/文档/命令历史。
-- 发布前重建 `tractor-poker.tar.gz`（排除 `.git/.claude/data` 等），确保包含 `dep/nginx.conf.tmpl`、`dep/lib/`、`dep/tls-cert.sh`、`dep/ecs-only-user-deploy.sh` 等新文件。
+- 操作机需有 `bash`、`ssh`、`scp`、`rsync`、`tar`、`curl`、`openssl`、`sha256sum`；`latest-stable` 或 `production` 还需 `git` 与网络访问。远端需对应基础工具。SSH 私钥权限 600/400，可用 `--ssh-key/-i`、`SSH_KEY` 或交互输入路径；非交互密码只通过环境变量 `REMOTE_PASS`/`REMOTE_ROOT_PASS` 临时提供，禁止写入脚本/文档/命令历史。
+- 离线测试可覆盖上游地址：`local-user-source.sh` 支持 `TP_SOURCE_APP_GIT_URL`、`TP_SOURCE_NGINX_GIT_URL`、`TP_SOURCE_OPENSSL_GIT_URL`、`TP_SOURCE_PCRE2_GIT_URL`、`TP_SOURCE_ZLIB_GIT_URL`、`TP_SOURCE_NODE_DIST_URL`、`TP_SOURCE_NODE_INDEX_URL`、`TP_SOURCE_NGINX_DOWNLOAD_PAGE`、`TP_SOURCE_APP_INITIAL_REF`、`TP_SOURCE_GITHUB_API_URL` 与 `TP_SOURCE_GITHUB_MIRRORS`，仅供测试/镜像环境使用；生产默认官方地址与内置国内镜像前缀，置空 `TP_SOURCE_GITHUB_MIRRORS` 可关闭镜像。
 
 ### 14.4 操作机 `local-user-deploy.sh` 参数与行为
 
@@ -964,7 +971,8 @@ bash dep/local-user-deploy.sh --help
 | 参数 | 说明 |
 | --- | --- |
 | `--host <host>` | 目标机地址/主机名（不可 `-` 开头；示例 `203.0.113.10` 或 `<TEST_HOST>`） |
-| `--env production / test`（`--deploy-env`） | 部署环境；test 默认自签、允许单域名 IP、curl `-k`；production 禁止 IP、默认严格 TLS 校验 |
+| `--env production / test`（`--deploy-env`） | 部署环境；test 默认自签、允许单域名 IP、curl `-k`；production 禁止 IP、默认严格 TLS 校验；必须与 `source-manifest.env` 的 `SOURCE_ENV` 一致 |
+| `--source-dir <目录>` | 已由 `local-user-source.sh` 准备的源码目录（强制包含 `source-manifest.env`）；默认 test=`../source/`，production=`../source-production/` |
 | `--priv-mode system / user`（`--runtime-mode`） | 权限形态；system 分权 root/普通用户，user 全程普通用户且禁止 letsencrypt/自定义运行时路径/端口 <1024 |
 | `--site-mode single / split` | 必填，无旧 `--domain` 兼容；single 需 `--public-host`；split 需 `--portal-domain` 与 `--game-domain`（门户 `www.` 自动归一化 apex，`PORTAL_HOSTS` 强制含 apex/www） |
 | `--tls-mode selfsigned / letsencrypt / manual` | 证书方式；默认：test=selfsigned；production system=letsencrypt；production user=manual；production 自签需显式 `--allow-selfsigned`；user 禁止 letsencrypt |
@@ -977,17 +985,34 @@ bash dep/local-user-deploy.sh --help
 | `--rollback <备份包>` | 校验备份包内 `server.js` 后交由远端发布/用户脚本回滚；回滚前默认再备份当前代码 |
 | `--verify-tls` / `--insecure` | 操作机验收强制严格校验 / 强制接受自签（不用于生产正式验收）；默认 test 或自签用 `-k`，production 正式证书严格校验 |
 | `--skip-verify` | 跳过操作机侧**全部**服务版本与 HTTP/API 验收（仅确认远端部署命令返回） |
-| `--dry-run` | 只校验本地源码包/参数并打印完整计划，不建立 SSH 连接 |
+| `--dry-run` | 校验 manifest、六个源码包存在与 SHA-256 及参数，并打印完整计划（含源码清单/版本/业务 commit），不建立 SSH 连接 |
+
+本地校验顺序（任一步失败即停止，不得绕过）：
+
+1. 源码目录存在且包含 `source-manifest.env`，清单白名单字段/格式合法；
+2. 清单 `SOURCE_ENV` 与本次 `--env` 一致（test 清单不能直接用于 production 部署）；
+3. 清单声明的六个包均存在，且每个文件的 SHA-256 与清单一致；
+4. 上传六个包与清单到目标机源码目录，并逐个复核远端 SHA-256；目标机脚本读取同一清单版本执行编译/部署。
 
 远端执行要点：
 
-- system 模式：上传代码与六个源码包到普通用户目录；配置不匹配时通过 root 作业调用 `dep/ecs-root-setup.sh`（固定 `umask 022`，日志与退出码落盘供普通用户读取），随后调用 `dep/ecs-user-deploy.sh` 完成低权发布；配置匹配时跳过 root 作业。root 作业参数带 `--source-dir`、`--node-tarball`、profile 字段、部署路径/证书目录及 `--force-nginx-build`（如指定）；`--reconfigure` 仅在操作机 local 脚本生效，会强制重跑 root 作业。
-- user 模式：只校验并上传，调用 `dep/ecs-only-user-deploy.sh` 并传完整 profile 参数、`--source-dir`、`--source`、`--node-tarball`；不创建 root/sudo 作业，不探测远端 sudo。
+- 上传前先解压业务包到目标机代码源目录并覆盖当前仓库 `dep/`（含 `lib/source.sh` 与新脚本），再上传 `source-manifest.env` 与六个源码包。
+- system 模式：配置不匹配时通过 root 作业调用 `dep/ecs-root-setup.sh`（固定 `umask 022`，日志与退出码落盘供普通用户读取），随后调用 `dep/ecs-user-deploy.sh` 完成低权发布；配置匹配时跳过 root 作业。root 作业参数带 `--source-dir`、`--node-tarball`（文件名来自 manifest）、profile 字段、部署路径/证书目录及 `--force-nginx-build`（如指定）；`ecs-root-setup.sh` 与 `ecs-only-user-deploy.sh` 会 source `dep/lib/source.sh`，在 `${SOURCE_DIR}/source-manifest.env` 存在时加载其中的工具链/Node 版本。`--reconfigure` 仅在操作机 local 脚本生效，会强制重跑 root 作业。
+- user 模式：只校验并上传，调用 `dep/ecs-only-user-deploy.sh` 并传完整 profile 参数、`--source-dir`、`--source`、`--node-tarball`（文件名来自 manifest）；不创建 root/sudo 作业，不探测远端 sudo。
+- 目标机脚本直接手工调用且源码目录没有 `source-manifest.env` 时保留默认基线兼容行为；常规部署应始终先运行 `local-user-source.sh` 并使用清单锁定版本。
 - 共享验收调用 `tp_verify_site`：HTTP→HTTPS `Location` 精确等于 `https://<host><HTTPS端口后缀>/`；逐项验证主域名/门户 `/` 与 `/welcome.html` 欢迎页及 `/play/poker` 链接、`/welcome` 302、游戏页面与健康忠告标记、`/api/rooms`、HTTP/2（curl 支持时）、敏感路径 404；域名通过 curl `--resolve` 或 IP `--connect-to` 指向 `--host`。
 
 ### 14.5 典型部署矩阵示例
 
+> 所有场景都先运行 `dep/local-user-source.sh`；`--source-dir` 默认按环境选择（test=`../source/`、production=`../source-production/`），只有自定义目录时才需要显式传参。
+
 ```bash
+# 0) 先按环境与版本策略准备源码并生成 source-manifest.env
+bash dep/local-user-source.sh --env test --version initial              # 本地工具链基线 + 本地最新业务代码，写 ../source/
+bash dep/local-user-source.sh --env test --version latest-stable        # 最新稳定工具链 + 本地最新业务代码，写 ../source/
+bash dep/local-user-source.sh --env production --version initial        # GitHub v1.1.0 + 固定基线工具链，写 ../source-production/
+bash dep/local-user-source.sh --env production --version latest-stable  # GitHub 最新稳定 tag + 最新稳定工具链，写 ../source-production/
+
 # 1) 测试：单域名 IP + user 模式 + 自签（默认端口 8080/8443/18080；允许无域名）
 bash dep/local-user-deploy.sh --host 203.0.113.10 \
   --env test --priv-mode user --site-mode single --public-host 203.0.113.10
@@ -1037,7 +1062,9 @@ bash dep/local-user-deploy.sh --host <PROD_HOST> ... --reconfigure
 #### system 模式：root 初始化 + 普通用户发布
 
 ```bash
-# 操作机上传六个源码包与当前仓库代码到目标机普通用户目录后，以 root 执行（经 ecs-user 登录后 su/sudo）
+# 操作机先运行 local-user-source.sh，再把六个源码包、source-manifest.env 与当前仓库代码上传到目标机普通用户目录；
+# 之后以 root 执行（经 ecs-user 登录后 su/sudo）。远端脚本自动读取 source-manifest.env 的版本；
+# --node-tarball 文件名应与清单 NODE_TARBALL 一致（本例为初始基线占位）。
 bash /home/ecs-user/tractor-poker-src/dep/ecs-root-setup.sh \
   --env production --runtime-mode system --site-mode split \
   --portal-domain example.com --game-domain poker.example.com \
@@ -1063,7 +1090,8 @@ bash /home/ecs-user/tractor-poker-src/dep/tls-cert.sh status --conf /etc/tractor
 #### user 模式：普通用户全流程（无 root/sudo/apt/系统 systemd）
 
 ```bash
-# 首次初始化 + 后续部署同一脚本；参数与 local 驱动对应
+# 首次初始化 + 后续部署同一脚本；参数与 local 驱动对应；--source-dir 含 source-manifest.env
+# --node-tarball 文件名应与清单 NODE_TARBALL 一致（本例为初始基线占位）
 bash /home/ecs-user/tractor-poker-runtime/src/tractor-poker/dep/ecs-only-user-deploy.sh \
   --env test --site-mode single --public-host 203.0.113.10 \
   --tls-mode selfsigned --source /home/ecs-user/tractor-poker-runtime/src/tractor-poker \
@@ -1119,9 +1147,10 @@ sudo bash dep/tls-cert.sh deploy-hook --lineage split-example.com
 ### 14.8 版本验收与脚本测试现状
 
 - 脚本语法：`bash -n dep/*.sh dep/lib/*.sh test/deploy/*.sh`。
-- 部署自动化测试已入库：`npm run test:deploy`（`bash test/deploy/run.sh`）执行 `test/deploy/nginx-render.test.sh`、`local-dryrun.test.sh`、`tls-cert.test.sh`，输出 `deploy: passed=<N> failed=0`，并由 CI `core` job 在 Node 20/24 上运行：
+- 部署自动化测试已入库：`npm run test:deploy`（`bash test/deploy/run.sh`）执行 `test/deploy/nginx-render.test.sh`、`local-source.test.sh`、`local-dryrun.test.sh`、`tls-cert.test.sh`，输出 `deploy: passed=<N> failed=0`，并由 CI `core` job 在 Node 20/24 上运行：
   - 模板渲染 smoke：`tp_render_nginx` 覆盖 single/split、system/user、默认/自定义端口与证书目录、HTTP/HTTPS 跳转、欢迎页/`/play/poker` 路由、`/api/` 与游戏反代、敏感路径 404、日志去查询串、legacy HTTP/2 语法、残留占位/缺模板失败。
-  - `local-user-deploy.sh --dry-run` 正反例矩阵：临时源码占位包下覆盖 test/production、system/user、single/split、selfsigned/letsencrypt/manual、自定义端口/路径/服务名/root 方法及参数/权限/端口/路径/源码包拒绝用例。
+  - `local-user-source.sh` 离线 fixture 矩阵：本地 git + `file://` 覆盖 test/initial、test/latest-stable、production/initial、production/latest-stable、Node `SHASUMS256` 校验失败、缺少 `v1.1.0` tag、缺基线包、参数校验、app tar 排除项、旧基线保留、manifest 字段与 SHA-256，以及 GitHub 镜像候选生成（官方优先、多镜像顺序、空字符串关闭、非 GitHub URL 不追加）。
+  - `local-user-deploy.sh --dry-run` 正反例矩阵：基于 `local-user-source.sh` 生成的含 manifest 临时源码，覆盖 test/production、system/user、single/split、selfsigned/letsencrypt/manual、自定义端口/路径/服务名/root 方法，以及缺 manifest、缺包、坏哈希、非法清单字段、清单环境与 `--env` 不一致、参数/权限/端口/路径等拒绝用例。
   - `tls-cert.sh` 参数/校验/证书函数桩测试：CLI 用例、非 root 拒绝、`build_lineages`/`sanitize_name`、system/user/旧 `deploy.conf` 校验、登记字段校验、webroot/DNS/manual 认证解析与 certbot 参数、OpenSSL 证书-私钥匹配与 SAN 覆盖（含通配符边界）、live 证书缺失安全失败、deploy-hook 缺 lineage/未知 lineage 忽略。
 - 仍未由自动化覆盖、需目标机演练的部分：真实 certbot 签发/续期与 DNS 插件凭据、`nginx -t`/reload 失败后的 `.prev` 回滚、systemd/user 运行时进程切换、真实 HTTPS/WSS 与安全组。上线前按第 6 节与本章步骤执行。
 - JS/DOM/E2E 测试：`npm test` 运行核心 Node（`rules`/`smoke`/`auto`/`health-notice`/`server`）、`docs-links` 与部署测试，无需 `npm install`；`npm run test:jsdom` 运行 `dom`/`online`，`npm run test:e2e` 运行 Playwright Chromium。CI 使用 `npm ci` 安装锁定的开发依赖（`jsdom@26.1.0`、`@playwright/test@1.66.1`），检查成功标记并拒绝 `SKIP`/`FAIL`/`skipped`；真实目标机部署与浏览器人工检查仍需按清单完成。
@@ -1138,4 +1167,9 @@ sudo bash dep/tls-cert.sh deploy-hook --lineage split-example.com
 | 生产 manual 首次部署验收失败 | 尚无正式证书或仍为自签占位 | 先把正式 `fullchain.pem`/`privkey.pem` 放到目标证书目录（权限 700/600/644）再重跑；首次初始化确需跳过验收可用 `--skip-verify`，但上线前必须严格验收 |
 | `tls-cert.sh status` 非零 | live 目录缺失、登记域名不一致、SAN 不覆盖或与私钥不匹配 | 按提示运行 `issue`/`renew --update-domains`，或修正证书目录；确认 root 权限与 `deploy.conf` 拓扑一致 |
 | 测试机无真实域名/IP 证书校验失败 | test 默认自签 `-k`；split 测试需测试域名 + `--resolve`/hosts | 使用 `--host <TEST_HOST>` + `--portal-domain example.test --game-domain poker.example.test`，验收通过 curl `--resolve`/`--connect-to` 指向目标；production 不得使用 `-k`/`--insecure` |
-| 旧发布包缺少新模板/脚本 | `tractor-poker.tar.gz` 过旧 | 从当前仓库重建源码包（排除 `.git/.claude/data`），确认包含 `dep/nginx.conf.tmpl`、`dep/lib/`、`dep/ecs-only-user-deploy.sh`、`dep/tls-cert.sh` |
+| 旧发布包缺少新模板/脚本 | `tractor-poker.tar.gz` 过旧 | 重新运行 `dep/local-user-source.sh`（默认 test 写回 `../source/`，production 写 `../source-production/`），确认包含 `dep/nginx.conf.tmpl`、`dep/lib/`（含 `source.sh`）、`dep/ecs-only-user-deploy.sh`、`dep/local-user-source.sh`、`dep/tls-cert.sh` |
+| `缺少源码清单` / 提示先运行 `dep/local-user-source.sh` | `--source-dir` 下没有 `source-manifest.env` 或目录选错 | 先执行 `dep/local-user-source.sh --env <env> --version <initial|latest-stable>`；test 默认 `../source/`，production 默认 `../source-production/`，自定义目录传 `--source-dir` |
+| `源码清单环境（...）与部署 --env（...）不一致` | 用 test 源码准备部署 production（或相反） | 重新按目标 `--env` 运行 `local-user-source.sh`，不要跨环境复用 `source-manifest.env` |
+| `缺少源码包` 或 `SHA-256 与清单不一致` | 包被删除/替换、准备中断或目录混入旧文件 | 对同一 `--source-dir` 重新运行 `local-user-source.sh`；确认 `source-manifest.env` 与六包来自同一轮准备，禁止手工改清单哈希 |
+| `production + initial` 提示获取业务代码失败 | 远端仓库尚未创建 `v1.1.0` tag、网络/镜像均不可达或 `--app-git-url` 错误 | 在发布仓库创建初始 tag 后重试；检查网络与 git 访问及 `TP_SOURCE_GITHUB_MIRRORS`（置空会关闭镜像）；不要改用本地代码冒充 production 初始包 |
+| `latest-stable` 解析/下载失败 | GitHub/nginx.org/nodejs.org 不可达、GitHub API 限流、上游页面/tag 命名变化或 `SHASUMS256.txt` 不符 | 检查网络/代理与镜像配置；API 限流可设置 `TP_SOURCE_GITHUB_TOKEN` 或 `GITHUB_TOKEN`；日志会提示镜像跳过/切换，必要时替换 `TP_SOURCE_GITHUB_MIRRORS`；核对上游来源与解析规则（见 ADR-0009），确认 Node 官方校验文件完整后重试 |

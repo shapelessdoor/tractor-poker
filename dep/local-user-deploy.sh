@@ -7,13 +7,9 @@
 #                         + 普通用户日常发布（ecs-user-deploy.sh）
 #   RUNTIME_MODE=user  ：普通用户全流程（ecs-only-user-deploy.sh），绝不触发 root/sudo
 #
-# 源码版本基线（与 source/ 中六个包一致）：
-#   nginx-1.31.11.tar.gz
-#   openssl-4.1.1.tar.gz
-#   pcre2-10.50.tar.gz
-#   zlib-1.4.tar.gz
-#   node-v24.22.0-linux-x64.tar.xz
-#   tractor-poker.tar.gz
+# 前置要求：先运行 dep/local-user-source.sh 准备源码目录与 source-manifest.env；
+# 本脚本从清单读取并校验六个源码包的版本、文件名与 SHA-256，再把同一清单传到目标机，
+# 由目标机脚本读取相同版本，避免“本地验证 A 版本、远端构建 B 版本”。
 #
 # 说明：
 #   - 不要在仓库/脚本中硬编码真实内网 IP；通过 --host/--public-host/--portal-domain/--game-domain 传入。
@@ -29,24 +25,19 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 TP_LOG_NAME="local-user-deploy"
 # shellcheck source=lib/common.sh
 . "$SCRIPT_DIR/lib/common.sh"
+# shellcheck source=lib/source.sh
+. "$SCRIPT_DIR/lib/source.sh"
 # shellcheck source=lib/verify.sh
 . "$SCRIPT_DIR/lib/verify.sh"
 TP_NGINX_TEMPLATE="$SCRIPT_DIR/nginx.conf.tmpl"
 
-NGINX_VERSION="${NGINX_VERSION:-1.31.11}"
-OPENSSL_VERSION="${OPENSSL_VERSION:-4.1.1}"
-PCRE2_VERSION="${PCRE2_VERSION:-10.50}"
-ZLIB_VERSION="${ZLIB_VERSION:-1.4}"
-NODE_VERSION="${NODE_VERSION:-24.22.0}"
-SOURCE_FILES=(
-    "nginx-${NGINX_VERSION}.tar.gz"
-    "openssl-${OPENSSL_VERSION}.tar.gz"
-    "pcre2-${PCRE2_VERSION}.tar.gz"
-    "zlib-${ZLIB_VERSION}.tar.gz"
-    "node-v${NODE_VERSION}-linux-x64.tar.xz"
-    "tractor-poker.tar.gz"
-)
-NODE_TARBALL_NAME="node-v${NODE_VERSION}-linux-x64.tar.xz"
+NGINX_VERSION=""
+OPENSSL_VERSION=""
+PCRE2_VERSION=""
+ZLIB_VERSION=""
+NODE_VERSION=""
+SOURCE_FILES=()
+NODE_TARBALL_NAME=""
 
 HOST="${REMOTE_HOST:-}"
 REMOTE_USER="${REMOTE_USER:-ecs-user}"
@@ -55,7 +46,7 @@ REMOTE_SOURCE_DIR="${REMOTE_SOURCE_DIR:-}"
 REMOTE_APP_SRC_DIR="${REMOTE_APP_SRC_DIR:-}"
 REMOTE_WORK_DIR="${REMOTE_WORK_DIR:-}"
 SSH_PORT="${SSH_PORT:-22}"
-SOURCE_DIR="${SOURCE_DIR:-$(cd "$REPO_ROOT/.." && pwd)/source}"
+SOURCE_DIR="${SOURCE_DIR:-}"
 
 DEPLOY_ENV="${DEPLOY_ENV:-production}"
 RUNTIME_MODE="${RUNTIME_MODE:-${PRIV_MODE:-system}}"
@@ -127,6 +118,7 @@ q() { printf '%q' "$1"; }
 usage() {
     cat <<'EOF'
 用法（在操作机执行）：
+  前置：先运行 bash dep/local-user-source.sh --env <production|test> --version <initial|latest-stable>
   bash dep/local-user-deploy.sh --host <目标机> --env <production|test> \
        --priv-mode <system|user> --site-mode <single|split> --tls-mode <selfsigned|letsencrypt|manual> [选项]
 
@@ -149,7 +141,8 @@ usage() {
   --user <SSH用户>               SSH/发布用户，默认 ecs-user（禁止 root）
   --ssh-port <端口>              SSH 端口，默认 22
   --ssh-key <私钥路径>           SSH 私钥（也可 -i 或环境变量 SSH_KEY）
-  --source-dir <目录>            本地六个源码包目录，默认仓库上一级 source/
+  --source-dir <目录>            已由 local-user-source.sh 准备的源码目录（含 source-manifest.env）；
+                                 默认 test=仓库上一级 source/，production=仓库上一级 source-production/
   --remote-home <目录>           目标机部署用户家目录，默认 /home/<user>
   --remote-source-dir <目录>     目标机源码包目录，默认 <家目录>/source
   --remote-app-src-dir <目录>    目标机代码源目录，默认 <家目录>/tractor-poker-src
@@ -381,6 +374,13 @@ validate_inputs() {
     SITE_MODE="$(printf '%s' "$SITE_MODE" | tr '[:upper:]' '[:lower:]')"
     case "$DEPLOY_ENV" in production|test) ;; *) die "--env 仅支持 production 或 test：$DEPLOY_ENV" ;; esac
     case "$RUNTIME_MODE" in system|user) ;; *) die "--priv-mode/--runtime-mode 仅支持 system 或 user：$RUNTIME_MODE" ;; esac
+    if [ -z "$SOURCE_DIR" ]; then
+        if [ "$DEPLOY_ENV" = "production" ]; then
+            SOURCE_DIR="$(cd "$REPO_ROOT/.." && pwd)/source-production"
+        else
+            SOURCE_DIR="$(cd "$REPO_ROOT/.." && pwd)/source"
+        fi
+    fi
     [ -n "$SITE_MODE" ] || die "必须显式指定 --site-mode single 或 split"
     case "$SITE_MODE" in single|split) ;; *) die "--site-mode 仅支持 single 或 split：$SITE_MODE" ;; esac
 
@@ -481,13 +481,39 @@ validate_inputs() {
     if [ -n "$SSH_KEY" ]; then resolve_ssh_key "$SSH_KEY"; fi
 
     [ -d "$SOURCE_DIR" ] || die "找不到本地源码目录：$SOURCE_DIR（可通过 --source-dir 指定）"
+    [ -s "${SOURCE_DIR}/${TP_SOURCE_MANIFEST_NAME}" ] \
+        || die "缺少源码清单：${SOURCE_DIR}/${TP_SOURCE_MANIFEST_NAME}（请先运行 dep/local-user-source.sh 准备源码）"
+    tp_source_manifest_load "${SOURCE_DIR}/${TP_SOURCE_MANIFEST_NAME}"
+    [ "$TP_SRC_ENV" = "$DEPLOY_ENV" ] \
+        || die "源码清单环境（${TP_SRC_ENV}）与部署 --env（${DEPLOY_ENV}）不一致；请先运行 dep/local-user-source.sh --env ${DEPLOY_ENV} --version <initial|latest-stable> 准备对应源码"
+    SOURCE_FILES=(
+        "$TP_SRC_NGINX_TARBALL"
+        "$TP_SRC_OPENSSL_TARBALL"
+        "$TP_SRC_PCRE2_TARBALL"
+        "$TP_SRC_ZLIB_TARBALL"
+        "$TP_SRC_NODE_TARBALL"
+        "$TP_SRC_APP_TARBALL"
+    )
+    NODE_TARBALL_NAME="$TP_SRC_NODE_TARBALL"
     for f in "${SOURCE_FILES[@]}"; do
         [ -s "${SOURCE_DIR}/${f}" ] || die "缺少源码包：${SOURCE_DIR}/${f}"
     done
+    verify_source_sha256() {
+        local desc="$1" file="$2" expected="$3" actual
+        actual="$(sha256sum "$file" | awk '{print $1}')"
+        [ "$actual" = "$expected" ] \
+            || die "${desc}源码包 SHA-256 与清单不一致：${file}（期望 ${expected}，实际 ${actual}）；请重新运行 dep/local-user-source.sh"
+    }
+    verify_source_sha256 "Nginx" "${SOURCE_DIR}/${TP_SRC_NGINX_TARBALL}" "$TP_SRC_NGINX_SHA256"
+    verify_source_sha256 "OpenSSL" "${SOURCE_DIR}/${TP_SRC_OPENSSL_TARBALL}" "$TP_SRC_OPENSSL_SHA256"
+    verify_source_sha256 "PCRE2" "${SOURCE_DIR}/${TP_SRC_PCRE2_TARBALL}" "$TP_SRC_PCRE2_SHA256"
+    verify_source_sha256 "zlib" "${SOURCE_DIR}/${TP_SRC_ZLIB_TARBALL}" "$TP_SRC_ZLIB_SHA256"
+    verify_source_sha256 "Node" "${SOURCE_DIR}/${TP_SRC_NODE_TARBALL}" "$TP_SRC_NODE_SHA256"
+    verify_source_sha256 "业务代码" "${SOURCE_DIR}/${TP_SRC_APP_TARBALL}" "$TP_SRC_APP_SHA256"
     for f in \
-        lib/common.sh lib/nginx-render.sh lib/verify.sh \
+        lib/common.sh lib/nginx-render.sh lib/source.sh lib/verify.sh \
         nginx.conf.tmpl ecs-root-setup.sh ecs-user-deploy.sh ecs-only-user-deploy.sh \
-        local-user-deploy.sh tls-cert.sh welcome.html; do
+        local-user-deploy.sh local-user-source.sh tls-cert.sh welcome.html; do
         [ -s "${REPO_ROOT}/dep/${f}" ] || die "当前仓库缺少 DEP 文件：${REPO_ROOT}/dep/${f}"
     done
     command -v ssh >/dev/null 2>&1 || die "操作机缺少 ssh"
@@ -542,6 +568,7 @@ print_dry_run() {
 [dry-run] 拓扑：${target_desc}
 [dry-run] 端口：HTTP=${HTTP_PORT} HTTPS=${HTTPS_PORT} Node=${NODE_HOST}:${NODE_PORT}
 [dry-run] 本地源码目录：${SOURCE_DIR}
+[dry-run] 源码清单：${TP_SRC_MANIFEST_FILE}（env=${TP_SRC_ENV} version=${TP_SRC_VERSION_POLICY}；app=${TP_SRC_APP_ORIGIN}/${TP_SRC_APP_REF}@${TP_SRC_APP_COMMIT}）
 [dry-run] 源码版本：Nginx ${NGINX_VERSION} + OpenSSL ${OPENSSL_VERSION} + PCRE2 ${PCRE2_VERSION} + zlib ${ZLIB_VERSION}；Node v${NODE_VERSION}
 [dry-run] 目标机路径：源码包 ${REMOTE_SOURCE_DIR}；代码源 ${REMOTE_APP_SRC_DIR}；工作 ${REMOTE_WORK_DIR}
 [dry-run] 目标机部署/运行时：APP_DIR=${APP_DIR} DATA_DIR=${DATA_DIR} BACKUP_DIR=${BACKUP_DIR}
@@ -550,8 +577,8 @@ print_dry_run() {
 [dry-run] root 策略：${plan_root}
 [dry-run] 操作机验收：TLS_VERIFY=${TLS_VERIFY} SKIP_VERIFY=${SKIP_VERIFY}
 [dry-run] 计划：
-  1. 操作机校验 6 个源码包，上传到目标机并校验 SHA-256
-  2. 目标机解压 tractor-poker.tar.gz，删除旧 dep/ 后覆盖当前仓库 dep/（含 lib/ 与 nginx.conf.tmpl）
+  1. 操作机按 source-manifest.env 校验 6 个源码包与 SHA-256，上传清单与包到目标机并校验 SHA-256
+  2. 目标机解压 ${TP_SRC_APP_TARBALL}，删除旧 dep/ 后覆盖当前仓库 dep/（含 lib/ 与 nginx.conf.tmpl）
   3. ${plan_root}
   4. 目标机普通用户执行发布脚本（system=ecs-user-deploy.sh；user=ecs-only-user-deploy.sh），备份/同步/语法/重启/探活
   5. 操作机校验目标机服务与版本，并用 lib/verify.sh 验收 HTTPS/HTTP2/路由/敏感路径
@@ -648,12 +675,19 @@ upload_and_prepare() {
             || die "目标机计算 SHA-256 失败：${f}"
         [ "$local_sum" = "$remote_sum" ] || die "目标机校验和不一致：${f}"
     done
+    log "上传源码清单 ${TP_SOURCE_MANIFEST_NAME}"
+    scp_put "${SOURCE_DIR}/${TP_SOURCE_MANIFEST_NAME}" "${REMOTE_SOURCE_DIR}/${TP_SOURCE_MANIFEST_NAME}" \
+        || die "上传失败：${TP_SOURCE_MANIFEST_NAME}"
+    local_sum="$(sha256sum "${SOURCE_DIR}/${TP_SOURCE_MANIFEST_NAME}" | awk '{print $1}')"
+    remote_sum="$(ssh_run "sha256sum $(q "${REMOTE_SOURCE_DIR}/${TP_SOURCE_MANIFEST_NAME}")" | awk '{print $1}' | tr -d '[:space:]')" \
+        || die "目标机计算 SHA-256 失败：${TP_SOURCE_MANIFEST_NAME}"
+    [ "$local_sum" = "$remote_sum" ] || die "目标机校验和不一致：${TP_SOURCE_MANIFEST_NAME}"
     log "目标机解压业务源码包，并覆盖当前仓库 dep/（含统一模板与 lib）"
-    ssh_run "set -e; rm -rf $(q "$REMOTE_APP_SRC_DIR"); mkdir -p $(q "$REMOTE_APP_SRC_DIR"); tar -xzf $(q "${REMOTE_SOURCE_DIR}/tractor-poker.tar.gz") --strip-components=1 -C $(q "$REMOTE_APP_SRC_DIR"); test -s $(q "${REMOTE_APP_SRC_DIR}/server.js"); test -s $(q "${REMOTE_APP_SRC_DIR}/index.html")" \
-        || die "目标机解压 tractor-poker.tar.gz 失败"
+    ssh_run "set -e; rm -rf $(q "$REMOTE_APP_SRC_DIR"); mkdir -p $(q "$REMOTE_APP_SRC_DIR"); tar -xzf $(q "${REMOTE_SOURCE_DIR}/${TP_SRC_APP_TARBALL}") --strip-components=1 -C $(q "$REMOTE_APP_SRC_DIR"); test -s $(q "${REMOTE_APP_SRC_DIR}/server.js"); test -s $(q "${REMOTE_APP_SRC_DIR}/index.html")" \
+        || die "目标机解压 ${TP_SRC_APP_TARBALL} 失败"
     tar -C "$REPO_ROOT" -czf "${TMP_DIR}/dep-overlay.tar.gz" dep
     scp_put "${TMP_DIR}/dep-overlay.tar.gz" "${REMOTE_WORK_DIR}/dep-overlay.tar.gz" || die "上传 dep 覆盖包失败"
-    ssh_run "set -e; rm -rf $(q "${REMOTE_APP_SRC_DIR}/dep"); tar -xzf $(q "${REMOTE_WORK_DIR}/dep-overlay.tar.gz") -C $(q "$REMOTE_APP_SRC_DIR"); chmod 755 $(q "${REMOTE_APP_SRC_DIR}/dep/ecs-root-setup.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/ecs-user-deploy.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/ecs-only-user-deploy.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/local-user-deploy.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/tls-cert.sh"); chmod 644 $(q "${REMOTE_APP_SRC_DIR}/dep/nginx.conf.tmpl") $(q "${REMOTE_APP_SRC_DIR}/dep/welcome.html"); chmod 644 $(q "${REMOTE_APP_SRC_DIR}/dep/lib/common.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/lib/nginx-render.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/lib/verify.sh")" \
+    ssh_run "set -e; rm -rf $(q "${REMOTE_APP_SRC_DIR}/dep"); tar -xzf $(q "${REMOTE_WORK_DIR}/dep-overlay.tar.gz") -C $(q "$REMOTE_APP_SRC_DIR"); chmod 755 $(q "${REMOTE_APP_SRC_DIR}/dep/ecs-root-setup.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/ecs-user-deploy.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/ecs-only-user-deploy.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/local-user-deploy.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/local-user-source.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/tls-cert.sh"); chmod 644 $(q "${REMOTE_APP_SRC_DIR}/dep/nginx.conf.tmpl") $(q "${REMOTE_APP_SRC_DIR}/dep/welcome.html"); chmod 644 $(q "${REMOTE_APP_SRC_DIR}/dep/lib/common.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/lib/nginx-render.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/lib/source.sh") $(q "${REMOTE_APP_SRC_DIR}/dep/lib/verify.sh")" \
         || die "目标机覆盖 dep/ 脚本失败"
 }
 
@@ -992,6 +1026,7 @@ print_summary() {
     fi
     cat <<EOF
   源码版本：Nginx ${NGINX_VERSION}（OpenSSL ${OPENSSL_VERSION} / PCRE2 ${PCRE2_VERSION} / zlib ${ZLIB_VERSION}），Node v${NODE_VERSION}
+  源码清单：env=${TP_SRC_ENV} version=${TP_SRC_VERSION_POLICY}，业务代码 ${TP_SRC_APP_ORIGIN}/${TP_SRC_APP_REF}@${TP_SRC_APP_COMMIT}
   目标机源码目录：${REMOTE_APP_SRC_DIR}；源码包目录：${REMOTE_SOURCE_DIR}
 EOF
     if [ "$RUNTIME_MODE" = "system" ]; then

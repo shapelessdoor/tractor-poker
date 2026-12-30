@@ -13,7 +13,7 @@ description: "Use when working in the tractor-poker repository: changing rules/U
 - 共享领域层 UMD：`js/engine.js`（规则/`Round`）、`js/bots.js`（机器人/6 托管策略/评估）、`js/naming.js`（取名）；浏览器与 Node 共用，不依赖 DOM/Node 专属 API。
 - 在线：`server.js`（静态 + REST + WS 升级/广播）、`js/table.js`（服务端权威房间状态机/脱敏/落盘）、`js/ws.js`（手写 RFC 6455 子集）、`js/net.js`（前端 WS/fetch/只读快照门面）。
 - 健康忠告公共组件：`index.html` 首屏静态遮罩 + `css/health-notice.css` + `js/health-notice.js`；不要在 Nginx 或存储层实现抑制。
-- 部署资产统一在 `dep/`：唯一 Nginx 模板 `dep/nginx.conf.tmpl` 与 `dep/lib/{common,nginx-render,verify}.sh`；四维配置 `DEPLOY_ENV × RUNTIME_MODE × SITE_MODE × TLS_MODE`。
+- 部署资产统一在 `dep/`：唯一 Nginx 模板 `dep/nginx.conf.tmpl` 与 `dep/lib/{common,nginx-render,source,verify}.sh`；四维配置 `DEPLOY_ENV × RUNTIME_MODE × SITE_MODE × TLS_MODE`。源码准备与部署已解耦（ADR-0009）：先 `dep/local-user-source.sh` 按环境/版本策略准备六包并生成 `source-manifest.env`，再 `dep/local-user-deploy.sh` 校验清单环境与 SHA-256 并把同一版本传给目标机。
 
 ## 文档入口
 
@@ -53,12 +53,14 @@ npm run test:all                # core + jsdom + e2e
 
 通过标准：退出码 0 + 对应成功标记（`ALL ... PASSED`、`passed=<N> failed=0`、`broken=0`、`deploy: passed=<N> failed=0`、Playwright `N passed`）+ 无 `FAIL`/`SKIP`/`FAILED`。`test/dom.js` 与 `test/online.js` 缺 `jsdom` 会打印 `SKIP` 并退出 0，`test/run.js` / CI 会拒绝；不能只看退出码。测试临时数据放系统临时目录，不写入仓库 `data/`。
 
+部署时两步固定顺序：先 `bash dep/local-user-source.sh --env <production|test> --version <initial|latest-stable>` 生成六包与 `source-manifest.env`，再 `bash dep/local-user-deploy.sh ...`（默认按环境读取 `../source/` 或 `../source-production/`）；清单环境必须与 `--env` 一致，SHA-256 不符会直接失败。
+
 ### 按改动选择最小门禁
 
 - 规则/牌型/评分/机器人/托管：`rules`、`smoke`、`auto`；修改单机与在线共用语义时同步检查 `js/app.js` 与 `js/table.js`。
 - 在线协议/房间/服务端：`server`；有 jsdom 时补 `online`；涉及 HTTP/WS/静态安全时加 `e2e`。
 - 页面/弹窗/布局/健康忠告：`health-notice`；jsdom 环境补 `dom`；真实浏览器用 Playwright E2E 或 MCP 验证（jsdom 不测布局）。
-- 部署脚本/模板/证书：`bash -n`、`npm run test:deploy`（模板 smoke + `--dry-run` 矩阵 + 证书脚本桩测试）；真实证书签发/Nginx/服务切换仍需目标机验收。GitNexus 不解析 Bash/Nginx 模板，不能替代这些检查。
+- 部署脚本/模板/证书：`bash -n`、`npm run test:deploy`（`local-user-source.sh` 离线环境×版本 fixture + 模板 smoke + 含 manifest 校验的 `--dry-run` 矩阵 + 证书脚本桩测试）；真实上游下载/证书签发/Nginx/服务切换仍需目标机验收。GitNexus 不解析 Bash/Nginx 模板，不能替代这些检查。
 - 文档/链接：`npm run test:docs`，核对命令、路径、环境变量与代码一致。
 
 ## 代码与安全约束
@@ -67,6 +69,7 @@ npm run test:all                # core + jsdom + e2e
 - 前端保持 ES5 兼容写法（`var`/`function`/IIFE），不改为 ES Modules；不要破坏性重命名 UMD 全局 `ShuangSheng*`。
 - 隐藏信息只在服务端：`Table.snapshot(token)` 裁剪；客户端只提交动作意图；不要放松鉴权、路径校验、body 大小限制、静态暴露面或 Nginx 敏感路径屏蔽。
 - 部署脚本不写死真实主机/凭据；不输出私钥；`tls-cert.sh` 仅 system；user 模式全程普通用户、高端口，不探测/调用 root/sudo/apt/系统 systemd；旧 `--domain`/旧 Nginx 配置不兼容。
+- 源码准备与版本锁定：先 `local-user-source.sh` 再 `local-user-deploy.sh`；test 默认 `../source/`，production 默认 `../source-production/`；不得跨环境复用或直接 `source` `source-manifest.env`；`latest-stable` 不硬编码最新版本号门禁；`production + initial` 需远端仓库存在 `v1.1.0` tag。
 - 健康忠告不访问 cookie/Storage、不延迟 `init()`、不在 Nginx 注入；每轮打开/刷新/BFCache 均重放。
 
 ## 使用 Playwright MCP（可选）
