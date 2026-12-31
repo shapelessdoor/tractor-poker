@@ -20,7 +20,7 @@
    | `test` | 业务代码现场打包本地最新工作区；五个工具链包读取同级 `source/` 现有基线（只更新 app tar 与 manifest，不覆盖现有基线包） | 业务代码仍现场打包本地最新工作区；工具链联网解析并获取最新稳定版；最新包写入输出目录且不删除旧基线文件 |
    | `production` | 业务代码从 GitHub git 获取固定初始 tag `v1.1.0`；工具链从 GitHub git 获取固定基线版本，Node 使用官方预编译 tar | 业务代码获取最新正式 semver `vX.Y.Z` tag；工具链联网解析并获取最新稳定版，Node 使用官方最新 LTS 预编译 tar |
 
-3. **初始固定版本基线**（集中在 `dep/lib/source.sh`）：Nginx `1.31.11`、OpenSSL `4.1.1`、PCRE2 `10.50`、zlib `1.4`、Node `24.22.0`、业务 `v1.1.0`。`latest-stable` 每次运行实时解析，不在脚本/文档/测试中写死“当前最新”，避免随时间失效。
+3. **初始固定版本基线**（集中在 `dep/lib/source.sh`）：Nginx `1.30.9`、OpenSSL `4.1.1`、PCRE2 `10.50`、zlib `1.4`、Node `26.15.1`、业务 `v1.1.0`。初始基线是固定快照；`latest-stable` 每次运行实时解析，不在脚本/文档/测试中写死易过期的“最新版本号”作为门禁，避免随时间失效。
 4. **上游来源与 latest-stable 解析规则**：
    - 业务代码：`https://github.com/shapelessdoor/tractor-poker.git`，取最高正式 `vX.Y.Z` tag。
    - Nginx：`https://github.com/nginx/nginx.git`，按官网下载页 `https://nginx.org/en/download.html` 标注的 `Stable version` 取 `release-<ver>` tag。

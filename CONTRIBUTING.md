@@ -10,7 +10,7 @@
 
 ## 开发环境
 
-- Node.js 20 LTS 或更高版本（开发环境实测 Node.js 24）。
+- Node.js 20 LTS 或更高版本（开发环境实测 Node.js 26）。
 - 运行站点、在线服务端与默认测试不需要 `npm install`：仓库刻意保持**零运行时 npm 依赖、无构建、无打包**。
 - 可选：运行 `test/dom.js` / `test/online.js` 与 Playwright E2E 需要开发依赖（`jsdom`、`@playwright/test`），仓库根 `package.json` 的 `devDependencies` 仅用于此：
 
@@ -58,7 +58,7 @@ node server.js                # 在线服务端（默认 http://localhost:8080�
 - PR 请使用 `.github/PULL_REQUEST_TEMPLATE.md`，写明：改动目的、涉及的模块、实际运行的测试命令与结果、文档更新、部署/安全影响。
 - 涉及源码准备/部署脚本或 Nginx 模板的改动，请说明已执行的 `bash -n`、`npm run test:deploy`（源码 fixture / 模板 smoke / 清单与 `--dry-run` 矩阵 / 证书桩测试）与目标机验收情况；GitNexus 不覆盖 Shell/Nginx 模板。
 - 不要在 PR 或日志中粘贴真实主机地址、密码、私钥或 token。
-- 合并前需通过 CI：Node 20/24 核心 Node + 文档链接 + 部署测试、Node 24 jsdom 套件与 Chromium Playwright E2E。
+- 合并前需通过 CI：Node 20/24/26 核心 Node + 文档链接 + 部署测试、Node 24 jsdom 套件与 Chromium Playwright E2E。
 
 ## 许可
 

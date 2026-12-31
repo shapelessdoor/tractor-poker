@@ -28,7 +28,7 @@
 | `doc/` | 需求、架构/概要设计、用户指南、详细设计、ADR、测试、运维文档 | 行为/接口/命令/配置/部署变化必须同步更新；与代码冲突时以代码与测试为准并修正文档；ADR 记录长期决策 |
 | `opencode.json`、`.opencode/skills/` | 项目级 Playwright MCP 与项目专用 Skill | 仅辅助开发，不进入运行时/CI 门槛；MCP/Skill 不可用时不得阻塞任务；不得写真实凭据 |
 | `.claude/skills/gitnexus-*` | GitNexus 生成的标准技能说明 | 不手改，由 GitNexus 维护 |
-| `.github/` | PR 模板与 CI（Node 20/24 核心+部署测试、jsdom、Playwright E2E） | CI 必须实际运行测试并检查成功标记/SKIP；详见 `CONTRIBUTING.md` |
+| `.github/` | PR 模板与 CI（Node 20/24/26 核心+部署测试、jsdom、Playwright E2E） | CI 必须实际运行测试并检查成功标记/SKIP；详见 `CONTRIBUTING.md` |
 
 ## 常用命令
 
@@ -75,7 +75,7 @@ git diff --check
 - 部署脚本/模板/证书：`bash -n dep/*.sh dep/lib/*.sh test/deploy/*.sh`、`bash test/deploy/run.sh`（`local-user-source.sh` 本地 git/`file://` fixture 环境×版本策略与 manifest/SHA-256、模板渲染 smoke、`local-user-deploy.sh --dry-run` 正反例含清单缺失/坏哈希/环境不一致、`tls-cert.sh` 参数/校验/证书函数桩测试）；真实上游下载/证书签发/Nginx/服务切换或目标机验收仍需另行执行。GitNexus 不解析 Shell/Nginx 模板，不能替代这些检查。
 - 文档：`node test/docs-links.js`，并核对命令、环境变量、路径、文件引用与代码一致；ADR/README/用户指南/架构/详细设计/测试/运维同步。
 
-**通过标准**：退出码 0，且日志出现对应成功标记（如 `failed=0`、`ALL ... PASSED`、`deploy: passed=<N> failed=0`、Playwright `N passed`），日志无 `SKIP`、无 `FAIL`、无 `FAILED`。`test/dom.js` 与 `test/online.js` 缺 `jsdom` 时会打印 `SKIP` 并正常退出，**不能只看退出码**；`test/run.js`、`npm run test:jsdom` 与 CI 都会拒绝 `SKIP`。CI 工作流 `.github/workflows/ci.yml` 在 Node 20/24 上运行核心 Node + 文档链接 + 部署测试，在 Node 24 上安装 `jsdom`/Playwright 依赖并运行 DOM/在线与 Chromium E2E。
+**通过标准**：退出码 0，且日志出现对应成功标记（如 `failed=0`、`ALL ... PASSED`、`deploy: passed=<N> failed=0`、Playwright `N passed`），日志无 `SKIP`、无 `FAIL`、无 `FAILED`。`test/dom.js` 与 `test/online.js` 缺 `jsdom` 时会打印 `SKIP` 并正常退出，**不能只看退出码**；`test/run.js`、`npm run test:jsdom` 与 CI 都会拒绝 `SKIP`。CI 工作流 `.github/workflows/ci.yml` 在 Node 20/24/26 上运行核心 Node + 文档链接 + 部署测试，在 Node 24 上安装 `jsdom`/Playwright 依赖并运行 DOM/在线与 Chromium E2E。
 
 ## 编码与安全约定
 

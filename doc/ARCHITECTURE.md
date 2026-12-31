@@ -102,7 +102,7 @@
 - 在线房间仅驻留单 Node 进程内存；不引入数据库。
 - 规则为简化但忠实的双升变体（不支持甩牌、严格拖拉机逐对匹配等）。
 - 当前无账号体系；安全边界依赖令牌、快照脱敏与部署层屏蔽。
-- 默认使用中文界面；兼容现代浏览器，服务端要求 Node.js 20 LTS+（开发实测 Node 24）。
+- 默认使用中文界面；兼容现代浏览器，服务端要求 Node.js 20 LTS+（开发实测 Node 26）。
 
 关键设计原则：
 
@@ -759,7 +759,7 @@ single 拓扑
 
 1. **ECS 与系统**
    - 试运行/小规模：通用型 2 核 2GB/4GB（Ubuntu 22.04 64 位为脚本基线）；目标约 2000 并发需 4 核 8GB 起并先完成架构分片改造（单进程内存状态不支持直接横向扩展）。
-   - 初始源码基线：Nginx `1.31.11`（静态 OpenSSL `4.1.1`、PCRE2 `10.50` JIT、zlib `1.4`）；Node `v24.22.0` 官方 tar（需 >=20）；实际版本由 `source-manifest.env` 锁定，`latest-stable` 实时解析最新稳定版。
+   - 初始源码基线：Nginx `1.30.9`（静态 OpenSSL `4.1.1`、PCRE2 `10.50` JIT、zlib `1.4`）；Node `v26.15.1` 官方 tar（需 >=20）；实际版本由 `source-manifest.env` 锁定，`latest-stable` 实时解析最新稳定版。
 2. **域名与备案**
    - split：门户 apex（`example.com`）、`www.example.com`、游戏子域名（`poker.example.com`）解析到 ECS 公网 IP；
    - single：主域名（或测试 IP）解析到服务器；中国大陆地域对外 Web 服务需 ICP 备案，海外/香港地域按业务合规选择。
@@ -951,7 +951,7 @@ node test/docs-links.js      # 文档相对链接检查，无额外依赖
 bash test/deploy/run.sh      # 模板 smoke + 源码准备 fixture + dry-run 矩阵 + tls-cert.sh 桩测试
 ```
 
-根 `package.json` 不声明运行时 `dependencies`，仅提供脚本与 `devDependencies`（`jsdom@26.1.0`、`@playwright/test@1.66.1`）；`test/run.js` 包装检查成功标记并拒绝 `FAIL`/`SKIP`/`skipped`。CI（`.github/workflows/ci.yml`）在 Node 20/24 上运行核心 Node + 文档链接 + 部署测试，在 Node 24 上 `npm ci` 后运行 `dom`/`online`，并安装 Chromium 运行 Playwright E2E。
+根 `package.json` 不声明运行时 `dependencies`，仅提供脚本与 `devDependencies`（`jsdom@26.1.0`、`@playwright/test@1.66.1`）；`test/run.js` 包装检查成功标记并拒绝 `FAIL`/`SKIP`/`skipped`。CI（`.github/workflows/ci.yml`）在 Node 20/24/26 上运行核心 Node + 文档链接 + 部署测试，在 Node 24 上 `npm ci` 后运行 `dom`/`online`，并安装 Chromium 运行 Playwright E2E。
 
 覆盖重点：
 

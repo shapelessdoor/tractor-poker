@@ -115,7 +115,7 @@ npm run test:all         # core + jsdom + e2e
 | `test/deploy/*.test.sh` | `test/deploy/run.sh`：`local-user-source.sh` 离线 fixture 矩阵（环境×版本策略、manifest/SHA-256、tar 排除项）、Nginx 模板渲染 smoke、`local-user-deploy.sh --dry-run` 正反例（含清单缺失/坏哈希/环境不一致）、`tls-cert.sh` 参数/校验桩测试 |
 | `e2e/game.spec.js` | Chromium：健康忠告展示/拦截/淡出、设置与规则弹窗、单机开局交互、在线开桌/落座双页、移动端菜单与无横向溢出 |
 
-> `test/dom.js`、`test/online.js` 缺 `jsdom` 时会打印 `SKIP` 并退出 0，**不能把 `SKIP` 当作通过**；`npm run test:jsdom` 与 CI 会检查成功标记并拒绝 `SKIP`/`FAIL`。CI 在 Node 20/24 上运行无依赖套件、部署测试与文档检查，在 Node 24 上运行 jsdom 套件，并安装 Chromium 运行 Playwright E2E。测试细节与矩阵见 [`doc/TEST_PLAN.md`](doc/TEST_PLAN.md)。
+> `test/dom.js`、`test/online.js` 缺 `jsdom` 时会打印 `SKIP` 并退出 0，**不能把 `SKIP` 当作通过**；`npm run test:jsdom` 与 CI 会检查成功标记并拒绝 `SKIP`/`FAIL`。CI 在 Node 20/24/26 上运行无依赖套件、部署测试与文档检查，在 Node 24 上运行 jsdom 套件，并安装 Chromium 运行 Playwright E2E。测试细节与矩阵见 [`doc/TEST_PLAN.md`](doc/TEST_PLAN.md)。
 
 ## 生产部署
 

@@ -343,7 +343,7 @@ elif grep -q '^chronyd\.service' <<<"$UNIT_FILES"; then
     systemctl enable --now chronyd >/dev/null 2>&1 || warn "chronyd 启动失败，请手工检查时间同步"
 fi
 
-# ---------- 3. Node.js 24 LTS ----------
+# ---------- 3. Node.js LTS（官方预编译包） ----------
 CURRENT_NODE=""
 if command -v node >/dev/null 2>&1; then
     CURRENT_NODE="$(node -v 2>/dev/null || true)"
@@ -355,7 +355,7 @@ install_node_tarball() {
     top="$(basename "$tar_path")"
     top="${top%.tar.xz}"
     [[ "$top" =~ ^node-v[0-9]+\.[0-9]+\.[0-9]+-[A-Za-z0-9._-]+$ ]] \
-        || die "无法识别 Node 源码包名称（应类似 node-v24.22.0-linux-x64.tar.xz）：$tar_path"
+        || die "无法识别 Node 源码包名称（应类似 node-v26.15.1-linux-x64.tar.xz）：$tar_path"
     target="/usr/local/lib/nodejs/${top}"
     expected="$(printf '%s' "$top" | sed -E 's/^node-(v[0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
     if [ -x "${target}/bin/node" ] && [ "$("${target}/bin/node" -v 2>/dev/null || true)" = "$expected" ]; then

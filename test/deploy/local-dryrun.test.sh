@@ -14,11 +14,11 @@ SOURCE_DIR_TEST="${TMP_DIR_TEST}/source"
 mkdir -p "$SOURCE_DIR_TEST"
 # fixture 先准备五个基线工具链包，再用 local-user-source.sh 生成 app tar + source-manifest.env
 for f in \
-    nginx-1.31.11.tar.gz \
+    nginx-1.30.9.tar.gz \
     openssl-4.1.1.tar.gz \
     pcre2-10.50.tar.gz \
     zlib-1.4.tar.gz \
-    node-v24.22.0-linux-x64.tar.xz; do
+    node-v26.15.1-linux-x64.tar.xz; do
     printf 'fixture %s\n' "$f" > "${SOURCE_DIR_TEST}/${f}"
 done
 bash "$SOURCE_SCRIPT" --env test --version initial --source-dir "$SOURCE_DIR_TEST" >/dev/null
@@ -77,7 +77,7 @@ expect_contains "系统模式默认端口" "HTTP=80 HTTPS=443 Node=127.0.0.1:808
 expect_contains "single 拓扑输出" "single：203.0.113.10（/ 欢迎页，/play/poker -> /poker/"
 expect_contains "system 模式 root 策略说明" "system：配置/模板未变时自动跳过 root"
 expect_contains "dry-run 列出源码清单" "源码清单：${SOURCE_DIR_TEST}/source-manifest.env（env=test version=initial"
-expect_contains "dry-run 列出六个源码包版本" "Nginx 1.31.11 + OpenSSL 4.1.1 + PCRE2 10.50 + zlib 1.4；Node v24.22.0"
+expect_contains "dry-run 列出六个源码包版本" "Nginx 1.30.9 + OpenSSL 4.1.1 + PCRE2 10.50 + zlib 1.4；Node v26.15.1"
 
 # 2) production + user + single + manual
 expect_ok "production/user/single/manual" \

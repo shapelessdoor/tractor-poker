@@ -27,7 +27,7 @@
 ### 环境要求
 
 - 浏览器：支持 HTML5、CSS Grid、ES5+ 与现代 WebSocket 的桌面或手机浏览器。
-- Node.js：运行在线服务端与测试建议使用 **Node.js 20 LTS 或更高版本**（开发环境实测 Node.js 24；ECS 脚本部署基线为 `v24.22.0`）。
+- Node.js：运行在线服务端与测试建议使用 **Node.js 20 LTS 或更高版本**（开发环境实测 Node.js 26；ECS 脚本部署基线为 `v26.15.1`）。
 - 站点与在线服务端**零运行时 npm 依赖**；不需要 `npm install` 即可游玩或部署。仓库根的 `package.json` 只用于可选测试/开发工具（`jsdom`、`@playwright/test`）。
 
 ### 单机模式（纯静态）

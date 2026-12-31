@@ -83,7 +83,7 @@
 | 项 | 要求 | 当前验证环境 |
 | --- | --- | --- |
 | 操作系统 | Linux/macOS/Windows 均可运行 Node 脚本 | Linux |
-| Node.js | 建议 20 LTS 或更高 | Node.js 24.22.0（开发环境实测）；CI 矩阵 Node 20/24 |
+| Node.js | 建议 20 LTS 或更高 | Node.js 26.15.1（开发环境实测）；CI 矩阵 Node 20/24/26 |
 | 浏览器 | 支持 HTML5、CSS Grid、ES5+、现代 WebSocket | Playwright 1.66.1 Chromium（E2E）；发布前仍以 Chrome/Edge/Safari/移动端浏览器抽查 |
 | 可选测试依赖 | `devDependencies`：`jsdom@26.1.0`、`@playwright/test@1.66.1`（`package.json`，仅开发/CI） | `npm install` / `npm ci` 安装；未安装时 `npm test` 仍可运行核心 + 文档 + 部署测试 |
 | 运行时依赖 | 无（站点和 `server.js` 零 npm 依赖，`package.json` 无 `dependencies`） | 满足，CI 静态检查守卫 |
@@ -174,7 +174,7 @@ npm run test:all        # core + jsdom + e2e
 
 ## 5. 测试基线判定
 
-**最近核对**：2026-12-30。**环境**：Linux、Node.js v24.22.0、npm 11.19.1、`jsdom@26.1.0`、`@playwright/test@1.66.1`（Chromium）。具体通过数随用例增删变化，本文档不把固定计数作为门禁。
+**最近核对**：2026-12-31。**环境**：Linux、Node.js v26.15.1、npm 11.21.3、`jsdom@26.1.0`、`@playwright/test@1.66.1`（Chromium）。具体通过数随用例增删变化，本文档不把固定计数作为门禁。
 
 | 套件 | 命令 | 通过标准 | 覆盖说明 |
 | --- | --- | --- | --- |
@@ -517,5 +517,5 @@ npm run test:all        # core + jsdom + e2e
 
 ---
 
-*最近一次核对：2026-12-30，Linux + Node.js v24.22.0、npm 11.19.1，开发依赖 `jsdom@26.1.0`、`@playwright/test@1.66.1`（Chromium）。`npm test`（核心 Node 5 套 + 文档链接 + 部署脚本测试）、`npm run test:jsdom` 与 `npm run test:e2e` 均实际执行并通过；判定以成功标记 + 无 `SKIP`/`FAIL`/`skipped` 为准，不记录固定计数作为门禁。`test/deploy/` 已入库并由 CI `core` job 执行，覆盖 `local-user-source.sh` 离线 fixture 矩阵（环境×版本策略、manifest/SHA-256）、模板渲染 smoke、dry-run 矩阵（含清单/坏哈希/环境不一致）与证书工具参数/校验/证书函数桩测试；真实 Nginx/HTTPS/证书签发/实机部署与浏览器人工验收仍需在目标环境完成。*
+*最近一次核对：2026-12-31，Linux + Node.js v26.15.1、npm 11.21.3，开发依赖 `jsdom@26.1.0`、`@playwright/test@1.66.1`（Chromium）。`npm test`（核心 Node 5 套 + 文档链接 + 部署脚本测试）、`npm run test:jsdom` 与 `npm run test:e2e` 均实际执行并通过；判定以成功标记 + 无 `SKIP`/`FAIL`/`skipped` 为准，不记录固定计数作为门禁。`test/deploy/` 已入库并由 CI `core` job 执行，覆盖 `local-user-source.sh` 离线 fixture 矩阵（环境×版本策略、manifest/SHA-256）、模板渲染 smoke、dry-run 矩阵（含清单/坏哈希/环境不一致）与证书工具参数/校验/证书函数桩测试；真实 Nginx/HTTPS/证书签发/实机部署与浏览器人工验收仍需在目标环境完成。*
 "})

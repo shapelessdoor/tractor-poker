@@ -106,8 +106,8 @@ SS_DATA/<房间名>/round-NNN.json（持久化磁盘，位于 Web 根外）
 | 项 | 要求/建议 |
 | --- | --- |
 | 操作系统 | 主流 Linux 发行版（Alibaba Cloud Linux / CentOS / Ubuntu / Debian）；官方推荐 Ubuntu 22.04 64 位 2 核 2GB ECS |
-| Node.js | **20 LTS 或更高**；初始基线 `v24.22.0`（官方 `node-v24.22.0-linux-x64.tar.xz`），`latest-stable` 由源码准备脚本解析最新 LTS；user 模式可使用运行时安装或已有的 >=20 Node |
-| Nginx | 支持 WebSocket、HTTP/2；初始基线 `1.31.11`（静态 OpenSSL `4.1.1`、PCRE2 `10.50` JIT、zlib `1.4`），实际版本由 `source-manifest.env` 锁定；模板按版本自动选择 `http2 on;`（>=1.25.1）或 `listen ... http2` |
+| Node.js | **20 LTS 或更高**；初始基线 `v26.15.1`（官方 `node-v26.15.1-linux-x64.tar.xz`），`latest-stable` 由源码准备脚本解析最新 LTS；user 模式可使用运行时安装或已有的 >=20 Node |
+| Nginx | 支持 WebSocket、HTTP/2；初始基线 `1.30.9`（静态 OpenSSL `4.1.1`、PCRE2 `10.50` JIT、zlib `1.4`），实际版本由 `source-manifest.env` 锁定；模板按版本自动选择 `http2 on;`（>=1.25.1）或 `listen ... http2` |
 | 进程管理 | system 模式使用系统 systemd（`tractor-poker.service`、nginx）；user 模式绝不调用系统服务管理器/包管理器，使用用户态 Nginx/Node + `$HOME/tractor-poker-runtime/bin/{start,stop,restart,reload,status}-*.sh` 与用户 `crontab @reboot` 回退 |
 | 证书 | `dep/tls-cert.sh` 统一签发/续期/部署/状态（root 执行）。单域名独立证书；多域名默认合并 SAN 证书，支持 Webroot/HTTP-01、DNS 插件（如通配符 DNS-01）与 manual hooks；不采用 `certbot --nginx` 自动改配置。测试默认自签；生产默认严格校验，system production 默认 `letsencrypt`，user production 默认 `manual`；production 自签需显式 `--allow-selfsigned` |
 | 域名/备案 | production 禁止 IP 主机名；split 门户 apex/www 与游戏子域名解析到服务器；test 允许单域名 IP + 自签，split 测试用测试域名 + curl `--resolve`/hosts；中国大陆地域需 ICP 备案；欢迎页备案号上线前替换 |
@@ -385,7 +385,7 @@ curl -i http://127.0.0.1:8080/api/rooms
 bash dep/ecs-root-setup.sh --env production --site-mode split \
   --portal-domain example.com --game-domain poker.example.com \
   --source-dir /home/ecs-user/source \
-  --node-tarball /home/ecs-user/source/node-v24.22.0-linux-x64.tar.xz
+  --node-tarball /home/ecs-user/source/node-v26.15.1-linux-x64.tar.xz
 
 # 初始化后检查 Nginx 语法；配置或模板变更时重跑 root 初始化（由 local 脚本自动判断）
 sudo nginx -t && sudo systemctl reload nginx
@@ -953,7 +953,7 @@ ss -lntp | grep -E ':80|:443|:8080'
 | `production` | 业务代码从 GitHub 获取固定初始 tag `v1.1.0`（需仓库已创建该 tag）；Nginx/OpenSSL/PCRE2/zlib 从 GitHub git 获取固定基线，Node 使用官方预编译 tar 并校验 `SHASUMS256.txt` | 业务代码从 GitHub 获取最新正式 semver `vX.Y.Z` tag；工具链联网解析并获取最新稳定版，Node 使用官方最新 LTS 预编译 tar |
 
 - 默认输出目录：`test` 使用 `--source-dir`（默认仓库上一级 `../source/`，可用 `--out-dir` 覆盖）；`production` 使用独立 `--out-dir`（默认仓库上一级 `../source-production/`），避免污染测试现有包。`local-user-deploy.sh` 的 `--source-dir` 默认值随 `--env` 自动选择同名目录。
-- 初始固定版本基线集中在 `dep/lib/source.sh`：Nginx `1.31.11`、OpenSSL `4.1.1`、PCRE2 `10.50`、zlib `1.4`、Node `24.22.0`、业务 `v1.1.0`。`latest-stable` 每次运行实时解析，不在脚本、文档或测试中把易过期的“最新版本号”写成门禁。
+- 初始固定版本基线集中在 `dep/lib/source.sh`：Nginx `1.30.9`、OpenSSL `4.1.1`、PCRE2 `10.50`、zlib `1.4`、Node `26.15.1`、业务 `v1.1.0`。初始基线是固定快照；`latest-stable` 每次运行实时解析，不在脚本、文档或测试中把易过期的“当前最新版本号”作为测试门禁。
 - 上游来源与最新稳定版解析：业务 `https://github.com/shapelessdoor/tractor-poker.git`（最高正式 `vX.Y.Z`）；Nginx `https://github.com/nginx/nginx.git`（按 `https://nginx.org/en/download.html` 的 `Stable version` 取 `release-<ver>`）；OpenSSL `https://github.com/openssl/openssl.git`（最高正式非预发布 `openssl-<ver>`）；PCRE2 `https://github.com/PCRE2Project/pcre2.git`（最高正式非 RC `pcre2-<ver>`，有 `.gitmodules` 时递归初始化子模块并检查目录非空）；zlib `https://github.com/madler/zlib.git`（最高正式 `v<ver>`）；Node 从 `https://nodejs.org/dist/index.json` 取最新 LTS（`lts != false`），下载 `https://nodejs.org/dist/v<ver>/node-v<ver>-linux-x64.tar.xz`。
 - GitHub 镜像与失败切换：GitHub tags 优先通过官方 API（`TP_SOURCE_GITHUB_API_URL`，默认 `https://api.github.com`；可用 `TP_SOURCE_GITHUB_TOKEN` 或 `GITHUB_TOKEN` 避免限流）读取；API 失败后按镜像顺序执行 `git ls-remote`（单次 20s 超时），最后再试官方 git。源码 clone 按“官方 → 各镜像”候选顺序逐个进行连接探测（`curl` 连接 3s/总计 8s）与单次克隆尝试（120s 超时），探测不通或失败立即切换下一个资源，官方 `github.com` 探测失败后在同进程内缓存跳过（镜像仍逐个尝试）；PCRE2 子模块通过 `url.<前缀>https://github.com/.insteadOf` 沿用父仓库镜像并在失败时切换前缀/直连。镜像规则为 `<镜像前缀>/<原始 GitHub URL>`，默认前缀为 `https://gh-proxy.com`、`https://ghproxy.net`；可用 `TP_SOURCE_GITHUB_MIRRORS`（空格/逗号/分号分隔）覆盖顺序，显式设为空字符串可关闭镜像；非 GitHub URL（含测试 `file://`）不追加镜像。第三方镜像可用性不作保证，必要时替换为自建或可用镜像。
 - 产物约定：`nginx-<ver>.tar.gz`、`openssl-<ver>.tar.gz`、`pcre2-<ver>.tar.gz`、`zlib-<ver>.tar.gz`、`node-v<ver>-linux-x64.tar.xz`、`tractor-poker.tar.gz` 与 `source-manifest.env`。业务包固定顶层目录 `tractor-poker/`，排除 `.git`/`.gitnexus`/`.claude`/`.opencode`/`data`/`node_modules`/`test`/`doc`/`e2e`/`test-results`/`playwright-report`/`blob-report`/`package.json`/`package-lock.json`/`playwright.config.js`/`opencode.json`，与远端 rsync 排除保持一致。
@@ -1070,7 +1070,7 @@ bash /home/ecs-user/tractor-poker-src/dep/ecs-root-setup.sh \
   --portal-domain example.com --game-domain poker.example.com \
   --tls-mode letsencrypt --email ops@example.com \
   --source-dir /home/ecs-user/source \
-  --node-tarball /home/ecs-user/source/node-v24.22.0-linux-x64.tar.xz \
+  --node-tarball /home/ecs-user/source/node-v26.15.1-linux-x64.tar.xz \
   [--force-nginx-build]
 
 # 普通用户 ecs-user 日常发布（配置已就绪，仅受限 sudo 服务控制，无需 root 密码）
@@ -1096,7 +1096,7 @@ bash /home/ecs-user/tractor-poker-runtime/src/tractor-poker/dep/ecs-only-user-de
   --env test --site-mode single --public-host 203.0.113.10 \
   --tls-mode selfsigned --source /home/ecs-user/tractor-poker-runtime/src/tractor-poker \
   --source-dir /home/ecs-user/source \
-  --node-tarball /home/ecs-user/source/node-v24.22.0-linux-x64.tar.xz
+  --node-tarball /home/ecs-user/source/node-v26.15.1-linux-x64.tar.xz
 
 # 仅按已有运行时配置验收（不初始化、不发布、不重启）
 bash /home/ecs-user/tractor-poker-runtime/src/tractor-poker/dep/ecs-only-user-deploy.sh --check-only
@@ -1147,7 +1147,7 @@ sudo bash dep/tls-cert.sh deploy-hook --lineage split-example.com
 ### 14.8 版本验收与脚本测试现状
 
 - 脚本语法：`bash -n dep/*.sh dep/lib/*.sh test/deploy/*.sh`。
-- 部署自动化测试已入库：`npm run test:deploy`（`bash test/deploy/run.sh`）执行 `test/deploy/nginx-render.test.sh`、`local-source.test.sh`、`local-dryrun.test.sh`、`tls-cert.test.sh`，输出 `deploy: passed=<N> failed=0`，并由 CI `core` job 在 Node 20/24 上运行：
+- 部署自动化测试已入库：`npm run test:deploy`（`bash test/deploy/run.sh`）执行 `test/deploy/nginx-render.test.sh`、`local-source.test.sh`、`local-dryrun.test.sh`、`tls-cert.test.sh`，输出 `deploy: passed=<N> failed=0`，并由 CI `core` job 在 Node 20/24/26 上运行：
   - 模板渲染 smoke：`tp_render_nginx` 覆盖 single/split、system/user、默认/自定义端口与证书目录、HTTP/HTTPS 跳转、欢迎页/`/play/poker` 路由、`/api/` 与游戏反代、敏感路径 404、日志去查询串、legacy HTTP/2 语法、残留占位/缺模板失败。
   - `local-user-source.sh` 离线 fixture 矩阵：本地 git + `file://` 覆盖 test/initial、test/latest-stable、production/initial、production/latest-stable、Node `SHASUMS256` 校验失败、缺少 `v1.1.0` tag、缺基线包、参数校验、app tar 排除项、旧基线保留、manifest 字段与 SHA-256，以及 GitHub 镜像候选生成（官方优先、多镜像顺序、空字符串关闭、非 GitHub URL 不追加）。
   - `local-user-deploy.sh --dry-run` 正反例矩阵：基于 `local-user-source.sh` 生成的含 manifest 临时源码，覆盖 test/production、system/user、single/split、selfsigned/letsencrypt/manual、自定义端口/路径/服务名/root 方法，以及缺 manifest、缺包、坏哈希、非法清单字段、清单环境与 `--env` 不一致、参数/权限/端口/路径等拒绝用例。

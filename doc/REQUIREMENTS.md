@@ -248,7 +248,7 @@
 | NFR-02 | 可靠性 | WebSocket 双心跳、断线指数退避重连、8 秒宽限与机器人接管、同名回座、房间闲置回收、每局落盘、坏记录文件跳过。刷新页面会通过 `sessionStorage` 自动重连并先用 `ss-cache:last` 快照渲染。 | `server` 心跳/泄漏/落盘测试；`online` 断线与接管测试；手工刷新验证。 |
 | NFR-03 | 安全与隐私 | 服务端权威且按视角脱敏；静态路径规范化并阻止目录穿越；JSON body ≤ 64KB；WS 单消息 ≤ 1MB 且校验握手/掩码/帧；入口页 `no-store`、其余 `no-cache + ETag`；生产通过 Nginx 在门户默认 404、在 single 根/游戏前缀与 split 游戏 server 屏蔽 `data/test/doc/e2e/.git/.gitnexus/.claude/.opencode/dep`、源码 `server.js`、说明文档与开发配置（`package.json`/`opencode.json`/`playwright.config.js` 等）；部署同步排除开发/测试/文档资产；HTTPS 下使用 `wss://`；Nginx 日志不记录查询串以避免 WS token 入日志。 | `server` 路径穿越/脱敏测试；`test/deploy` 模板渲染断言；部署验收检查 Nginx 屏蔽与日志格式。 |
 | NFR-04 | 可用性与无障碍 | 中文界面、按钮标题提示；带关闭按钮的弹窗可通过 ×/按钮关闭（当前未注册全局 Esc 关闭弹窗，仅全屏模式拦截 Esc 防止误退，见 [`ARCHITECTURE.md` §7.3](./ARCHITECTURE.md#73-已知限制与后续方向)）；欢迎页支持键盘（←/→/Home/End）、`aria` 标签、指示点选中态、非当前 slide 链接不可聚焦、`prefers-reduced-motion` 降动效；字号三档与全屏便于阅读。 | `dom` 布局/交互契约；欢迎页 jsdom 与键盘测试；人工检查。 |
-| NFR-05 | 兼容性 | 浏览器支持 HTML5、CSS Grid、ES5+ 与现代 WebSocket；服务端建议 Node.js 20 LTS 或更高（开发实测 Node 24）；不使用 ES Modules，页面可直接双击或任意静态服务器打开。 | 环境检查；主流桌面/手机浏览器抽查；README 环境要求。 |
+| NFR-05 | 兼容性 | 浏览器支持 HTML5、CSS Grid、ES5+ 与现代 WebSocket；服务端建议 Node.js 20 LTS 或更高（开发实测 Node 26）；不使用 ES Modules，页面可直接双击或任意静态服务器打开。 | 环境检查；主流桌面/手机浏览器抽查；README 环境要求。 |
 | NFR-06 | 可维护性 | 领域逻辑（engine/bots/naming）为纯 UMD 模块，浏览器与 Node 共用；不破坏性重命名全局名 `ShuangSheng*`；`server.js` 零 npm 依赖；测试可独立运行。文档按需求/概设/详设/测试/运维组织。 | 代码结构审查；全部测试通过；文档与源码一致。 |
 | NFR-07 | 可部署性 | 静态前端与服务端同仓；`node server.js` 可直接启动；环境变量集中配置；`SS_DATA` 建议位于 Web 根目录外；提供 systemd 与 Nginx 模板；生产不暴露 8080。 | 部署演练；`curl` 探活；Nginx/WSS 验证。 |
 | NFR-08 | 可运维性 | 日志输出到 stdout/stderr 由 journald 收集；`/api/rooms` 可作应用层探活；记录文件可备份/恢复；明确重启影响（内存房间丢失、磁盘记录保留）。 | 运维方案检查表与故障演练。 |

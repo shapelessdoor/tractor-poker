@@ -84,11 +84,11 @@ NGINX_REPO="${REPOS_DIR}/nginx"
 init_repo "$NGINX_REPO"
 mkdir -p "${NGINX_REPO}/conf"
 printf '#!/bin/sh\n' > "${NGINX_REPO}/configure"
-printf 'nginx 1.31.11\n' > "${NGINX_REPO}/MARKER"
-printf 'types {}\n' > "${NGINX_REPO}/conf/mime.types"
-git_commit_tag "$NGINX_REPO" "nginx mainline baseline" "release-1.31.11"
 printf 'nginx 1.30.9\n' > "${NGINX_REPO}/MARKER"
-git_commit_tag "$NGINX_REPO" "nginx stable latest" "release-1.30.9"
+printf 'types {}\n' > "${NGINX_REPO}/conf/mime.types"
+git_commit_tag "$NGINX_REPO" "nginx stable baseline" "release-1.30.9"
+printf 'nginx 1.30.10\n' > "${NGINX_REPO}/MARKER"
+git_commit_tag "$NGINX_REPO" "nginx stable latest" "release-1.30.10"
 
 OPENSSL_REPO="${REPOS_DIR}/openssl"
 init_repo "$OPENSSL_REPO"
@@ -127,17 +127,17 @@ make_node_dist() {
     printf '%s\n' "$content" > "${dir}/${file}"
     printf '%s  %s\n' "$(sha_of "${dir}/${file}")" "$file" > "${dir}/SHASUMS256.txt"
 }
-make_node_dist "24.22.0" "node fixture 24.22.0"
 make_node_dist "26.15.1" "node fixture 26.15.1"
+make_node_dist "28.1.0" "node fixture 28.1.0"
 cat > "${FIXTURES}/index.json" <<'EOF'
-[{"version":"v27.0.0","lts":false},{"version":"v26.15.1","lts":"Krypton"},{"version":"v24.22.0","lts":"Jod"}]
+[{"version":"v28.1.0","lts":"Latest"},{"version":"v27.0.0","lts":false},{"version":"v26.15.1","lts":"Krypton"}]
 EOF
 cat > "${FIXTURES}/nginx-download.html" <<'EOF'
 <html><body>
 <h2>Mainline version</h2>
 <a href="/download/nginx-1.31.11.tar.gz">nginx-1.31.11</a>
 <h2>Stable version</h2>
-<a href="/download/nginx-1.30.9.tar.gz">nginx-1.30.9</a>
+<a href="/download/nginx-1.30.10.tar.gz">nginx-1.30.10</a>
 </body></html>
 EOF
 
@@ -186,11 +186,11 @@ make_baseline_source() {
     local dir="$1" f
     mkdir -p "$dir"
     for f in \
-        nginx-1.31.11.tar.gz \
+        nginx-1.30.9.tar.gz \
         openssl-4.1.1.tar.gz \
         pcre2-10.50.tar.gz \
         zlib-1.4.tar.gz \
-        node-v24.22.0-linux-x64.tar.xz; do
+        node-v26.15.1-linux-x64.tar.xz; do
         printf 'baseline %s\n' "$f" > "${dir}/${f}"
     done
 }
@@ -198,9 +198,9 @@ make_baseline_source() {
 # 1) test + initial：仅更新 app tar 与 manifest，读取本地基线工具链
 TEST_INIT="${TMP_DIR_TEST}/test-initial"
 make_baseline_source "$TEST_INIT"
-sha256sum "${TEST_INIT}/nginx-1.31.11.tar.gz" "${TEST_INIT}/openssl-4.1.1.tar.gz" \
+sha256sum "${TEST_INIT}/nginx-1.30.9.tar.gz" "${TEST_INIT}/openssl-4.1.1.tar.gz" \
     "${TEST_INIT}/pcre2-10.50.tar.gz" "${TEST_INIT}/zlib-1.4.tar.gz" \
-    "${TEST_INIT}/node-v24.22.0-linux-x64.tar.xz" > "${TMP_DIR_TEST}/test-init-before.sha"
+    "${TEST_INIT}/node-v26.15.1-linux-x64.tar.xz" > "${TMP_DIR_TEST}/test-init-before.sha"
 run_source_capture --env test --version initial --source-dir "$TEST_INIT"
 dt_assert_eq "test+initial 成功" "$RUN_RC" "0"
 if sha256sum -c "${TMP_DIR_TEST}/test-init-before.sha" >/dev/null 2>&1; then
@@ -214,8 +214,8 @@ dt_assert_eq "test+initial manifest env" "$(manifest_val "$TEST_INIT_MANIFEST" S
 dt_assert_eq "test+initial manifest policy" "$(manifest_val "$TEST_INIT_MANIFEST" SOURCE_VERSION_POLICY)" "initial"
 dt_assert_eq "test+initial manifest app origin" "$(manifest_val "$TEST_INIT_MANIFEST" SOURCE_APP_ORIGIN)" "local"
 dt_assert_eq "test+initial manifest app ref" "$(manifest_val "$TEST_INIT_MANIFEST" SOURCE_APP_REF)" "WORKTREE"
-dt_assert_eq "test+initial nginx 基线" "$(manifest_val "$TEST_INIT_MANIFEST" NGINX_VERSION)" "1.31.11"
-dt_assert_eq "test+initial node 基线" "$(manifest_val "$TEST_INIT_MANIFEST" NODE_VERSION)" "24.22.0"
+dt_assert_eq "test+initial nginx 基线" "$(manifest_val "$TEST_INIT_MANIFEST" NGINX_VERSION)" "1.30.9"
+dt_assert_eq "test+initial node 基线" "$(manifest_val "$TEST_INIT_MANIFEST" NODE_VERSION)" "26.15.1"
 dt_assert_eq "test+initial app SHA-256" "$(manifest_val "$TEST_INIT_MANIFEST" APP_SHA256)" "$(sha_of "${TEST_INIT}/tractor-poker.tar.gz")"
 tar_has_exact "app tar 顶层目录与 server.js" "${TEST_INIT}/tractor-poker.tar.gz" "tractor-poker/server.js"
 tar_has_exact "app tar 包含 dep 源码脚本" "${TEST_INIT}/tractor-poker.tar.gz" "tractor-poker/dep/local-user-source.sh"
@@ -234,30 +234,30 @@ expect_source_fail "test+initial 缺少基线包" "缺少基线源码包" \
 # 2) test + latest-stable：联网解析最新工具链（本地 fixture），app 仍为本地工作区
 TEST_LATEST="${TMP_DIR_TEST}/test-latest"
 make_baseline_source "$TEST_LATEST"
-sha256sum "${TEST_LATEST}/nginx-1.31.11.tar.gz" "${TEST_LATEST}/openssl-4.1.1.tar.gz" \
+sha256sum "${TEST_LATEST}/nginx-1.30.9.tar.gz" "${TEST_LATEST}/openssl-4.1.1.tar.gz" \
     "${TEST_LATEST}/pcre2-10.50.tar.gz" "${TEST_LATEST}/zlib-1.4.tar.gz" \
-    "${TEST_LATEST}/node-v24.22.0-linux-x64.tar.xz" > "${TMP_DIR_TEST}/test-latest-before.sha"
+    "${TEST_LATEST}/node-v26.15.1-linux-x64.tar.xz" > "${TMP_DIR_TEST}/test-latest-before.sha"
 run_source_capture --env test --version latest-stable --source-dir "$TEST_LATEST"
 dt_assert_eq "test+latest-stable 成功" "$RUN_RC" "0"
 TEST_LATEST_MANIFEST="${TEST_LATEST}/source-manifest.env"
 dt_assert_eq "test+latest manifest policy" "$(manifest_val "$TEST_LATEST_MANIFEST" SOURCE_VERSION_POLICY)" "latest-stable"
 dt_assert_eq "test+latest app origin 仍为 local" "$(manifest_val "$TEST_LATEST_MANIFEST" SOURCE_APP_ORIGIN)" "local"
-dt_assert_eq "test+latest nginx stable 版本" "$(manifest_val "$TEST_LATEST_MANIFEST" NGINX_VERSION)" "1.30.9"
+dt_assert_eq "test+latest nginx stable 版本" "$(manifest_val "$TEST_LATEST_MANIFEST" NGINX_VERSION)" "1.30.10"
 dt_assert_eq "test+latest openssl 版本" "$(manifest_val "$TEST_LATEST_MANIFEST" OPENSSL_VERSION)" "4.1.2"
 dt_assert_eq "test+latest pcre2 版本" "$(manifest_val "$TEST_LATEST_MANIFEST" PCRE2_VERSION)" "10.51"
 dt_assert_eq "test+latest zlib 版本" "$(manifest_val "$TEST_LATEST_MANIFEST" ZLIB_VERSION)" "1.5"
-dt_assert_eq "test+latest node LTS 版本" "$(manifest_val "$TEST_LATEST_MANIFEST" NODE_VERSION)" "26.15.1"
+dt_assert_eq "test+latest node LTS 版本" "$(manifest_val "$TEST_LATEST_MANIFEST" NODE_VERSION)" "28.1.0"
 if sha256sum -c "${TMP_DIR_TEST}/test-latest-before.sha" >/dev/null 2>&1; then
     dt_pass "test+latest-stable 保留旧基线包内容"
 else
     dt_fail "test+latest-stable 不应覆盖旧基线包"
 fi
-tar_file_equals "test+latest nginx 源码" "${TEST_LATEST}/nginx-1.30.9.tar.gz" "nginx-1.30.9/MARKER" "nginx 1.30.9"
+tar_file_equals "test+latest nginx 源码" "${TEST_LATEST}/nginx-1.30.10.tar.gz" "nginx-1.30.10/MARKER" "nginx 1.30.10"
 tar_file_equals "test+latest openssl 源码" "${TEST_LATEST}/openssl-4.1.2.tar.gz" "openssl-4.1.2/MARKER" "openssl 4.1.2"
 tar_file_equals "test+latest pcre2 源码含 sljit" "${TEST_LATEST}/pcre2-10.51.tar.gz" "pcre2-10.51/deps/sljit/sljitLir.c" "sljit latest"
 tar_file_equals "test+latest zlib 源码" "${TEST_LATEST}/zlib-1.5.tar.gz" "zlib-1.5/MARKER" "zlib 1.5"
-dt_assert_eq "test+latest node 包内容" "$(cat "${TEST_LATEST}/node-v26.15.1-linux-x64.tar.xz")" "node fixture 26.15.1"
-dt_assert_eq "test+latest node SHA-256" "$(manifest_val "$TEST_LATEST_MANIFEST" NODE_SHA256)" "$(sha_of "${TEST_LATEST}/node-v26.15.1-linux-x64.tar.xz")"
+dt_assert_eq "test+latest node 包内容" "$(cat "${TEST_LATEST}/node-v28.1.0-linux-x64.tar.xz")" "node fixture 28.1.0"
+dt_assert_eq "test+latest node SHA-256" "$(manifest_val "$TEST_LATEST_MANIFEST" NODE_SHA256)" "$(sha_of "${TEST_LATEST}/node-v28.1.0-linux-x64.tar.xz")"
 
 # 2.1) test + latest-stable：source 目录被清空/删除时仍可自动创建并完成准备
 TEST_LATEST_CLEAN="${TMP_DIR_TEST}/test-latest-clean"
@@ -269,7 +269,7 @@ dt_assert_file_nonempty "test+latest-clean 生成 app tar" "${TEST_LATEST_CLEAN}
 # 2b) Node checksum 不匹配必须失败
 BAD_DIST="${FIXTURES}/bad-dist"
 cp -a "$DIST_DIR" "$BAD_DIST"
-printf 'corrupted\n' >> "${BAD_DIST}/v26.15.1/node-v26.15.1-linux-x64.tar.xz"
+printf 'corrupted\n' >> "${BAD_DIST}/v28.1.0/node-v28.1.0-linux-x64.tar.xz"
 NODE_DIST_URL_OVERRIDE="file://${BAD_DIST}" expect_source_fail "Node SHASUMS256 校验失败" "SHA-256 校验失败" \
     --env test --version latest-stable --source-dir "$TEST_LATEST" --out-dir "${TMP_DIR_TEST}/bad-node-out"
 
@@ -287,12 +287,12 @@ dt_assert_eq "prod+initial app ref" "$(manifest_val "$PROD_INIT_MANIFEST" SOURCE
     || dt_fail "prod+initial 应记录 40 位 git commit"
 tar_file_equals "prod+initial app 取自 v1.1.0" "${PROD_INIT}/tractor-poker.tar.gz" "tractor-poker/MARKER" "app v1.1.0"
 tar_lacks_regex "prod+initial app tar 无 .git" "${PROD_INIT}/tractor-poker.tar.gz" '(^|/)\.git(/|$)'
-tar_file_equals "prod+initial nginx 基线" "${PROD_INIT}/nginx-1.31.11.tar.gz" "nginx-1.31.11/MARKER" "nginx 1.31.11"
+tar_file_equals "prod+initial nginx 基线" "${PROD_INIT}/nginx-1.30.9.tar.gz" "nginx-1.30.9/MARKER" "nginx 1.30.9"
 tar_file_equals "prod+initial openssl 基线" "${PROD_INIT}/openssl-4.1.1.tar.gz" "openssl-4.1.1/MARKER" "openssl 4.1.1"
 tar_file_equals "prod+initial pcre2 基线" "${PROD_INIT}/pcre2-10.50.tar.gz" "pcre2-10.50/MARKER" "pcre2 10.50"
 tar_file_equals "prod+initial zlib 基线" "${PROD_INIT}/zlib-1.4.tar.gz" "zlib-1.4/MARKER" "zlib 1.4"
-dt_assert_eq "prod+initial node 版本" "$(manifest_val "$PROD_INIT_MANIFEST" NODE_VERSION)" "24.22.0"
-dt_assert_eq "prod+initial nginx SHA" "$(manifest_val "$PROD_INIT_MANIFEST" NGINX_SHA256)" "$(sha_of "${PROD_INIT}/nginx-1.31.11.tar.gz")"
+dt_assert_eq "prod+initial node 版本" "$(manifest_val "$PROD_INIT_MANIFEST" NODE_VERSION)" "26.15.1"
+dt_assert_eq "prod+initial nginx SHA" "$(manifest_val "$PROD_INIT_MANIFEST" NGINX_SHA256)" "$(sha_of "${PROD_INIT}/nginx-1.30.9.tar.gz")"
 dt_assert_eq "prod+initial app SHA" "$(manifest_val "$PROD_INIT_MANIFEST" APP_SHA256)" "$(sha_of "${PROD_INIT}/tractor-poker.tar.gz")"
 
 # 3b) production+initial 缺少初始 tag 必须失败
@@ -311,14 +311,14 @@ dt_assert_eq "production+latest-stable 成功" "$RUN_RC" "0"
 PROD_LATEST_MANIFEST="${PROD_LATEST}/source-manifest.env"
 dt_assert_eq "prod+latest policy" "$(manifest_val "$PROD_LATEST_MANIFEST" SOURCE_VERSION_POLICY)" "latest-stable"
 dt_assert_eq "prod+latest app 最新稳定 tag" "$(manifest_val "$PROD_LATEST_MANIFEST" SOURCE_APP_REF)" "v1.2.0"
-dt_assert_eq "prod+latest nginx 版本" "$(manifest_val "$PROD_LATEST_MANIFEST" NGINX_VERSION)" "1.30.9"
+dt_assert_eq "prod+latest nginx 版本" "$(manifest_val "$PROD_LATEST_MANIFEST" NGINX_VERSION)" "1.30.10"
 dt_assert_eq "prod+latest openssl 版本" "$(manifest_val "$PROD_LATEST_MANIFEST" OPENSSL_VERSION)" "4.1.2"
 dt_assert_eq "prod+latest pcre2 版本" "$(manifest_val "$PROD_LATEST_MANIFEST" PCRE2_VERSION)" "10.51"
 dt_assert_eq "prod+latest zlib 版本" "$(manifest_val "$PROD_LATEST_MANIFEST" ZLIB_VERSION)" "1.5"
-dt_assert_eq "prod+latest node 版本" "$(manifest_val "$PROD_LATEST_MANIFEST" NODE_VERSION)" "26.15.1"
+dt_assert_eq "prod+latest node 版本" "$(manifest_val "$PROD_LATEST_MANIFEST" NODE_VERSION)" "28.1.0"
 tar_file_equals "prod+latest app 取自 v1.2.0" "${PROD_LATEST}/tractor-poker.tar.gz" "tractor-poker/MARKER" "app v1.2.0"
-tar_file_equals "prod+latest nginx 源码" "${PROD_LATEST}/nginx-1.30.9.tar.gz" "nginx-1.30.9/MARKER" "nginx 1.30.9"
-dt_assert_eq "prod+latest node 包 SHA" "$(manifest_val "$PROD_LATEST_MANIFEST" NODE_SHA256)" "$(sha_of "${PROD_LATEST}/node-v26.15.1-linux-x64.tar.xz")"
+tar_file_equals "prod+latest nginx 源码" "${PROD_LATEST}/nginx-1.30.10.tar.gz" "nginx-1.30.10/MARKER" "nginx 1.30.10"
+dt_assert_eq "prod+latest node 包 SHA" "$(manifest_val "$PROD_LATEST_MANIFEST" NODE_SHA256)" "$(sha_of "${PROD_LATEST}/node-v28.1.0-linux-x64.tar.xz")"
 
 # 5) 参数/环境校验
 expect_source_fail "非法 --env" "--env 仅支持 production 或 test" --env staging --version initial --out-dir "${TMP_DIR_TEST}/bad-env"
