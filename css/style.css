@@ -54,6 +54,24 @@
    * 顶栏高度并不固定（1024px 以上 58px；820px 折行到 102px；768px 到 149px；≤760px 收成 55px），
    * 所以这个值必须由 JS 量出来覆写（见 app.js 的 syncTopbarH），这里的 58px 只是 JS 不可用时的兜底。 */
   --topbar-h: 58px;
+  /* ---- 统一设计令牌：一套组件系统 × 五种布局形态 × L0–L3 降级 ----
+     间距、触控下限、安全区与壳层尺寸全部集中在这里；各布局只改令牌 /
+     排布，不再复制五套组件样式。安全区在桌面/非刘海屏退化为 0。 */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --touch-min: 44px;
+  --touch-min-sm: 40px;
+  --chip-h: 28px;
+  --shell-bar-h: 56px;
+  --shell-status-h: 40px;
+  --drawer-bg: var(--surface);
+  --overlay-bg: rgba(15, 23, 42, 0.48);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
   font-synthesis: none;
 }
 
@@ -1741,6 +1759,93 @@ body.fs-xl .rs-body .sc-list .card .rank { font-size: 22px; }
 body.fs-xl .rs-body .sc-list .card .suit { font-size: 26px; }
 body.fs-large .rs-body .sc-list .card.joker .rank,
 body.fs-xl .rs-body .sc-list .card.joker .rank { font-size: 15px; }
+
+/* ============================================================
+ * 统一布局形态（data-layout）× 降级分级（data-tier）
+ *   body 属性由 js/app.js 的 computeLayout()/layoutInfo() 写入：
+ *     data-layout = pc | pad-landscape | pad-portrait | phone-landscape | phone-portrait
+ *     data-device = pc | pad | phone；data-orient = portrait | landscape
+ *     data-tier   = L0（完整）| L1（紧凑）| L2（手机标准）| L3（极限）
+ *   这里只放五类布局共用的基础壳 / 状态带 / 辅助行 / 操作簇 / 评估层规则；
+ *   各形态的具体排布在后续段落按属性选择器覆盖，不再复制五套组件。
+ * ============================================================ */
+/* ---- 基础壳：安全区（刘海 / 圆角）与触控基础 ---- */
+body[data-layout] {
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
+}
+body[data-device="phone"] .topbar { padding-top: calc(6px + var(--safe-top)); }
+body[data-device="pad"] .topbar { padding-top: calc(10px + var(--safe-top)); }
+body[data-device="phone"] .btn,
+body[data-device="pad"] .btn,
+body[data-device="phone"] .chip,
+body[data-device="pad"] .chip { touch-action: manipulation; }
+
+/* ---- 顶部状态带：手机档强制单行（缩减文案由 layoutStatusbar 写入），
+       超出时横向可滑，但不折行 → 状态带高度稳定，牌桌不被顶走 ---- */
+body[data-device="phone"] .statusbar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding-left: max(8px, var(--safe-left));
+  padding-right: max(8px, var(--safe-right));
+}
+body[data-device="phone"] .statusbar::-webkit-scrollbar { display: none; }
+body[data-tier="L3"] .statusbar { padding-top: 3px; padding-bottom: 3px; gap: 4px; }
+body[data-tier="L3"] .chip { padding: 3px 7px; font-size: 11px; }
+
+/* ---- 手牌带 / 辅助行（提示条）：贴安全区；手机横屏压成单行，
+       分组提示允许省略号，不把重置分组 / 托管顶出屏幕 ---- */
+body[data-device="phone"] .hand-dock,
+body[data-device="pad"] .hand-dock {
+  padding-left: max(8px, var(--safe-left));
+  padding-right: max(8px, var(--safe-right));
+  padding-bottom: calc(8px + var(--safe-bottom));
+}
+body[data-tier="L3"] .hand-dock { padding-top: 4px; gap: 3px; }
+body[data-layout="phone-landscape"] .hand-toolbar {
+  flex-wrap: nowrap;
+  gap: var(--sp-2);
+  min-height: var(--touch-min-sm);
+}
+body[data-layout="phone-landscape"] .hand-tools {
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+}
+body[data-layout="phone-landscape"] .grp-hint {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body[data-layout="phone-landscape"] .my-info {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ---- 操作簇（推荐 / 清空 / 出牌及上下文按钮）：触摸设备保证触控下限；
+       L3 极短屏收紧但不低于 40px，牌面字号由各牌框规则保底 ---- */
+body[data-device="phone"] .actionbar .btn,
+body[data-device="pad"] .actionbar .btn { min-height: var(--touch-min); }
+body[data-tier="L3"] .actionbar .btn {
+  min-height: var(--touch-min-sm);
+  padding: 4px 10px;
+  font-size: 13px;
+}
+body[data-tier="L3"] .actionbar { min-height: 36px; padding: 4px 6px; gap: 6px; }
+
+/* ---- 评估层基础：手机横竖屏只走缩减版（pevNarrow 统一判 phone）；
+       测量期间仍由 body.pev-measure 关过渡；L3 的隐藏由 pev-l3 接管 ---- */
+body[data-device="phone"] .play-eval { max-width: 100%; }
+body[data-tier="L3"] .pev-bar { gap: 3px; }
 
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }

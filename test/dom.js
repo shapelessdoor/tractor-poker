@@ -270,12 +270,13 @@ ok(/@media \(max-width: 760px\) and \(orientation: portrait\)[\s\S]*?\.side-pane
 ok(/@media \(max-width: 1000px\) \{\s*\.side-panel, \.side-left, \.side-right \{ display: none; \}/.test(css),
   '低宽档（≤1000px，不分横竖屏）左右两栏整块隐藏；1024 起恢复三栏');
 ok(/function layoutMobilePortrait\(\)/.test(appSrc0) &&
-   /var on = w > 0 && w <= 760 && h >= w;/.test(appSrc0) &&
+   /var L = layoutInfo\(\);/.test(appSrc0) &&
+   /var on = L\.phone && L\.portrait && w > 0 && h > 0;/.test(appSrc0) &&
    /board\.style\.height = ''; board\.style\.minHeight = '';/.test(appSrc0) &&
    /PORTRAIT_MIN_TABLE = 260;/.test(appSrc0) &&
    /PORTRAIT_MIN_TABLE_TINY = 240;/.test(appSrc0) &&
    /var floor = w <= 360 \? PORTRAIT_MIN_TABLE_TINY : PORTRAIT_MIN_TABLE;/.test(appSrc0),
-  'layoutMobilePortrait：竖屏牌桌保底 260（≤360 极小屏再让到 240），横屏清行内高度回原布局');
+  'layoutMobilePortrait：按统一布局判定仅手机竖屏套一屏壳（牌桌保底 260，≤360 让到 240），其余形态清行内高度');
 ok(/var dockH = Math\.max\(0, dockContent\);/.test(appSrc0) &&
    /var boardH = Math\.max\(padV \+ floor, avail - dockH\);/.test(appSrc0) &&
    /function dockBudget\(\)/.test(appSrc0) &&
@@ -319,13 +320,41 @@ ok(/function layoutPevBar\(\)/.test(appSrc0) && /function pevFits\(\)/.test(appS
    /if \(pevFits\(\) \|\| lv >= 3\) break;/.test(appSrc0) &&
    /setPevLevel\(lv\);\s*layoutMobilePortrait\(\);/.test(appSrc0),
   'layoutPevBar：逐级「定级 → 按新高度定手牌区 → 量」，量不过就往下降一级');
-/* 移动端只许缩减版：pevNarrow() 与 CSS `@media (max-width: 760px)` 同一条线，
-   layoutPevBar 在窄屏的量测起点、以及「评估没在显示」时的落点都是第 2 级。 */
+/* 移动端只许缩减版：pevNarrow() 统一走 layoutInfo()（短边 ≤500 的手机，横屏也含），
+   layoutPevBar 在手机上的量测起点、以及「评估没在显示」时的落点都是第 2 级。 */
 ok(/function pevNarrow\(\)/.test(appSrc0) &&
-   /return w > 0 && w <= 760;/.test(appSrc0) &&
+   /var L = layoutInfo\(\);[\s\S]{0,40}?return L\.phone;/.test(appSrc0) &&
    /setPevLevel\(narrow \? 2 : 0\)/.test(appSrc0) &&
    /for \(var lv = narrow \? 2 : 0; lv <= 3; lv\+\+\)/.test(appSrc0),
-  '移动端（≤760px）只许缩减版：量测起点与「评估未显示」都直接停在第 2 级');
+  '手机（横竖屏统一按短边判定）只许缩减版：量测起点与「评估未显示」都直接停在第 2 级');
+
+/* 统一布局模式 / 降级分级 + 设计令牌 + 组件语义标记（第一步基础壳） */
+ok(/function computeLayout\(w, h, opts\)/.test(appSrc0) &&
+   /function detectLayout\(\)/.test(appSrc0) &&
+   /function refreshLayoutMode\(\)/.test(appSrc0) &&
+   /function layoutInfo\(\)/.test(appSrc0) &&
+   /data-layout/.test(appSrc0) && /data-tier/.test(appSrc0) &&
+   /LAYOUT_TIER_CLASSES = \['tier-l0', 'tier-l1', 'tier-l2', 'tier-l3'\]/.test(appSrc0),
+  '统一布局模式：computeLayout 纯函数 + detect/refresh/layoutInfo，写 data-layout / data-tier 与 tier-l0..l3 类');
+ok(/if \(shortSide <= 500\) \{[\s\S]{0,120}?device = 'phone';/.test(appSrc0) &&
+   /device = 'pad';[\s\S]{0,120}?mode = 'pad-' \+ orient;/.test(appSrc0) &&
+   /tier = 2;[\s\S]{0,200}?orient === 'landscape' && h < 340/.test(appSrc0) &&
+   /tier = \(w <= 1199 \|\| h < 700\) \? 1 : 0;/.test(appSrc0),
+  '布局判定：短边 ≤500 为手机（含 932px 宽横屏）；粗指针为 PAD；手机 L2 起、横屏可视高 <340 进 L3；PC ≤1199 宽或 <700 高进 L1');
+ok(/--sp-1: 4px;[\s\S]{0,400}?--touch-min: 44px;[\s\S]{0,200}?--safe-top: env\(safe-area-inset-top, 0px\);/.test(css) &&
+   /body\[data-device="phone"\] \.statusbar \{[\s\S]{0,200}?flex-wrap: nowrap;/.test(css) &&
+   /body\[data-layout="phone-landscape"\] \.hand-toolbar \{[\s\S]{0,120}?flex-wrap: nowrap;/.test(css) &&
+   /body\[data-tier="L3"\] \.actionbar \.btn \{[\s\S]{0,120}?min-height: var\(--touch-min-sm\);/.test(css),
+  '设计令牌（间距 / 触控下限 / 安全区）+ 状态带单行 + 横屏辅助行 + 操作簇触控下限已入样式');
+{
+  const idxHtml3 = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  ok(/data-component="status-band"/.test(idxHtml3) &&
+     /data-component="aux-row"/.test(idxHtml3) &&
+     /data-component="eval-layer"/.test(idxHtml3) &&
+     /data-component="action-cluster"/.test(idxHtml3) &&
+     /data-component="hand-band"/.test(idxHtml3),
+    'index.html 为统一组件加上 data-component 语义标记（状态带 / 辅助行 / 评估层 / 操作簇 / 手牌带），既有 id 全部保留');
+}
 /* 量测必须在「过渡动画关掉」的状态下做：.btn 挂着 transition:all .15s，
    setPevLevel 之后立刻量会量到字号/内边距渐变的中间值（L2 按钮 240 vs 稳态 144）
    → 判据忽宽忽窄，390×844 的等级会随机在 L2 / L3 之间跳。 */
@@ -1449,6 +1478,75 @@ function groupSnapshot(doc) {
     Sv.layoutPevBar();
     ok(Sv.G.pevLevel === 0,
       '改回宽屏后回到第 0 级完整版，实际 pevLevel=' + Sv.G.pevLevel);
+
+    /* ---- 统一布局模式 × 降级分级：五类形态 + L0–L3（纯函数 + body 属性） ---- */
+    section('统一布局模式与 L0–L3 分级');
+    ok(typeof Sv.computeLayout === 'function' && typeof Sv.refreshLayoutMode === 'function' &&
+      typeof Sv.layoutInfo === 'function' && typeof Sv.detectLayout === 'function',
+      '暴露 computeLayout / detectLayout / refreshLayoutMode / layoutInfo 调试钩子');
+    {
+      const pcBig = Sv.computeLayout(1440, 900, { touch: false });
+      const pcSmallW = Sv.computeLayout(1024, 768, { touch: false });
+      const pcSmallH = Sv.computeLayout(1440, 650, { touch: false });
+      ok(pcBig.mode === 'pc' && pcBig.tier === 0 && pcBig.tierName === 'L0',
+        'PC 大屏 1440×900 → pc / L0 完整');
+      ok(pcSmallW.mode === 'pc' && pcSmallW.tier === 1 &&
+         pcSmallH.mode === 'pc' && pcSmallH.tier === 1,
+        'PC 紧凑档：1024×768（宽 ≤1199）与 1440×650（高 <700）→ L1');
+      const padBig = Sv.computeLayout(1280, 800, { touch: true });
+      const padPortrait = Sv.computeLayout(768, 1024, { touch: true });
+      const padSmall = Sv.computeLayout(600, 800, { touch: true });
+      ok(padBig.mode === 'pad-landscape' && padBig.tier === 0 &&
+         padPortrait.mode === 'pad-portrait' && padPortrait.tier === 0,
+        '粗指针大 PAD：1280×800 → pad-landscape/L0，768×1024 → pad-portrait/L0');
+      ok(padSmall.mode === 'pad-portrait' && padSmall.tier === 1,
+        '小 PAD 600×800 → pad-portrait/L1 紧凑');
+      const phP = Sv.computeLayout(390, 844, { touch: true });
+      const phL = Sv.computeLayout(844, 390, { touch: true });
+      const phWideL = Sv.computeLayout(932, 430, { touch: true });
+      ok(phP.mode === 'phone-portrait' && phP.tier === 2 && phP.tierName === 'L2' &&
+         phL.mode === 'phone-landscape' && phL.tier === 2,
+        '手机横竖屏按短边 ≤500 识别：390×844 → phone-portrait/L2，844×390 → phone-landscape/L2');
+      ok(phWideL.mode === 'phone-landscape' && phWideL.device === 'phone',
+        '932px 宽横屏手机（旧 w≤760 会漏判）→ phone-landscape，短边 430 ≤500');
+      const phShort = Sv.computeLayout(844, 320, { touch: true });
+      const phXl = Sv.computeLayout(390, 844, { touch: true, fontSize: 'xl' });
+      const phTwo = Sv.computeLayout(350, 760, { touch: true, partnerHuman: true });
+      ok(phShort.tier === 3 && phXl.tier === 3 && phTwo.tier === 3,
+        'L3 极限档：横屏可视高 <340 / 特大字号 / 窄屏双人同屏');
+    }
+    {
+      const bd = win.document.body;
+      win.innerWidth = 390; win.innerHeight = 844;
+      Sv.refreshLayoutMode();
+      ok(bd.getAttribute('data-layout') === 'phone-portrait' && bd.getAttribute('data-tier') === 'L2' &&
+         bd.classList.contains('layout-phone-portrait') && bd.classList.contains('tier-l2'),
+        'body 写入 data-layout=phone-portrait / data-tier=L2 与对应 class');
+      win.innerWidth = 844; win.innerHeight = 320;
+      Sv.refreshLayoutMode();
+      ok(bd.getAttribute('data-layout') === 'phone-landscape' && bd.getAttribute('data-tier') === 'L3' &&
+         bd.classList.contains('tier-l3') && Sv.G.layout.landscape && Sv.G.layout.phone,
+        '844×320 → body data-layout=phone-landscape / data-tier=L3');
+      Sv.layoutPevBar();
+      ok(Sv.G.pevLevel === 2, '手机横屏宽 844 >760 仍走缩减版：pevNarrow() 统一按 phone 判定，pevLevel=' + Sv.G.pevLevel);
+      /* 状态带强制单行缩减：模拟 statusbar 有宽度（jsdom 默认 clientWidth=0 会直接 return） */
+      win.innerWidth = 390; win.innerHeight = 844;
+      Sv.refreshLayoutMode();
+      const sbEl = $('statusbar');
+      Object.defineProperty(sbEl, 'clientWidth', { configurable: true, value: 360 });
+      Sv.setStatusCompact(false);
+      Sv.layoutStatusbar();
+      ok(Sv.G.sbCompact === true && /^局\d+$/.test((($('chipRound') || {}).textContent || '')),
+        '手机 L2 状态带强制切换为单行缩减文案（第 N 局 → 局N）');
+      delete sbEl.clientWidth;
+      win.innerWidth = oldIW; win.innerHeight = oldIH;
+      Sv.refreshLayoutMode();
+      Sv.setStatusCompact(false);
+      Sv.layoutPevBar();
+      ok(Sv.G.sbCompact === false && bd.getAttribute('data-layout') === 'pc' &&
+         bd.getAttribute('data-tier') === Sv.computeLayout(oldIW, oldIH, { touch: false }).tierName,
+        '改回原视口后恢复 pc 与非强制缩减的状态带（tier 按当前尺寸重算）');
+    }
   }
 
   // 每次点击后 DOM 会重绘，必须按 id / data-card-id 重新取元素

@@ -703,7 +703,7 @@
   - `@media (max-width:760px)` 手机档：牌面/手牌缩小、顶栏控制收进“☰ 菜单”、牌桌改三行网格与触控规则；另有 `min-height:500px` 单屏壳与 `orientation:portrait` 子查询；
   - `@media (min-width:761px) and (max-width:1023px)` 顶栏按钮仅图标；
   - `@media (max-width:420px)`、`(max-width:360px)` 进一步缩小；`@media (prefers-reduced-motion: reduce)` 降动效。
-- **JS 布局函数**：`layoutHands/layoutHand/layoutSpecHand(s)`（手牌/看客明牌自适应叠放）、`layoutTrickStacks`、`layoutRpStacks`、`layoutStatusbar`/`statusbarWraps`（完整/缩减药丸自动切换，`G.sbCompact`）、`layoutMobilePortrait`、`dockBudget`、`setPevLevel`/`layoutPevBar`/`pevFits`/`rowWraps`（出牌评估三级缩减，手牌区不内滚）、`applyStackLevel`/`stackExpose`、`applyFontTier`、`syncTopbarH`。完整断点、函数算法与约束见 6.6。
+- **JS 布局函数**：`computeLayout/detectLayout/refreshLayoutMode/layoutInfo`（五类布局形态 + L0–L3 分级，写 `body[data-layout/data-device/data-orient/data-tier]`）、`layoutHands/layoutHand/layoutSpecHand(s)`（手牌/看客明牌自适应叠放）、`layoutTrickStacks`、`layoutRpStacks`、`layoutStatusbar`/`statusbarWraps`（完整/缩减药丸自动切换，`G.sbCompact`；L2/L3 强制缩减）、`layoutMobilePortrait`（仅手机竖屏）、`dockBudget`、`setPevLevel`/`layoutPevBar`/`pevFits`/`rowWraps`（出牌评估三级缩减，手牌区不内滚）、`applyStackLevel`/`stackExpose`、`applyFontTier`、`syncTopbarH`。完整断点、函数算法与约束见 6.6。
 - **全屏**：`fsSupported/fsOn/toggleFullscreen/onFullscreenChange/renderFullscreenBtn`；进入全屏时绑定键盘/触摸处理（`fsBindTouch`、`fsLockKeys`、`fsUnlockKeys`、`fsReenter`），拦截 Esc/误触退出并将非按钮退出拉回全屏；仅顶栏“退出全屏”按钮可退出并恢复。
 - **拖拽分组**：桌面鼠标拖拽与触屏长按 400ms 拖动（`wireHandDrag`、`wireTouchGroupDrag`）；`moveGroup`/`markGroup`/`clearDragMarks`/`resetGroupOrder`；玩家 2 使用独立 `groupOrder2`。
 - **弹窗**：`openModal/closeModal/closeAllModals`；带 `[data-close]` 的弹窗由统一事件点 × 关闭，定主/扣底/结算等流程弹窗由按钮或服务端快照推进；全屏模式单独拦截 Esc（`onFsKeydown`）防止误退全屏；顶栏固定在弹窗之上；联网/大厅弹窗与其他弹窗互斥管理。弹窗 DOM 与关闭规则见 6.5.4。
@@ -857,7 +857,8 @@
 #### 6.6.1 DOM 区域树与关键元素
 
 ```text
-body（状态类：fs-large / fs-xl / online-mode / spec-mode / pev-l1..l3 / pev-measure；行内 --stack-*）
+body（布局属性：data-layout / data-device / data-orient / data-tier + class layout-* / tier-l0..l3；
+      状态类：fs-large / fs-xl / online-mode / spec-mode / pev-l1..l3 / pev-measure；行内 --stack-*）
 ├─ #healthGameNotice.health-notice[role="alertdialog"]（首屏静态健康忠告遮罩；独立 css/health-notice.css + js/health-notice.js）
 ├─ header.topbar
 │  ├─ .brand（主题品牌 + 双升扑克标题；≤360px 隐藏 .title）
@@ -922,6 +923,11 @@ body（状态类：fs-large / fs-xl / online-mode / spec-mode / pev-l1..l3 / pev
 | `--table-w` | `calc(100vw - 左栏 - 右栏 - 2×gap - 2×pad)` | 牌桌可用宽度推导（仅桌面三栏基准） |
 | `--topbar-h` | CSS 兜底 58px；JS 实测覆写 | 弹窗遮罩起点，保证顶栏不被遮挡 |
 | `STACK_EXPOSE`（JS） | `{strong:0.30, medium:0.50, weak:0.80, none:1}` | 与 CSS 变量同源，供布局计算与设置回显 |
+| `--sp-1..4` | `4 / 8 / 12 / 16px` | 统一间距令牌（状态带 / 辅助行 / 抽屉等共用） |
+| `--touch-min` / `--touch-min-sm` | `44px` / `40px` | 触控目标下限（普通 / L3 极短屏） |
+| `--chip-h` / `--shell-bar-h` / `--shell-status-h` | `28px` / `56px` / `40px` | 状态药丸与壳层基准高度 |
+| `--drawer-bg` / `--overlay-bg` | `var(--surface)` / `rgba(15,23,42,.48)` | 抽屉底色与遮罩色（后续抽屉 / 覆盖层共用） |
+| `--safe-top/right/bottom/left` | `env(safe-area-inset-*, 0px)` | 刘海 / 圆角安全区，写入顶栏、状态带、手牌带内边距 |
 
 #### 6.6.3 断点矩阵与媒体查询
 
@@ -941,20 +947,35 @@ body（状态类：fs-large / fs-xl / online-mode / spec-mode / pev-l1..l3 / pev
 | `@media (max-width:360px)` | 隐藏 `.brand .title`、`.my-info`、`#btnSortHand/#btnSortHand2`；前几轮药丸缩为图标/短文案 | 320–360px 仍可玩 |
 | `@media (prefers-reduced-motion: reduce)` | 动画/过渡时长降到近 0 | 降低动效敏感不适 |
 
-> 媒体查询之外，`layoutStatusbar()`、`layoutPevBar()`、`layoutHands()` 与 `layoutMobilePortrait()` 在 `resize` / `orientationchange` / 字号变化后运行，负责“同一断点下按实际内容宽高自适应降级”。
+> 媒体查询之外，`layoutStatusbar()`、`layoutPevBar()`、`layoutHands()` 与 `layoutMobilePortrait()` 在 `resize` / `orientationchange` / `visualViewport resize` / 字号变化后运行，负责“同一断点下按实际内容宽高自适应降级”。
+
+**统一布局判定（`computeLayout(w,h,{touch,fontSize,partnerHuman})`，第一步起生效）**：
+
+| `data-layout` | 判定条件（优先顺序） | 默认 `data-tier` |
+| --- | --- | --- |
+| `phone-portrait` / `phone-landscape` | `min(w,h) ≤ 500`，按 `h < w` 分横竖屏 | L2；横屏 `h < 340`、字号 `xl`、短边 ≤360 且双人同屏 → L3 |
+| `pad-portrait` / `pad-landscape` | `min(w,h) > 500` 且粗指针 / 触屏 | 短边 ≥700 且长边 ≥1000 → L0，否则 L1 |
+| `pc` | `min(w,h) > 500` 且细指针（jsdom 默认） | `w ≤ 1199` 或 `h < 700` → L1，否则 L0 |
+
+- 结果写入 `body[data-layout]`、`data-device`、`data-orient`、`data-tier` 与 `layout-*` / `tier-l0..l3` class；`G.layout` 保存快照。
+- `pevNarrow()` 统一返回 `layoutInfo().phone`（手机横竖屏都走缩减版，不再依赖 `width ≤ 760`）。
+- `layoutMobilePortrait()` 只在 `phone && portrait` 时启用一屏壳，手机横屏不再被旧宽度阈值漏判或误套竖屏高度。
+- `layoutStatusbar()` 对 `tier ≥ 2` 强制 `G.sbCompact = true`（单行缩减文案），其余档位按实测折行切换。
+- 基础壳样式按属性选择器统一处理：手机状态带不折行、横屏辅助行单行省略、触摸操作簇 `min-height` 不低于 `--touch-min`（L3 为 `--touch-min-sm`）。
 
 #### 6.6.4 布局函数与算法
 
 | 函数 | 触发时机 | 核心规则与约束 |
 | --- | --- | --- |
 | `syncTopbarH()` | 初始化、`ResizeObserver` 监听 `.topbar`；无 ResizeObserver 时退化 `resize` | 测量 `getBoundingClientRect().height` 四舍五入后写 `--topbar-h`；量到 0 保留 CSS 兜底 58px |
-| `applyFontTier(t)` | 初始化加载设置、点击字号按钮 | 校验 `std/large/xl`，切换 `body.fs-large/fs-xl`，更新按钮文案，调用 `layoutHands()` 与 `layoutStatusbar()` |
-| `layoutStatusbar()` / `statusbarWraps()` / `applyStatusChips()` | 每次渲染/字号/视口变化 | 先尝试完整药丸；通过 `statusbarWraps()` 检测是否溢出或折行，不满足则置 `G.sbCompact=true` 使用缩减文案；药丸顺序固定，不丢信息 |
+| `computeLayout(w,h,opts)` / `detectLayout()` / `refreshLayoutMode()` / `layoutInfo()` | 初始化、`resize` / `orientationchange` / `visualViewport resize`、`applyFontTier`、布局函数读取 | 按短边与指针类型算五类形态，按尺寸 / 字号 / 双人设置算 L0–L3；写 `body` 属性与 class，`G.layout` 存快照；视口或上下文变化时 `layoutInfo()` 就地刷新 |
+| `applyFontTier(t)` | 初始化加载设置、点击字号按钮 | 校验 `std/large/xl`，切换 `body.fs-large/fs-xl`，更新按钮文案，`refreshLayoutMode()` 刷新 L3 判定，调用 `layoutHands()` 与 `layoutStatusbar()` |
+| `layoutStatusbar()` / `statusbarWraps()` / `applyStatusChips()` | 每次渲染/字号/视口变化 | L2/L3 强制 `G.sbCompact=true`；其余先尝试完整药丸，通过 `statusbarWraps()` 检测是否溢出或折行，不满足则用缩减文案；药丸顺序固定，不丢信息 |
 | `layoutHands()` → `layoutHand()` / `layoutSpecHand(s)` | 渲染、视口/字号/菜单展开变化 | 按行宽、牌数、手牌宽度计算叠放步长，避免横向滚动；未指定分组时按 `groupOrder`；看客四家明牌独立布局 |
 | `layoutTrickStacks()` / `layoutRpStacks()` | 桌面出牌刷新、前几轮/回顾弹窗打开 | 先按区域叠放比例排布；可用宽度不足时压小步长并写行内 `--trick-step-x` / `--rp-step-x`，不横向滚动 |
-| `layoutMobilePortrait()` | `render()` 后、`layoutStatusbar()` 后；仅 `innerWidth<=760 && 竖屏` | 计算顶栏/状态条后剩余高度与手牌区内容高度，先保证牌桌最小高度 `PORTRAIT_MIN_TABLE=260px`（极矮屏 240px），再把剩余空间分配给牌桌；总高超出视口则依赖整页滚动 |
-| `dockBudget()` | `layoutPevBar()` / `layoutMobilePortrait()` | 给出当前模式下 `handDock` 可用高度预算：竖屏按视口实测，桌面仅在 >1200px 且高度 >700px 的单屏壳中限制，其余情况不设上限 |
-| `pevFits()` / `rowWraps()` / `setPevLevel()` / `layoutPevBar()` | 出牌评估/操作栏内容变化、窗口变化、每次 render | 从当前等级量测：不横向滚动、不折行、手牌区不纵滚；不满足则降级到下一级；`setPevLevel()` 前加 `body.pev-measure` 关闭过渡避免测量抖动，测完移除；≤760px 只从 L2 起测 |
+| `layoutMobilePortrait()` | `render()` 后、`layoutStatusbar()` 后；仅 `layoutInfo().phone && portrait` | 计算顶栏/状态条后剩余高度与手牌区内容高度，先保证牌桌最小高度 `PORTRAIT_MIN_TABLE=260px`（≤360 宽 240px），再把剩余空间分配给牌桌；总高超出视口则依赖整页滚动 |
+| `dockBudget()` | `layoutPevBar()` / `layoutMobilePortrait()` | 给出当前模式下 `handDock` 可用高度预算：手机竖屏按视口实测，PC 完整档仅在 >1200px 且高度 >700px 的单屏壳中限制，其余情况不设上限 |
+| `pevFits()` / `rowWraps()` / `setPevLevel()` / `layoutPevBar()` | 出牌评估/操作栏内容变化、窗口变化、每次 render | 从当前等级量测：不横向滚动、不折行、手牌区不纵滚；不满足则降级到下一级；`setPevLevel()` 前加 `body.pev-measure` 关闭过渡避免测量抖动，测完移除；手机（`pevNarrow()` = `layoutInfo().phone`，横竖屏统一）只从 L2 起测 |
 | `applyStackLevel()` / `stackExpose(area)` | 加载设置、设置变更 | 读取 `G.stack` 合法档位，写 `body.style.setProperty('--stack-'+area, ratio)`；返回比例供 JS 叠放计算 |
 | `openModal(id)` / `closeModal(id)` | 弹窗入口/关闭按钮 | 增删 `.hidden`；打开后按需重新布局（如 `openReplay` 后 `layoutRpStacks()`） |
 
@@ -971,6 +992,7 @@ body（状态类：fs-large / fs-xl / online-mode / spec-mode / pev-l1..l3 / pev
 
 | 状态/类名 | 写入者 | 效果 |
 | --- | --- | --- |
+| `body[data-layout/data-device/data-orient/data-tier]` + class `layout-*` / `tier-l0..l3` | `refreshLayoutMode` / `layoutInfo` | 五类布局形态与 L0–L3 降级；CSS 以属性选择器接管基础壳 / 状态带 / 辅助行 / 操作簇 / 评估层 |
 | `body.fs-large` / `body.fs-xl` | `applyFontTier` | 全站字号档；手牌与状态条重新量测 |
 | `body.online-mode` | `enterOnline` / `leaveOnline` | 在线模式专属样式（如隐藏单机提示、大厅/看客布局） |
 | `body.spec-mode` | 看客状态切换 | 展示看客明牌面板 `#specPanel`，隐藏普通手牌操作区 |

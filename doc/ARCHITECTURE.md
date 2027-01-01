@@ -425,7 +425,7 @@ lobby ──开始──▶ declare ──定主完成──▶ kitty ──扣�
 - 所有 DOM 渲染与事件绑定：牌桌、手牌、状态条、顶栏、设置、规则、统计、定主、扣底、回顾、记牌、前几轮出牌、在线弹窗与落座大厅；
 - 单机阶段机与双人同屏流程；
 - 在线模式适配：将 `net.js` 的快照门面接入同一套渲染逻辑；
-- 响应式测量与布局契约（`layoutStatusbar`、`layoutPevBar`、`layoutHands`、`layoutSpecHands`、`layoutMobilePortrait` 等）。
+- 响应式测量与布局契约（统一布局判定 `computeLayout` / `detectLayout` / `layoutInfo` / `refreshLayoutMode`、`layoutStatusbar`、`layoutPevBar`、`layoutHands`、`layoutSpecHands`、`layoutMobilePortrait` 等）。
 
 主要弹窗 ID：`modalRules`、`modalScore`、`modalLiveScore`、`modalSettings`、`modalDeclare`、`modalKitty`、`modalResult`、`modalGameOver`、`modalCounter`、`modalRecent`、`modalReplay`、`modalOnline`、`modalLobby`。
 
@@ -450,9 +450,28 @@ lobby ──开始──▶ declare ──定主完成──▶ kitty ──扣�
   1. 第 1 级：隐藏提示性标题/文案，两块并排且等高；
   2. 第 2 级：出法文案缩短、按钮收紧，列表保持单行不折；
   3. 第 3 级：整块隐藏出牌评估，保留“推荐 / 清空 / 出牌”操作栏；推荐按钮可多次点击轮换候选。
-- 移动端（`≤760px`）从第 2 级起量，永不显示完整版；出法列表全端 `nowrap`，量测期间禁用过渡动画避免等级抖动。
+- 手机（统一按短边判定，横竖屏都算，见 5.4）从第 2 级起量，永不显示完整版；出法列表全端 `nowrap`，量测期间禁用过渡动画避免等级抖动。
+- 状态条在手机标准 / 极限档（L2 / L3）强制使用单行缩减文案；其余档位按实测折行自动切换。
 
-### 5.4 移动端与布局契约
+### 5.4 统一布局模式与降级分级
+
+UI 采用“一套组件系统、五种布局形态、四级降级”的统一方案，不再按单一宽度阈值分别判断：
+
+- **五类形态**（`body[data-layout]`）：`pc`、`pad-landscape`、`pad-portrait`、`phone-landscape`、`phone-portrait`。
+  - 短边 ≤ 500px 判为手机（横屏宽 844 / 932px 也仍是手机，修正旧 `width ≤ 760` 漏判）；
+  - 短边 > 500px 时按指针类型区分：粗指针 / 触屏为 PAD，鼠标 / 触控板细指针为 PC；
+  - 同时写 `data-device`（`pc|pad|phone`）、`data-orient`（`portrait|landscape`）与 `layout-*` class。
+- **四级降级**（`body[data-tier]` 与 `tier-l0..l3` class）：
+  - L0 完整：大屏 PC / 大 PAD（短边 ≥700 且长边 ≥1000）；
+  - L1 紧凑：小笔记本 / 小 PAD（PC 宽 ≤1199 或高 <700）；
+  - L2 手机标准：手机横竖屏；单行状态带、评估只走缩减版；
+  - L3 极限：手机横屏可视高 <340px、特大字号或窄屏（短边 ≤360）双人同屏。
+- **共用组件**：顶部状态带（`status-band`）、牌桌、手牌带（`hand-band`）、辅助行 / 提示条（`aux-row`）、操作簇（`action-cluster`）、评估层（`eval-layer`）与抽屉 / 弹窗；`index.html` 以 `data-component` 标记语义，既有 DOM id 与渲染逻辑全部保留。
+- **设计令牌**：`css/style.css` 的 `:root` 统一提供间距（`--sp-1..4`）、触控下限（`--touch-min: 44px` / `--touch-min-sm: 40px`）、安全区（`--safe-top/right/bottom/left`，基于 `env(safe-area-inset-*)`）、壳层尺寸与抽屉 / 遮罩色；各布局只覆盖排布，不复制组件样式。
+- **基础壳适配**：手机安全区写入顶栏 / 状态带 / 手牌带内边距；手机状态带单行不折（可横向滚动，隐藏滚动条）；手机横屏辅助行单行且分组提示省略；触摸设备操作按钮保底触控高度；`visualViewport` 尺寸变化也触发重排。
+- **调试钩子**：`window.ShuangShengApp` 暴露 `computeLayout(w,h,opts)`（纯函数）、`detectLayout`、`refreshLayoutMode`、`layoutInfo`、`pevNarrow`，便于测试与多端排查。
+
+### 5.4.1 媒体查询与测量契约
 
 - 同一份页面通过媒体查询与 JS 测量适配：
   - `≤1200px` 宽或 `≤700px` 高：三栏改为上下堆叠；

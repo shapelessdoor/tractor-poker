@@ -162,7 +162,7 @@ npm run test:all        # core + jsdom + e2e
 | T-AUTO | `test/auto.js` | 策略与托管 | 无 | 六种策略出牌多样性/合法性、整局四家出完、分数守恒、候选评估 | `node test/auto.js` |
 | T-SERVER | `test/server.js` | 服务端/协议集成 | 无 | 房间大厅、动作校验、定主两阶段、快照脱敏、静态/缓存/gzip、WS/鉴权/心跳、记录持久化、命名 | `node test/server.js` |
 | T-HEALTH | `test/health-notice.js` | 健康忠告组件时序/输入 | 无 | 假 DOM/假时钟：首屏 2 秒、180ms 淡出、真实输入拦截、程序化事件放行、BFCache 重放、可见性暂停/恢复、无持久化访问 | `node test/health-notice.js` |
-| T-DOM | `test/dom.js` | DOM/CSS/交互契约 | `jsdom`（缺失打印 SKIP） | 页面结构、三栏/响应式契约、状态条、评估、前几轮、规则/结算/托管、双人同屏、思考流程、健康忠告静态契约、无 JS 错误 | `node test/dom.js` 或 `npm run test:dom`（包装拒绝 SKIP） |
+| T-DOM | `test/dom.js` | DOM/CSS/交互契约 | `jsdom`（缺失打印 SKIP） | 页面结构、统一布局模式（五类形态 + L0–L3 分级）、三栏/响应式契约、状态条、评估、前几轮、规则/结算/托管、双人同屏、思考流程、健康忠告静态契约、无 JS 错误 | `node test/dom.js` 或 `npm run test:dom`（包装拒绝 SKIP） |
 | T-ONLINE | `test/online.js` | 端到端在线 | `jsdom`（缺失打印 SKIP） | 真实服务 + 多页面：开桌/落座/转桌、看客、托管与接管、回顾落盘、离开回单机、反复进出、定主两阶段 | `node test/online.js` 或 `npm run test:online`（包装拒绝 SKIP） |
 | T-DEPLOY | `test/deploy/nginx-render.test.sh`、`local-source.test.sh`、`local-dryrun.test.sh`、`tls-cert.test.sh`、`run.sh` | 部署脚本/源码准备/模板/证书工具测试 | Bash、Git、OpenSSL（无 npm） | `local-user-source.sh` 离线 fixture 矩阵（环境×版本策略、manifest/SHA-256、tar 排除项）；模板渲染 smoke（single/split/端口/证书目录/路由/敏感路径/残留占位失败）；`local-user-deploy.sh --dry-run` 正反例矩阵（含清单缺失/坏哈希/环境不一致）；`tls-cert.sh` CLI/root 守卫/配置/登记/认证解析/证书配对与 SAN/部署前检查 | `npm run test:deploy` 或 `bash test/deploy/run.sh` |
 | T-E2E | `e2e/game.spec.js`、`playwright.config.js` | 真实浏览器端到端 | `@playwright/test` + Chromium | 健康忠告展示/拦截/刷新重放/无存储抑制；规则与设置弹窗、双人同屏与字号；在线开桌/房间列表加入/双页落座开局；手机菜单开合、弹窗、无横向溢出 | `npm run test:e2e` |
@@ -269,6 +269,7 @@ npm run test:all        # core + jsdom + e2e
 | 理牌分组/发牌牌风 | 六组排序、拖拽整组（含触屏 400ms）契约、默认/重置顺序、牌风选项与设置持久化。 | FR-02/08/14/15 |
 | 侧栏/回顾空态/大图标 | 左栏主牌大图标、得分与分牌明细；右栏回顾/欢迎图/人员卡；空态正确。 | FR-12/13 |
 | 三栏布局 | `.board` 三列网格；桌面 ≥1000px 不整块隐藏侧栏；窄屏/矮屏上下堆叠与媒体查询；牌桌 3×3 网格、四方名牌与中央出牌区。 | FR-14 |
+| 统一布局模式 / 降级分级 | `computeLayout` 纯函数覆盖 5 类形态（pc / pad 横竖屏 / phone 横竖屏）与 L0–L3（PC 紧凑、手机 L2、横屏 <340 / 特大字号 / 窄屏双人 L3）；932px 宽横屏识别为 phone；body 写 `data-layout/data-device/data-orient/data-tier` 与 `layout-*/tier-l*` class；手机状态带强制单行缩减；横屏宽 844 仍走 pev 缩减版；设计令牌与 `data-component` 语义标记齐全。 | FR-14 |
 | 玩家取名策略 | 浏览器端 `naming.js` 生成与校验与 Node 一致。 | FR-16 |
 | 庄/定主徽章 | 桌面/手牌/侧栏徽章展示与定主信息一致。 | FR-03/12 |
 | 推荐出牌/牌型标签 | 选牌牌型标签、推荐出牌轮换、评估候选显示。 | FR-09/12 |

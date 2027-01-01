@@ -97,6 +97,8 @@
 
     // ---- 状态条药丸：完整版 / 缩减版 ----
     sbCompact: false,         // true = 用缩减版文案（由 layoutStatusbar() 实测是否折行自动切换）
+    // ---- 统一布局模式 / 降级分级（见 layoutInfo / computeLayout）----
+    layout: null,             // { mode, device, orient, tier, tierName, ... } 由 refreshLayoutMode() 写入
     netStatus: null           // 最近一次在线连接状态 { text, err }（chipRoom 药丸用）
   };
 
@@ -1158,6 +1160,7 @@
   function init() {
     wireStatic();
     loadSettings();
+    refreshLayoutMode();  // 统一布局模式 / L0–L3 分级写入 body（data-layout / data-tier）
     wireOnline();
     startGame();
     resumeOnline();     // 刷新页面后回到原来的房间；?room=吉庆 深链则直接打开加入框
@@ -1273,6 +1276,7 @@
       document.body.classList.toggle('fs-xl', t === 'xl');
     }
     setBtnText($('btnFontSize'), FONT_LABEL[t]);
+    refreshLayoutMode();    // 特大字号等会触发 L3 极限档 → 先刷新 data-layout / data-tier
     layoutHands();          // 字号变了，手牌的行宽与列数要重算
     layoutStatusbar();      // 药丸字号也跟着字号档变 → 状态条是否要换缩减版要重算
   }
@@ -1877,7 +1881,11 @@
     // 视口一变（转屏 / 拖窗口 / 调字号）就重排手牌；rAF 去抖，连拖不会排几十遍
     if (window.addEventListener) {
       var layoutRaf = 0, layoutLater = 0;
-      var relayoutOnce = function () { layoutHands(); layoutStatusbar(); };
+      var relayoutOnce = function () {
+        refreshLayoutMode();   // 转屏 / 缩放先刷新五类布局与 L0–L3 分级
+        layoutHands();
+        layoutStatusbar();
+      };
       var relayoutAll = function () {
         if (layoutRaf) return;
         var raf = window.requestAnimationFrame || function (f) { return setTimeout(f, 16); };
@@ -1897,6 +1905,10 @@
       window.addEventListener('resize', relayoutSoon);
       // 横竖屏切换：除了 resize，有些浏览器还会单独发 orientationchange（可能早于尺寸更新）
       window.addEventListener('orientationchange', relayoutSoon);
+      // 移动端地址栏伸缩 / 软键盘：visualViewport 尺寸变化也触发重排
+      if (window.visualViewport && window.visualViewport.addEventListener) {
+        window.visualViewport.addEventListener('resize', relayoutSoon);
+      }
     }
   }
 
@@ -3334,6 +3346,157 @@
     return false;
   }
 
+  /* ==================================================================
+   * ⓪ 统一布局模式（五类）与降级分级（L0–L3）
+   *   一套组件系统、五种布局形态、四级降级 —— 布局由上到下统一判定：
+   *   · 设备：短边 ≤ 500 → phone；短边 > 500 时粗指针/触屏 → pad，细指针 → pc；
+   *   · 形态：phone-landscape / phone-portrait / pad-landscape / pad-portrait / pc；
+   *   · 分级：
+   *       L0 完整（大屏 PC / 大 PAD）
+   *       L1 紧凑（小笔记本 / 小 PAD：PC 宽度 ≤1199 或可视高 <700；小 PAD）
+   *       L2 手机标准（phone 横 / 竖屏；单行状态带、评估折叠、面板改抽屉）
+   *       L3 极限（手机横屏可视高 <340、特大字号、窄屏双人同屏）
+   *   结果写到 body：data-layout / data-device / data-orient / data-tier，
+   *   并同步 class `layout-<mode>` 与 `tier-l0..l3`，CSS 以属性/类选择器接管；
+   *   G.layout 留一份快照供布局函数与调试钩子读取。
+   * ================================================================== */
+  var LAYOUT_TIER_CLASSES = ['tier-l0', 'tier-l1', 'tier-l2', 'tier-l3'];
+  var LAYOUT_MODE_CLASSES = ['layout-pc', 'layout-pad-landscape', 'layout-pad-portrait',
+    'layout-phone-landscape', 'layout-phone-portrait'];
+
+  // 指针类型：粗指针（手指）用于把 PAD 与 PC 分开；jsdom 没有 matchMedia 时退回 maxTouchPoints。
+  function isCoarsePointer() {
+    try {
+      if (window.matchMedia) {
+        if (window.matchMedia('(pointer: coarse)').matches) return true;
+        if (window.matchMedia('(pointer: fine)').matches) return false;
+        if (window.matchMedia('(hover: none)').matches) return true;
+      }
+    } catch (e) { /* 不支持 matchMedia 的环境忽略 */ }
+    return !!((typeof navigator !== 'undefined' && navigator && navigator.maxTouchPoints) || 0);
+  }
+
+  // 可视视口：移动端地址栏伸缩时 visualViewport 比 innerHeight 更贴近真实可用高度
+  // （只取更小的那个方向，避免桌面缩放把布局误判成小屏）。
+  function viewportSize() {
+    var w = window.innerWidth || 0, h = window.innerHeight || 0;
+    var vv = window.visualViewport;
+    if (vv && vv.width > 0 && vv.height > 0) {
+      if (vv.width < w) w = Math.round(vv.width);
+      if (vv.height < h) h = Math.round(vv.height);
+    }
+    return { w: w, h: h };
+  }
+
+  /* 纯函数：给定视口与上下文算出布局形态与降级等级（测试可直接调用）。 */
+  function computeLayout(w, h, opts) {
+    opts = opts || {};
+    w = w > 0 ? w : 0;
+    h = h > 0 ? h : 0;
+    var shortSide = (w > 0 && h > 0) ? Math.min(w, h) : 0;
+    var longSide = (w > 0 && h > 0) ? Math.max(w, h) : 0;
+    var orient = (w > 0 && h > 0 && h < w) ? 'landscape' : 'portrait';
+    var touch = opts.touch != null ? !!opts.touch : isCoarsePointer();
+    var fontSize = opts.fontSize || G.fontSize || 'std';
+    var partnerHuman = opts.partnerHuman != null ? !!opts.partnerHuman : !!G.partnerHuman;
+    var device, mode;
+
+    if (!(w > 0) || !(h > 0)) {
+      device = 'pc'; mode = 'pc'; orient = 'landscape';
+    } else if (shortSide <= 500) {
+      device = 'phone';
+      mode = 'phone-' + orient;
+    } else if (touch) {
+      device = 'pad';
+      mode = 'pad-' + orient;
+    } else {
+      device = 'pc';
+      mode = 'pc';
+    }
+
+    var tier = 0;
+    if (device === 'phone') {
+      tier = 2;
+      if ((orient === 'landscape' && h < 340) ||
+          fontSize === 'xl' ||
+          (partnerHuman && shortSide <= 360)) tier = 3;
+    } else if (device === 'pad') {
+      // 大 PAD（短边 ≥700 且长边 ≥1000）完整档，小 PAD 紧凑档
+      tier = (shortSide >= 700 && longSide >= 1000) ? 0 : 1;
+    } else if (w > 0 && h > 0) {
+      // 小笔记本 / 中等窗口进入紧凑档；大屏桌面保留完整档
+      tier = (w <= 1199 || h < 700) ? 1 : 0;
+    }
+
+    return {
+      mode: mode,
+      device: device,
+      orient: orient,
+      tier: tier,
+      tierName: 'L' + tier,
+      shortSide: shortSide,
+      longSide: longSide,
+      w: w,
+      h: h,
+      touch: touch,
+      phone: device === 'phone',
+      pad: device === 'pad',
+      pc: device === 'pc',
+      portrait: orient === 'portrait',
+      landscape: orient === 'landscape',
+      compact: tier >= 1,
+      fontSize: fontSize,
+      partnerHuman: partnerHuman
+    };
+  }
+
+  function detectLayout() {
+    var vp = viewportSize();
+    return computeLayout(vp.w, vp.h, { touch: isCoarsePointer() });
+  }
+
+  function applyLayoutClasses(info) {
+    var b = document.body;
+    if (!b) return;
+    if (b.setAttribute) {
+      b.setAttribute('data-layout', info.mode);
+      b.setAttribute('data-device', info.device);
+      b.setAttribute('data-orient', info.orient);
+      b.setAttribute('data-tier', info.tierName);
+    }
+    if (b.classList) {
+      var i;
+      for (i = 0; i < LAYOUT_TIER_CLASSES.length; i++) b.classList.remove(LAYOUT_TIER_CLASSES[i]);
+      for (i = 0; i < LAYOUT_MODE_CLASSES.length; i++) b.classList.remove(LAYOUT_MODE_CLASSES[i]);
+      b.classList.add(LAYOUT_TIER_CLASSES[info.tier]);
+      b.classList.add('layout-' + info.mode);
+    }
+  }
+
+  // 强制重算并写回 body / G.layout（初始化、转屏、字号或双人设置变化时调用）。
+  function refreshLayoutMode() {
+    var info = detectLayout();
+    G.layout = info;
+    applyLayoutClasses(info);
+    return info;
+  }
+
+  // 读取当前布局快照；视口 / 字号 / 双人设置变了就就地刷新，保证布局函数永远看同一套判定。
+  function layoutInfo() {
+    var vp = viewportSize();
+    var cur = G.layout;
+    var fontSize = G.fontSize || 'std';
+    var partnerHuman = !!G.partnerHuman;
+    if (cur && cur.w === vp.w && cur.h === vp.h &&
+        cur.fontSize === fontSize && cur.partnerHuman === partnerHuman) {
+      return cur;
+    }
+    var info = computeLayout(vp.w, vp.h, { touch: isCoarsePointer() });
+    G.layout = info;
+    applyLayoutClasses(info);
+    return info;
+  }
+
   /* ---------------- ④ 手机竖屏：牌桌 + 手牌区 精确铺满一屏 ----------------
    * 竖屏（≤760 宽且高 ≥ 宽）时：左右两栏整块隐藏（CSS），这里按
    * 「可视高 − 顶栏 − 状态条」把剩余高度分给牌桌和手牌区（README「高度协同」）：
@@ -3348,8 +3511,12 @@
   var PORTRAIT_MIN_TABLE_TINY = 240;   // ≤360 极小屏再让 20px（配合工具栏压缩，见 style.css）
 
   function layoutMobilePortrait() {
-    var w = window.innerWidth || 0, h = window.innerHeight || 0;
-    var on = w > 0 && w <= 760 && h >= w;
+    var vp = viewportSize();
+    var w = vp.w, h = vp.h;
+    var L = layoutInfo();
+    // 统一按设备形态判定：仅手机竖屏套用「一屏壳」精确分配高度；
+    // 手机横屏（含 932px 宽横屏机）不再被旧宽度阈值漏判，由横屏布局接管。
+    var on = L.phone && L.portrait && w > 0 && h > 0;
     var board = document.querySelector ? document.querySelector('.board') : null;
     var dock = $('handDock');
     if (!on) {
@@ -3396,20 +3563,23 @@
      · 堆叠档③（窄 / 矮屏，整页滚动是该档设计）与量不到时（jsdom / 不可见）：
        不设限（Infinity）—— 与「量出来全是 0 就判放得下」同一条兜底。 */
   function dockBudget() {
-    var w = window.innerWidth || 0, h = window.innerHeight || 0;
+    var vp = viewportSize();
+    var w = vp.w, h = vp.h;
     if (!(w > 0) || !(h > 0)) return Infinity;
+    var L = layoutInfo();
     var tb = document.querySelector('.topbar'), sb = $('statusbar');
     var avail = h - (tb ? tb.getBoundingClientRect().height : 0)
                   - (sb ? sb.getBoundingClientRect().height : 0);
     if (!(avail > 0)) return Infinity;
-    if (w <= 760 && h >= w) {
+    if (L.phone && L.portrait) {
       var board = document.querySelector('.board');
       var cs = board && window.getComputedStyle ? window.getComputedStyle(board) : null;
       var padV = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 0;
       var floor = w <= 360 ? PORTRAIT_MIN_TABLE_TINY : PORTRAIT_MIN_TABLE;
       return Math.max(0, avail - padV - floor);
     }
-    if (w > 1200 && h > 700) return Math.max(0, avail - 300);   // .board min-height:300（含内边距）
+    // 桌面完整档的单屏壳（>1200 宽且 >700 高）：保留牌桌保底 300
+    if (L.pc && L.tier === 0 && w > 1200 && h > 700) return Math.max(0, avail - 300);
     return Infinity;
   }
 
@@ -3453,13 +3623,13 @@
     return false;
   }
 
-  // 移动端判定：和 CSS 的 `@media (max-width: 760px)` 用**同一条线**。
-  // 移动端上出牌评估 / 操作栏**只许缩减版**（第 2 级：缩内容 + 两块并成一行），
-  // 完整版（第 0 级）只在 PC（宽 > 760px）才有机会出现。
-  // 宽度量不到（0 / jsdom）时按 PC 处理 —— 与「量出来全是 0 就判放得下」同一条兜底。
+  // 移动端判定：统一走 layoutInfo()（短边 ≤500 的手机，横屏宽 844/932px 也算手机）。
+  // 手机上出牌评估 / 操作栏**只许缩减版**（第 2 级：缩内容 + 两块并成一行），
+  // 完整版（第 0 级）只在 PC / PAD 才有机会出现。
+  // 视口量不到（0 / jsdom 默认 1024×768）时按 PC 处理 —— 与「量出来全是 0 就判放得下」同一条兜底。
   function pevNarrow() {
-    var w = window.innerWidth || 0;
-    return w > 0 && w <= 760;
+    var L = layoutInfo();
+    return L.phone;
   }
 
   // 当前等级下，出牌评估 + 操作栏能不能「完整显示」：不横滚、不折行、不超一屏预算
@@ -3513,10 +3683,13 @@
   function layoutStatusbar() {
     var sb = $('statusbar');
     if (!sb || !(sb.clientWidth > 0)) return;
+    var L = layoutInfo();
+    // L2 / L3（手机标准 / 极限档）状态带强制单行缩减文案；其余档位按实测折行切换。
+    var forceCompact = L.tier >= 2;
     if (G.sbCompact) {
       G.sbCompact = false; applyStatusChips();
-      if (statusbarWraps(sb)) { G.sbCompact = true; applyStatusChips(); }
-    } else if (statusbarWraps(sb)) {
+      if (forceCompact || statusbarWraps(sb)) { G.sbCompact = true; applyStatusChips(); }
+    } else if (forceCompact || statusbarWraps(sb)) {
       G.sbCompact = true; applyStatusChips();
     }
     layoutMobilePortrait();   // 状态条高度可能变了 → 竖屏重新精确铺满一屏（横屏则清行内高度）
@@ -4504,10 +4677,16 @@
     layoutStatusbar: layoutStatusbar,
     layoutMobilePortrait: layoutMobilePortrait,
     dockBudget: dockBudget,
+    // 统一布局模式 / L0–L3 分级（测试 / 调试用）
+    computeLayout: computeLayout,
+    detectLayout: detectLayout,
+    refreshLayoutMode: refreshLayoutMode,
+    layoutInfo: layoutInfo,
     // 出牌评估 / 操作栏三级缩减：强制定级 + 实测量（测试 / 调试用；正常由 layoutPevBar 自动定）
     setPevLevel: setPevLevel,
     layoutPevBar: layoutPevBar,
-    pevFits: pevFits
+    pevFits: pevFits,
+    pevNarrow: pevNarrow
   };
 
   // ------------------------------------------------------------------

@@ -93,8 +93,8 @@
     </div>
   </header>
 
-  <!-- 状态条 -->
-  <div class="statusbar" id="statusbar">
+  <!-- 状态条（统一组件：顶部状态带 status-band；顺序固定不可重排） -->
+  <div class="statusbar" id="statusbar" data-component="status-band" role="region" aria-label="对局状态">
     <span class="chip" id="chipRound">第 1 局</span>
     <span class="chip" id="chipTrump">主牌：--</span>
     <span class="chip" id="chipLevel">级牌：2</span>
@@ -121,7 +121,7 @@
   </div>
 
   <!-- 主体：左（状态）· 中（牌桌）· 右（本房人员） -->
-  <main class="board">
+  <main class="board" data-component="board">
     <!-- ============ 左栏：状态类（当前定主 / 本局得分）============ -->
     <aside class="side-panel side-left" id="sidePanel">
       <!-- 当前定主（大图标展示块） -->
@@ -201,9 +201,9 @@
   </main>
 
   <!-- 手牌区 -->
-  <section class="hand-dock" id="handDock">
+  <section class="hand-dock" id="handDock" data-component="hand-band">
     <!-- 玩家1（座位0）的工具栏：成对提示 · 重置分组 · 托管 -->
-    <div class="hand-toolbar" id="handToolbar1">
+    <div class="hand-toolbar" id="handToolbar1" data-component="aux-row">
       <div class="my-info" id="myInfo"></div>
       <div class="hand-tools">
         <span class="grp-hint" id="grpHint" title="理牌分组提示：琥珀色=成对，紫色=拖拉机；用鼠标拖动手牌即可调换组的先后"></span>
@@ -224,7 +224,7 @@
     <!-- 玩家2（座位2）的工具栏 —— **双人同屏时才有**，与玩家1 完全独立：
          托管开关（G.auto.on2）与分组顺序（G.groupOrder2）都按人各存一份，
          重置 / 拖动换序只改自己那手牌。id 全部带 2 后缀，避免与玩家1 撞车。 -->
-    <div class="hand-toolbar" id="handToolbar2" hidden>
+    <div class="hand-toolbar" id="handToolbar2" data-component="aux-row" hidden>
       <div class="my-info" id="myInfo2"></div>
       <div class="hand-tools">
         <span class="grp-hint" id="grpHint2" title="玩家2 的理牌分组提示：琥珀色=成对，紫色=拖拉机；用鼠标拖动手牌即可调换组的先后"></span>
@@ -250,17 +250,17 @@
          「🃏 看底牌」按钮（.spec-actions）与它点开的 #modalSpecKitty 底牌弹窗
          已按需求**隐藏下线**，不再从看客面板单独入口展示底牌；
          记牌器里的底牌标注仍走 seesKitty()，那条链路一行未动。 -->
-    <div class="spec-panel" id="specPanel" hidden>
+    <div class="spec-panel" id="specPanel" data-component="spec-panel" hidden>
       <div id="specHands"></div>
     </div>
 
     <!-- .pev-bar = 出牌评估 + 操作栏的**外层容器**：
          缩减到第 1 级时这两块会并成**一行**（js 的 layoutPevBar() 按实测定级，
          见 style.css「出牌评估 / 操作栏 三级缩减」那段）。 -->
-    <div class="pev-bar" id="pevBar">
-      <div class="play-eval" id="playEval" hidden></div>
+    <div class="pev-bar" id="pevBar" data-component="pev-bar">
+      <div class="play-eval" id="playEval" data-component="eval-layer" hidden></div>
 
-      <div class="actionbar" id="actionbar"></div>
+      <div class="actionbar" id="actionbar" data-component="action-cluster"></div>
     </div>
   </section>
 
