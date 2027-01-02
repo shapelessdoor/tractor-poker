@@ -96,7 +96,7 @@
   <!-- 状态条（统一组件：顶部状态带 status-band；顺序固定不可重排） -->
   <div class="statusbar" id="statusbar" data-component="status-band" role="region" aria-label="对局状态">
     <span class="chip" id="chipRound">第 1 局</span>
-    <span class="chip" id="chipTrump">主牌：--</span>
+    <button class="chip chip-btn chip-info" id="chipTrump" title="本局信息：当前定主 / 得分明细 / 房间与人员">主牌：--</button>
     <span class="chip" id="chipLevel">级牌：2</span>
     <span class="chip" id="chipDefending">坐庄：--</span>
     <span class="chip" id="chipPhase">准备中</span>
@@ -202,6 +202,12 @@
 
   <!-- 手牌区 -->
   <section class="hand-dock" id="handDock" data-component="hand-band">
+    <!-- 触摸端双人同屏：P1 / P2 标签切换当前单手牌（PC 端保留上下两行同时显示） -->
+    <div class="hand-tabs" id="handTabs" role="tablist" aria-label="切换当前玩家手牌" hidden>
+      <button class="hand-tab active" id="handTab0" role="tab" data-hand-tab="0" aria-selected="true">P1 玩家1</button>
+      <button class="hand-tab" id="handTab2" role="tab" data-hand-tab="2" aria-selected="false">P2 玩家2</button>
+    </div>
+
     <!-- 玩家1（座位0）的工具栏：成对提示 · 重置分组 · 托管 -->
     <div class="hand-toolbar" id="handToolbar1" data-component="aux-row">
       <div class="my-info" id="myInfo"></div>
@@ -250,6 +256,11 @@
          「🃏 看底牌」按钮（.spec-actions）与它点开的 #modalSpecKitty 底牌弹窗
          已按需求**隐藏下线**，不再从看客面板单独入口展示底牌；
          记牌器里的底牌标注仍走 seesKitty()，那条链路一行未动。 -->
+    <!-- 看客：四家明牌入口条；面板默认展开，可点「收起明牌」让出牌桌空间 -->
+    <div class="spec-bar" id="specBar" hidden>
+      <span class="spec-bar-title">👁 看客视角 · 四家明牌</span>
+      <button class="btn btn-ghost btn-xs" id="btnSpecToggle" aria-expanded="true">收起明牌</button>
+    </div>
     <div class="spec-panel" id="specPanel" data-component="spec-panel" hidden>
       <div id="specHands"></div>
     </div>
@@ -258,11 +269,25 @@
          缩减到第 1 级时这两块会并成**一行**（js 的 layoutPevBar() 按实测定级，
          见 style.css「出牌评估 / 操作栏 三级缩减」那段）。 -->
     <div class="pev-bar" id="pevBar" data-component="pev-bar">
+      <!-- 手机横屏：出牌评估折叠成「推荐▾」覆盖层，点此展开 / 收起 -->
+      <button class="btn btn-ghost btn-xs eval-toggle" id="btnEvalToggle" type="button"
+              hidden aria-expanded="false" aria-controls="playEval" title="展开 / 收起出牌评估">推荐▾</button>
       <div class="play-eval" id="playEval" data-component="eval-layer" hidden></div>
 
       <div class="actionbar" id="actionbar" data-component="action-cluster"></div>
     </div>
   </section>
+
+  <!-- 统一「本局信息」抽屉（手机 / PAD 侧栏隐藏时由顶部主牌 / 得分 / 记牌入口打开；
+       PC 左栏仍常驻。手机横屏从右侧滑出、手机竖屏从底部上推，内容可滚动） -->
+  <div class="drawer-backdrop hidden" id="infoDrawerBackdrop"></div>
+  <aside class="info-drawer hidden" id="infoDrawer" role="dialog" aria-modal="true" aria-labelledby="infoDrawerTitle">
+    <div class="drawer-head">
+      <h2 id="infoDrawerTitle">本局信息</h2>
+      <button class="close" id="btnInfoDrawerClose" aria-label="关闭本局信息">×</button>
+    </div>
+    <div class="drawer-body" id="infoDrawerBody"></div>
+  </aside>
 
   <!-- 模态：规则 -->
   <div class="modal hidden" id="modalRules">

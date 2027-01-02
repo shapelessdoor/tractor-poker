@@ -99,7 +99,13 @@
     sbCompact: false,         // true = 用缩减版文案（由 layoutStatusbar() 实测是否折行自动切换）
     // ---- 统一布局模式 / 降级分级（见 layoutInfo / computeLayout）----
     layout: null,             // { mode, device, orient, tier, tierName, ... } 由 refreshLayoutMode() 写入
-    netStatus: null           // 最近一次在线连接状态 { text, err }（chipRoom 药丸用）
+    netStatus: null,          // 最近一次在线连接状态 { text, err }（chipRoom 药丸用）
+    // ---- 第 2 步：手机布局 / 抽屉 / 触摸双人 / 看客 / 评估覆盖层 ----
+    handTab: 0,               // 触摸端双人同屏当前显示的手牌：0（P1）或 2（P2）
+    tabPending: null,         // 上一次自动切标签对应的待出牌座位（避免同一回合反复抢标签）
+    infoOpen: false,          // 统一「本局信息」抽屉是否打开
+    specOpen: true,           // 看客「四家明牌」面板展开状态
+    evalOpen: false           // 手机横屏「推荐▾」出牌评估覆盖层是否展开
   };
 
   function freshStats() {
@@ -1315,6 +1321,7 @@
 
   function unstackHand(handEl, cards) {
     handEl.classList.remove('hand-stack');
+    handEl.classList.remove('hand-two-row');
     handEl.style.gridTemplateColumns = '';
     for (var i = 0; i < cards.length; i++) cards[i].style.zIndex = '';
   }
@@ -1361,6 +1368,35 @@
     if (!(cw > 0)) { unstackHand(handEl, cards); return; }
 
     if (n <= 1) { unstackHand(handEl, cards); return; }   // 只有一张牌 → 不用叠
+
+    /* 手机竖屏：牌多时自动折成两行（P1 L2 可读性）。
+       单行按档位露出放不下（step 会被压得很窄）且张数 > 6 → 按 ceil(n/2) 列折两行，
+       每行仍按档位步长叠放；两行总高交给单屏壳 layoutMobilePortrait 重新分配。
+       桌面 / 横屏 / 看客不受影响，继续走下面的一行算法。 */
+    var curL = layoutInfo();
+    if (curL.phone && curL.portrait && n > 6) {
+      var desired2 = Math.floor(cw * stackExpose('hand'));
+      var fitOne = Math.floor((avail - cw) / (n - 1));
+      if (fitOne < desired2) {
+        var cols2 = Math.ceil(n / 2);
+        if (cols2 > 1) {
+          var fitTwo = Math.floor((avail - cw) / (cols2 - 1));
+          var step2 = Math.min(desired2, fitTwo);
+          if (step2 > cw) step2 = cw;
+          if (step2 < 1) step2 = 1;
+          var tmpl2 = [];
+          for (var k2 = 0; k2 < cols2; k2++) tmpl2.push((k2 === cols2 - 1 ? cw : step2) + 'px');
+          handEl.classList.add('hand-stack');
+          handEl.classList.add('hand-two-row');
+          handEl.style.gridTemplateColumns = tmpl2.join(' ');
+          for (var q2 = 0; q2 < n; q2++) {
+            cards[q2].style.zIndex = String(cards[q2].classList.contains('selected') ? n + 1 : q2 + 1);
+          }
+          return;
+        }
+      }
+    }
+    handEl.classList.remove('hand-two-row');
 
     /* 叠放档位直接定步长：desired = 牌宽 × 露出比例（强 20% / 中 50% / 弱 80%）；
        超出可用宽再自动压小到刚好放下 —— 任何时候都不横向溢出。
@@ -1693,6 +1729,42 @@
     $('chipRecentTop').addEventListener('click', function () { buildRecent(); openModal('modalRecent'); layoutRpStacks(); });
     // 状态条「得分」药丸：点开与左栏「本局得分」同款的明细弹窗
     $('chipScore').addEventListener('click', function () { buildLiveScore(); openModal('modalLiveScore'); });
+    // 状态条「主牌」药丸：统一「本局信息」抽屉（当前定主 / 得分明细 / 局数 · 坐庄 · 房间 · 人员）
+    if ($('chipTrump')) $('chipTrump').addEventListener('click', openInfoDrawer);
+    if ($('btnInfoDrawerClose')) $('btnInfoDrawerClose').addEventListener('click', closeInfoDrawer);
+    if ($('infoDrawerBackdrop')) $('infoDrawerBackdrop').addEventListener('click', closeInfoDrawer);
+    // 触摸端双人同屏 P1 / P2 标签
+    ['handTab0', 'handTab2'].forEach(function (id) {
+      var b = $(id);
+      if (!b) return;
+      b.addEventListener('click', function () {
+        var seat = b.getAttribute('data-hand-tab') === '2' ? 2 : 0;
+        if (!G.partnerHuman) return;
+        G.handTab = seat;
+        // 不覆盖 tabPending：同一回合内用户仍可手动切到另一手查看，
+        // 直到「待出牌座位」再次变化才会自动切回。
+        renderDock();
+        layoutStatusbar();
+      });
+    });
+    // 看客「四家明牌」折叠 / 展开
+    if ($('btnSpecToggle')) $('btnSpecToggle').addEventListener('click', function () {
+      G.specOpen = !G.specOpen;
+      var box = $('specPanel');
+      if (box) box.hidden = !G.specOpen;
+      var btn = $('btnSpecToggle');
+      if (btn) {
+        btn.textContent = G.specOpen ? '收起明牌' : '展开明牌';
+        btn.setAttribute('aria-expanded', G.specOpen ? 'true' : 'false');
+      }
+      layoutStatusbar();
+      layoutHands();
+    });
+    // 手机横屏：「推荐▾」出牌评估覆盖层
+    if ($('btnEvalToggle')) $('btnEvalToggle').addEventListener('click', function () {
+      G.evalOpen = !G.evalOpen;
+      syncEvalToggle();
+    });
     // 状态条「房间」药丸：自动重连失败（或断线重连中）时点它 → 按原房间立刻重连
     if ($('chipRoom')) $('chipRoom').addEventListener('click', onChipRoomClick);
     // 顶栏「设置」：机器人难度 / 对家 / 每轮展示 / 定主思考 / 发牌牌风 / 组内顺序 /
@@ -1883,6 +1955,7 @@
       var layoutRaf = 0, layoutLater = 0;
       var relayoutOnce = function () {
         refreshLayoutMode();   // 转屏 / 缩放先刷新五类布局与 L0–L3 分级
+        syncHandTabs();        // PC ↔ 触摸端切换时同步双人标签 / 两行显隐
         layoutHands();
         layoutStatusbar();
       };
@@ -3510,6 +3583,26 @@
   var PORTRAIT_MIN_TABLE = 260;        // 与 css @media(max-width:760) 的 .table min-height 260 同源
   var PORTRAIT_MIN_TABLE_TINY = 240;   // ≤360 极小屏再让 20px（配合工具栏压缩，见 style.css）
 
+  /* 手机横屏：牌桌毛毡铺满可视区，状态带 / 手牌带以 fixed 叠层覆盖在牌桌上。
+   * JS 只负责把两条叠层的实测高度写进 CSS 变量，让 .board 的上下 padding
+   * 精确让开它们 —— 四家名牌 / 出牌区 / 手牌 / 操作簇永远互不遮挡。 */
+  function layoutPhoneLandscape() {
+    var body = document.body;
+    if (!body || !body.style) return;
+    var L = layoutInfo();
+    if (!(L.phone && L.landscape)) {
+      body.style.removeProperty('--land-status-h');
+      body.style.removeProperty('--land-dock-h');
+      return;
+    }
+    var sb = $('statusbar');
+    var dock = $('handDock');
+    var sh = sb ? Math.round(sb.getBoundingClientRect().height) : 0;
+    var dh = dock ? Math.round(dock.getBoundingClientRect().height) : 0;
+    if (sh > 0) body.style.setProperty('--land-status-h', sh + 'px');
+    if (dh > 0) body.style.setProperty('--land-dock-h', dh + 'px');
+  }
+
   function layoutMobilePortrait() {
     var vp = viewportSize();
     var w = vp.w, h = vp.h;
@@ -3522,6 +3615,7 @@
     if (!on) {
       if (board) { board.style.height = ''; board.style.minHeight = ''; }
       if (dock) { dock.style.height = ''; dock.style.maxHeight = ''; }
+      layoutPhoneLandscape(); // 手机横屏：量出叠层高度写 CSS 变量；其余形态清掉
       layoutHands();          // 清掉行内高度后手牌区宽度可能变
       return;
     }
@@ -3651,13 +3745,35 @@
     return true;
   }
 
+  /* 手机横屏：出牌评估折叠成「推荐▾」覆盖层 —— 切换按钮只在该形态显隐。 */
+  function syncEvalToggle() {
+    var L = layoutInfo();
+    var b = document.body;
+    var btn = $('btnEvalToggle');
+    var pev = $('playEval');
+    var on = L.mode === 'phone-landscape' && !!pev && !pev.hidden && G.pevLevel < 3;
+    if (btn) {
+      btn.hidden = !on;
+      btn.setAttribute('aria-expanded', (on && G.evalOpen) ? 'true' : 'false');
+    }
+    if (b && b.classList) {
+      if (!on) G.evalOpen = false;
+      b.classList.toggle('eval-open', !!(on && G.evalOpen));
+    }
+  }
+
   function layoutPevBar() {
     var pev = $('playEval');
     var narrow = pevNarrow();
     /* 这一回合没在显示 → PC 回到完整版；移动端**仍停在第 2 级**（操作栏同样只许缩减版）。
        再补一遍 layoutMobilePortrait：pev 显隐可能刚变过（内容高度跟着变），
        不重算的话牌桌 / 手牌区还停在上一次的高度 → 两区之间出空档。 */
-    if (!pev || pev.hidden) { setPevLevel(narrow ? 2 : 0); layoutMobilePortrait(); return; }
+    if (!pev || pev.hidden) {
+      setPevLevel(narrow ? 2 : 0);
+      layoutMobilePortrait();
+      syncEvalToggle();
+      return;
+    }
     /* 量测期间先把过渡动画关掉：`.btn` 上挂着 `transition: all .15s`，等级一变
        字号 / 内边距就要花 150ms 渐变，而我们**紧接着就量** → 量到的全是中间值
        （实测第 2 级按钮稳态宽 144px，刚切过去那一下量到 240px）。判据忽宽忽窄，
@@ -3676,6 +3792,7 @@
     } finally {
       if (has) b.classList.remove('pev-measure');
     }
+    syncEvalToggle();
   }
 
   /* 实测：完整版放不下就切缩减版；窗口够宽后再切回完整版。
@@ -3692,8 +3809,10 @@
     } else if (forceCompact || statusbarWraps(sb)) {
       G.sbCompact = true; applyStatusChips();
     }
+    syncHandTabs();           // 视口跨形态变化时同步触摸端 P1/P2 标签显隐
     layoutMobilePortrait();   // 状态条高度可能变了 → 竖屏重新精确铺满一屏（横屏则清行内高度）
     layoutPevBar();           // 再看「出牌评估 + 操作栏」要不要降级（会回头复算手牌区高度）
+    layoutPhoneLandscape();   // 操作栏等级变了 → 横屏叠层高度跟着重算
   }
 
   function renderStatus() {
@@ -3898,11 +4017,21 @@
     var hr = $('handRow0'); if (hr) hr.hidden = true;
     var hr2 = $('handRow2'); if (hr2) hr2.hidden = true;
     var tb2 = $('handToolbar2'); if (tb2) tb2.hidden = true;  // 看客没有第二条工具栏
+    var tabs = $('handTabs'); if (tabs) tabs.hidden = true;
     var gh = $('grpHint'); if (gh) gh.innerHTML = '';
+
+    // 看客入口条：四家明牌默认展开，可一键收起让出牌桌空间（状态跨渲染保留）
+    var sbar = $('specBar');
+    if (sbar) sbar.hidden = false;
+    var sbtn = $('btnSpecToggle');
+    if (sbtn) {
+      sbtn.textContent = G.specOpen ? '收起明牌' : '展开明牌';
+      sbtn.setAttribute('aria-expanded', G.specOpen ? 'true' : 'false');
+    }
 
     var box = $('specPanel');
     if (box) {
-      box.hidden = false;
+      box.hidden = !G.specOpen;
       // 顶部说明行 .spec-head（含 #specRoom「房间 XXXX」）已按需求整体删除 ——
       // 房间名只由状态条的房间药丸承载，这里不再往面板里重复第二遍。
 
@@ -4138,10 +4267,56 @@
     dock.addEventListener('dragend', clearDragMarks, false);
   }
 
+  /* ---- 触摸端双人同屏：P1 / P2 标签切换当前单手牌 ----
+   * PC（细指针）仍保持上下两行同时显示（既有测试与键鼠体验不变）；
+   * 手机 / PAD（粗指针或短边 ≤500）只显示当前标签那一手，省出牌桌高度。 */
+  function handTabMode() {
+    if (!G.partnerHuman || G.isSpectator) return false;
+    var L = layoutInfo();
+    return !!(L && (L.phone || L.pad));
+  }
+
+  function syncHandTabs() {
+    var tabs = $('handTabs');
+    var on = handTabMode();
+    if (tabs) tabs.hidden = !on;
+    var hr0 = $('handRow0'), hr2 = $('handRow2');
+    var tb1 = $('handToolbar1'), tb2 = $('handToolbar2');
+    if (!G.partnerHuman || G.isSpectator) {
+      if (tabs) tabs.hidden = true;
+      return;
+    }
+    if (on) {
+      if (G.handTab !== 2) G.handTab = 0;
+      if (hr0) hr0.hidden = G.handTab !== 0;
+      if (tb1) tb1.hidden = G.handTab !== 0;
+      if (hr2) hr2.hidden = G.handTab !== 2;
+      if (tb2) tb2.hidden = G.handTab !== 2;
+    } else {
+      // 回到 PC：双人同屏恢复上下两行同时显示
+      if (hr0) hr0.hidden = false;
+      if (tb1) tb1.hidden = false;
+      if (hr2) hr2.hidden = false;
+      if (tb2) tb2.hidden = false;
+    }
+    var b0 = $('handTab0'), b2 = $('handTab2');
+    if (b0) {
+      b0.textContent = 'P1 ' + seatName(0);
+      b0.classList.toggle('active', G.handTab === 0);
+      b0.setAttribute('aria-selected', G.handTab === 0 ? 'true' : 'false');
+    }
+    if (b2) {
+      b2.textContent = 'P2 ' + seatName(2);
+      b2.classList.toggle('active', G.handTab === 2);
+      b2.setAttribute('aria-selected', G.handTab === 2 ? 'true' : 'false');
+    }
+  }
+
   function renderDock() {
     var r = G.round;
     var me = G.mySeat;
     var sp = $('specPanel'); if (sp) sp.hidden = true;
+    var sbar = $('specBar'); if (sbar) sbar.hidden = true;
     // 「看底牌」按钮与 #modalSpecKitty 已隐藏下线 → 没有孤儿弹窗要收
     var hr0 = $('handRow0'); if (hr0) hr0.hidden = false;
     $('myInfo').innerHTML = seatInfoHTML(me);
@@ -4165,6 +4340,17 @@
       var tb2b = $('handToolbar2'); if (tb2b) tb2b.hidden = true;
       $('handLabel0').textContent = G.online ? seatName(me) + '（你）' : '你';
     }
+
+    // 触摸端双人同屏：待出牌座位变化时自动切到对应标签（同一回合内用户仍可手动切）
+    if (handTabMode()) {
+      var pend = (G.pendingType === 'play' && (G.pendingSeat === 0 || G.pendingSeat === 2))
+        ? G.pendingSeat : null;
+      if (pend != null && pend !== G.tabPending) { G.handTab = pend; G.tabPending = pend; }
+      if (pend == null) G.tabPending = null;
+    } else {
+      G.tabPending = null;
+    }
+    syncHandTabs();
 
     // 手牌 DOM 刚重画完 → 重算叠放的列数与步长。
     // 这是**纯追加**的一行：上面的渲染逻辑一个字没动，layoutHand 在
@@ -4352,6 +4538,108 @@
       '</div>';
   }
 
+  /* ---- 统一「本局信息」抽屉 ----
+   * 手机 / PAD 隐藏左右栏后，由状态条「主牌」药丸打开；内容复用左栏模板：
+   *   当前定主（#trumpCard 的 innerHTML）＋ 得分明细（buildLiveScore 的 #liveScoreBody）
+   *   ＋ 局数 / 坐庄 / 房间 / 本房人员（在线时复制 #memberList）。
+   * PC 左栏仍常驻；chipCounter / chipRecentTop / chipScore 仍打开原弹窗（契约不变）。 */
+  function infoMemberHTML() {
+    if (!G.online) {
+      return '<div class="score-title">👥 本房人员</div>' +
+        '<div class="sc-empty">单机模式 · 没有在线房间人员</div>';
+    }
+    var list = $('memberList');
+    var cnt = $('memberCount');
+    var html = '<div class="score-title">👥 本房人员 <span class="sb-count">' +
+      esc(cnt ? cnt.textContent : '') + '</span></div><div class="member-list">';
+    html += (list && list.innerHTML) ? list.innerHTML : '<span class="hint">正在等待房间状态…</span>';
+    return html + '</div>';
+  }
+
+  function infoLine(label, value) {
+    return '<div class="result-line"><span>' + esc(label) + '</span><b>' + value + '</b></div>';
+  }
+
+  function buildInfoDrawer() {
+    var body = $('infoDrawerBody');
+    if (!body) return;
+    var r = G.round;
+    var trumpHTML = '';
+    try {
+      if (r) renderTrumpCard();
+      var tc = $('trumpCard');
+      if (tc) trumpHTML = tc.innerHTML;
+    } catch (e) { /* 侧栏出错不影响抽屉其它块 */ }
+    if (!trumpHTML) {
+      trumpHTML = '<div class="score-title">当前定主</div><div class="sc-empty">牌局尚未开始</div>';
+    }
+    var scoreHTML = '';
+    try {
+      buildLiveScore();
+      var ls = $('liveScoreBody');
+      if (ls) scoreHTML = ls.innerHTML;
+    } catch (e2) { /* 用兜底文案 */ }
+    if (!scoreHTML) {
+      scoreHTML = '<div class="score-card"><div class="sc-empty">牌局尚未开始</div></div>';
+    }
+
+    var lines = '';
+    if (r) {
+      var zs = r.zhuangSeat();
+      lines += infoLine('局数', '第 ' + G.roundNo + ' 局');
+      lines += infoLine('坐庄', zs == null ? '待定'
+        : esc(seatName(zs)) + ' · ' + (r.defendingTeam === myTeam() ? '我方' : '对方'));
+      lines += infoLine('主牌', esc(trumpTextShort()));
+      lines += infoLine('级牌', '我方 ' + E.rankLabel(G.levels[0]) + ' / 对方 ' + E.rankLabel(G.levels[1]));
+      lines += infoLine('阶段', esc(G.phaseName || '--'));
+    }
+    lines += infoLine('房间', G.online
+      ? esc(G.netRoomCode || (G.room && G.room.code) || '在线房间')
+      : '单机模式');
+
+    body.innerHTML =
+      '<section class="drawer-section"><div class="trump-card info-trump">' + trumpHTML + '</div></section>' +
+      '<section class="drawer-section"><div class="info-score">' + scoreHTML + '</div></section>' +
+      '<section class="drawer-section">' +
+        '<div class="score-title">对局概况</div>' +
+        '<div class="info-lines">' + lines + '</div>' +
+        '<div class="drawer-actions">' +
+          '<button class="btn btn-ghost btn-xs" id="infoBtnCounter">记牌器</button>' +
+          '<button class="btn btn-ghost btn-xs" id="infoBtnRecent">前几轮出牌</button>' +
+          '<button class="btn btn-ghost btn-xs" id="infoBtnScore">本局得分</button>' +
+        '</div>' +
+      '</section>' +
+      '<section class="drawer-section">' + infoMemberHTML() + '</section>';
+
+    var bCounter = $('infoBtnCounter');
+    if (bCounter) bCounter.addEventListener('click', function () {
+      closeInfoDrawer(); buildCounter(); openModal('modalCounter');
+    });
+    var bRecent = $('infoBtnRecent');
+    if (bRecent) bRecent.addEventListener('click', function () {
+      closeInfoDrawer(); buildRecent(); openModal('modalRecent'); layoutRpStacks();
+    });
+    var bScore = $('infoBtnScore');
+    if (bScore) bScore.addEventListener('click', function () {
+      closeInfoDrawer(); buildLiveScore(); openModal('modalLiveScore');
+    });
+  }
+
+  function openInfoDrawer() {
+    G.infoOpen = true;
+    buildInfoDrawer();
+    var d = $('infoDrawer'), bd = $('infoDrawerBackdrop');
+    if (bd) bd.classList.remove('hidden');
+    if (d) d.classList.remove('hidden');
+  }
+
+  function closeInfoDrawer() {
+    G.infoOpen = false;
+    var d = $('infoDrawer'), bd = $('infoDrawerBackdrop');
+    if (bd) bd.classList.add('hidden');
+    if (d) d.classList.add('hidden');
+  }
+
   function renderSidePanel() {
     var r = G.round;
     if (!r) return;
@@ -4370,6 +4658,7 @@
       var cs = $('counterSub');
       if (cs) cs.textContent = '已出 ' + G.memory.played.length + ' / 108 张';
     });
+    if (G.infoOpen) sideSafe(buildInfoDrawer);
   }
 
   // 当前最强定主提示：「✅ <b>名字</b> 已定主 <牌组>」
@@ -4657,6 +4946,7 @@
 
   function closeAllModals() {
     document.querySelectorAll('.modal').forEach(function (m) { m.classList.add('hidden'); });
+    closeInfoDrawer();
   }
 
   // ------------------------------------------------------------------
@@ -4676,6 +4966,7 @@
     setStatusCompact: function (v) { G.sbCompact = !!v; applyStatusChips(); },
     layoutStatusbar: layoutStatusbar,
     layoutMobilePortrait: layoutMobilePortrait,
+    layoutPhoneLandscape: layoutPhoneLandscape,
     dockBudget: dockBudget,
     // 统一布局模式 / L0–L3 分级（测试 / 调试用）
     computeLayout: computeLayout,
@@ -4686,7 +4977,14 @@
     setPevLevel: setPevLevel,
     layoutPevBar: layoutPevBar,
     pevFits: pevFits,
-    pevNarrow: pevNarrow
+    pevNarrow: pevNarrow,
+    // 第 2 步：统一本局信息抽屉 / 触摸端 P1-P2 标签 / 看客明牌折叠 / 横屏评估覆盖层
+    openInfoDrawer: openInfoDrawer,
+    closeInfoDrawer: closeInfoDrawer,
+    buildInfoDrawer: buildInfoDrawer,
+    handTabMode: handTabMode,
+    syncHandTabs: syncHandTabs,
+    syncEvalToggle: syncEvalToggle
   };
 
   // ------------------------------------------------------------------

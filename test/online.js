@@ -379,6 +379,29 @@ const DIRS = ['E', 'N', 'W', 'S'];
     await waitUntil(() => !dC.getElementById('specPanel').hidden, 5000, '看客面板');
     ok(true, '看客面板 #specPanel 打开');
     ok(dC.getElementById('handRow0').hidden, '看客没有自己的手牌行');
+    /* 第 2 步：看客入口条 #specBar + 一键折叠 / 展开四家明牌 */
+    ok(!dC.getElementById('specBar').hidden, '看客入口条 #specBar 显示');
+    const specToggle = dC.getElementById('btnSpecToggle');
+    ok(specToggle.textContent.trim() === '收起明牌' && specToggle.getAttribute('aria-expanded') === 'true',
+      '看客入口条默认「收起明牌」且 aria-expanded=true');
+    specToggle.click();
+    ok(dC.getElementById('specPanel').hidden, '点「收起明牌」→ 折叠四家明牌面板');
+    ok(specToggle.textContent.trim() === '展开明牌' && specToggle.getAttribute('aria-expanded') === 'false',
+      '按钮文案切为「展开明牌」且 aria-expanded=false');
+    specToggle.click();
+    ok(!dC.getElementById('specPanel').hidden && specToggle.textContent.trim() === '收起明牌',
+      '再点「展开明牌」→ 四家明牌恢复显示');
+    /* 第 2 步：看客点状态条主牌药丸也能打开统一「本局信息」抽屉 */
+    dC.getElementById('chipTrump').click();
+    ok(!dC.getElementById('infoDrawer').classList.contains('hidden'),
+      '看客点状态条主牌药丸 → 打开统一「本局信息」抽屉');
+    const drawTxtC = dC.getElementById('infoDrawerBody').textContent;
+    ok(/当前定主/.test(drawTxtC) && /本局得分/.test(drawTxtC) &&
+       /对局概况/.test(drawTxtC) && /本房人员/.test(drawTxtC) &&
+       drawTxtC.indexOf(GA.netRoomCode) >= 0,
+      '看客抽屉含当前定主 / 本局得分 / 对局概况（含房间号）/ 本房人员');
+    dC.getElementById('btnInfoDrawerClose').click();
+    ok(dC.getElementById('infoDrawer').classList.contains('hidden'), '看客信息抽屉可关闭');
     const specBlocks = dC.querySelectorAll('#specHands .spec-block');
     ok(specBlocks.length === 4, '看客面板列出四家手牌，实际 ' + specBlocks.length);
     const faceCounts = Array.from(specBlocks)

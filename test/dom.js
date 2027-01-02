@@ -355,6 +355,46 @@ ok(/--sp-1: 4px;[\s\S]{0,400}?--touch-min: 44px;[\s\S]{0,200}?--safe-top: env\(s
      /data-component="hand-band"/.test(idxHtml3),
     'index.html 为统一组件加上 data-component 语义标记（状态带 / 辅助行 / 评估层 / 操作簇 / 手牌带），既有 id 全部保留');
 }
+/* 第 2 步：手机全屏牌桌 / 触摸端双人标签 / 看客入口 / 统一抽屉 / 横屏评估覆盖层 */
+ok(/\.hand-tabs \{[\s\S]{0,120}?display: flex;/.test(css) &&
+   /\.hand-tab\.active \{/.test(css) &&
+   /\.spec-bar \{[\s\S]{0,160}?display: flex;/.test(css) &&
+   /\.hand\.hand-two-row \{ row-gap: 4px; \}/.test(css),
+  '第 2 步样式：触摸端双人 P1/P2 标签、看客入口条、手机竖屏手牌两行');
+ok(/\.drawer-backdrop \{[\s\S]{0,160}?position: fixed;/.test(css) &&
+   /\.info-drawer \{[\s\S]{0,180}?position: fixed;/.test(css) &&
+   /\.drawer-body \{[\s\S]{0,200}?overflow-y: auto;/.test(css) &&
+   /body\[data-layout="phone-portrait"\] \.info-drawer \{[\s\S]{0,180}?top: auto; left: 0; right: 0; bottom: 0;/.test(css) &&
+   /body\[data-layout="phone-landscape"\] \.info-drawer \{ width: min\(360px, 88vw\); \}/.test(css),
+  '统一「本局信息」抽屉：固定遮罩 + 自身可滚；横屏从右侧滑出、竖屏从底部上推');
+ok(/body\[data-layout="phone-landscape"\] \{[\s\S]{0,520}?height: 100dvh; min-height: 0; overflow: hidden;/.test(css) &&
+   /body\[data-layout="phone-landscape"\] \.table \{[\s\S]{0,260}?border: 0; border-radius: 0;/.test(css) &&
+   /body\[data-layout="phone-landscape"\] \.statusbar \{[\s\S]{0,160}?position: fixed;/.test(css) &&
+   /body\[data-layout="phone-landscape"\] \.hand-dock \{[\s\S]{0,200}?position: fixed;/.test(css) &&
+   /body\[data-layout="phone-landscape"\] \.hand-tabs \{[\s\S]{0,80}?grid-column: 1 \/ -1; grid-row: 1;/.test(css),
+  '手机横屏：牌桌撑满全屏（去白边圆角）、状态带 / 手牌带 fixed 叠加在牌桌内、整页不滚');
+ok(/body\[data-layout="phone-landscape"\] #playEval \{[\s\S]{0,200}?position: absolute;[\s\S]{0,260}?overflow-y: auto;/.test(css) &&
+   /body\[data-layout="phone-landscape"\]\.eval-open #playEval \{ display: flex; \}/.test(css) &&
+   /body\[data-layout="phone-landscape"\] \.eval-toggle \{/.test(css),
+  '手机横屏出牌评估折叠为「推荐▾」覆盖层（默认隐藏、body.eval-open 展开、内部可滚）');
+ok(/body\[data-layout="phone-landscape"\] \.modal-card \{[\s\S]{0,200}?max-height: calc\(100dvh - var\(--topbar-h\) - 8px\);/.test(css) &&
+   /body\[data-layout="phone-landscape"\] \.modal-body \{/.test(css),
+  '手机横屏关键弹窗紧凑：限高在可视区内、弹窗体内滚动');
+{
+  const idxHtml4 = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  ok(/<button[^>]*class="chip chip-btn chip-info"[^>]*id="chipTrump"/.test(idxHtml4) &&
+     /id="handTabs"/.test(idxHtml4) && /id="handTab0"/.test(idxHtml4) && /id="handTab2"/.test(idxHtml4) &&
+     /id="specBar"/.test(idxHtml4) && /id="btnSpecToggle"/.test(idxHtml4) &&
+     /id="btnEvalToggle"/.test(idxHtml4) &&
+     /id="infoDrawerBackdrop"/.test(idxHtml4) && /id="infoDrawer"/.test(idxHtml4) &&
+     /id="infoDrawerBody"/.test(idxHtml4) && /id="btnInfoDrawerClose"/.test(idxHtml4),
+    'index.html：主牌药丸改为按钮；P1/P2 标签、看客入口条、推荐▾ 切换、统一信息抽屉节点齐备');
+}
+ok(/function handTabMode\(\)/.test(appSrc0) && /function syncHandTabs\(\)/.test(appSrc0) &&
+   /function buildInfoDrawer\(\)/.test(appSrc0) && /function openInfoDrawer\(\)/.test(appSrc0) &&
+   /function closeInfoDrawer\(\)/.test(appSrc0) && /function syncEvalToggle\(\)/.test(appSrc0) &&
+   /function layoutPhoneLandscape\(\)/.test(appSrc0),
+  '第 2 步 JS：触摸双人标签 / 统一信息抽屉 / 横屏评估覆盖层 / 横屏叠层测量函数齐备');
 /* 量测必须在「过渡动画关掉」的状态下做：.btn 挂着 transition:all .15s，
    setPevLevel 之后立刻量会量到字号/内边距渐变的中间值（L2 按钮 240 vs 稳态 144）
    → 判据忽宽忽窄，390×844 的等级会随机在 L2 / L3 之间跳。 */
@@ -1604,6 +1644,105 @@ function groupSnapshot(doc) {
   ok(isOdd || isPairOrTrac, '两张随机牌 → 要么「不成牌型」要么恰好成对，实际 ' +
     (tag ? tag.className + ' ' + tag.textContent : '无'));
 
+  /* ---------- 第 2 步：统一信息抽屉 / 横屏评估覆盖层 / 手机竖屏两行手牌 ---------- */
+  section('第 2 步：信息抽屉 / 横屏推荐▾ / 竖屏手牌两行');
+  {
+    const Sv2 = win.ShuangShengApp;
+    const oldIW = win.innerWidth, oldIH = win.innerHeight;
+
+    // ① 状态条「主牌」按钮 → 统一「本局信息」抽屉
+    ok(!!$('chipTrump') && $('chipTrump').tagName === 'BUTTON' &&
+       $('chipTrump').classList.contains('chip-btn') && $('chipTrump').classList.contains('chip-info'),
+      '状态条主牌药丸改为可点的 <button>（.chip-btn.chip-info）');
+    $('chipTrump').click();
+    await sleep(20);
+    ok(!$('infoDrawer').classList.contains('hidden') &&
+       !$('infoDrawerBackdrop').classList.contains('hidden') &&
+       Sv2.G.infoOpen === true,
+      '点主牌药丸 → 统一「本局信息」抽屉与遮罩打开');
+    const infoTxt = ($('infoDrawerBody') || {}).textContent || '';
+    ok(/当前定主/.test(infoTxt) && /本局得分/.test(infoTxt) &&
+       /对局概况/.test(infoTxt) && /本房人员/.test(infoTxt),
+      '抽屉内容含：当前定主 / 本局得分 / 对局概况 / 本房人员');
+    ok(/第\s*\d+\s*局/.test(infoTxt) && /单机模式/.test(infoTxt) && /级牌/.test(infoTxt),
+      '对局概况列出局数 / 主牌 / 级牌 / 房间（单机模式）');
+    ok(!!$('infoBtnCounter') && !!$('infoBtnRecent') && !!$('infoBtnScore'),
+      '抽屉内保留记牌器 / 前几轮出牌 / 本局得分三个入口');
+    $('btnInfoDrawerClose').click();
+    ok($('infoDrawer').classList.contains('hidden') && Sv2.G.infoOpen === false,
+      '点关闭按钮收起抽屉并复位 G.infoOpen');
+    $('chipTrump').click();
+    $('infoDrawerBackdrop').click();
+    ok($('infoDrawer').classList.contains('hidden') &&
+       $('infoDrawerBackdrop').classList.contains('hidden'),
+      '点遮罩也能收起抽屉');
+    $('chipTrump').click(); $('infoBtnCounter').click();
+    ok($('infoDrawer').classList.contains('hidden') && !$('modalCounter').classList.contains('hidden'),
+      '抽屉内「记牌器」→ 关抽屉并打开原 #modalCounter');
+    doc.querySelector('[data-close="modalCounter"]').click();
+    $('chipTrump').click(); $('infoBtnRecent').click();
+    ok($('infoDrawer').classList.contains('hidden') && !$('modalRecent').classList.contains('hidden'),
+      '抽屉内「前几轮出牌」→ 关抽屉并打开原 #modalRecent');
+    doc.querySelector('[data-close="modalRecent"]').click();
+    $('chipTrump').click(); $('infoBtnScore').click();
+    ok($('infoDrawer').classList.contains('hidden') && !$('modalLiveScore').classList.contains('hidden'),
+      '抽屉内「本局得分」→ 关抽屉并打开原 #modalLiveScore');
+    doc.querySelector('[data-close="modalLiveScore"]').click();
+
+    // ② 手机横屏「推荐▾」出牌评估覆盖层
+    win.innerWidth = 844; win.innerHeight = 390;
+    Sv2.refreshLayoutMode();
+    ok(doc.body.getAttribute('data-layout') === 'phone-landscape',
+      '视口改到 844×390 → body data-layout=phone-landscape');
+    Sv2.layoutPevBar();
+    const evBtn = $('btnEvalToggle');
+    ok(!!evBtn && !!$('playEval') && !$('playEval').hidden && !evBtn.hidden,
+      '横屏有出牌评估时显示「推荐▾」切换按钮');
+    ok(evBtn.getAttribute('aria-expanded') === 'false' &&
+       !doc.body.classList.contains('eval-open') && Sv2.G.evalOpen === false,
+      '评估覆盖层默认收起：aria-expanded=false、body 无 eval-open');
+    evBtn.click();
+    ok(Sv2.G.evalOpen === true && doc.body.classList.contains('eval-open') &&
+       evBtn.getAttribute('aria-expanded') === 'true',
+      '点「推荐▾」→ body.eval-open 展开覆盖层并更新 aria-expanded');
+    evBtn.click();
+    ok(Sv2.G.evalOpen === false && !doc.body.classList.contains('eval-open') &&
+       evBtn.getAttribute('aria-expanded') === 'false',
+      '再点「推荐▾」→ 收起覆盖层');
+
+    // ③ 手机竖屏：牌多时手牌自动折两行（单行放不下 desired 步长）
+    win.innerWidth = 390; win.innerHeight = 844;
+    Sv2.refreshLayoutMode();
+    ok(doc.body.getAttribute('data-layout') === 'phone-portrait',
+      '视口改到 390×844 → body data-layout=phone-portrait');
+    const h0 = $('hand0');
+    const h0Cards = [...h0.querySelectorAll('.card')];
+    ok(h0Cards.length > 6, '当前手牌张数 > 6（' + h0Cards.length + ' 张）');
+    Object.defineProperty(h0, 'clientWidth', { configurable: true, value: 374 });
+    const origRect = h0Cards[0].getBoundingClientRect;
+    h0Cards[0].getBoundingClientRect = () => ({ width: 46, height: 66, top: 0, left: 0, right: 46, bottom: 66 });
+    Sv2.layoutMobilePortrait();
+    ok(h0.classList.contains('hand-two-row') && h0.classList.contains('hand-stack'),
+      '手机竖屏牌多单行放不下 → 手牌挂 hand-two-row（自动折两行）');
+    const twoCols = h0.style.gridTemplateColumns.trim().split(/\s+/).length;
+    ok(twoCols === Math.ceil(h0Cards.length / 2),
+      '两行列数 = ceil(n/2)：' + twoCols + ' 列（' + h0Cards.length + ' 张）');
+    delete h0.clientWidth;
+    h0Cards[0].getBoundingClientRect = origRect;
+    h0.classList.remove('hand-two-row', 'hand-stack');
+    h0.style.gridTemplateColumns = '';
+    h0Cards.forEach((c) => { c.style.zIndex = ''; });
+
+    // 恢复 PC 视口与本局评估等级
+    win.innerWidth = oldIW; win.innerHeight = oldIH;
+    Sv2.refreshLayoutMode();
+    Sv2.layoutMobilePortrait();
+    Sv2.layoutPevBar();
+    ok(doc.body.getAttribute('data-layout') === 'pc' &&
+       evBtn.hidden && !doc.body.classList.contains('eval-open'),
+      '恢复 PC 视口后：「推荐▾」隐藏、eval-open 清除、布局回 pc');
+  }
+
   /* ---------- 前几轮出牌：随时回看前面若干轮（默认 2 轮） ---------- */
   section('前几轮出牌');
   ok(!$('chipRecent'), '右栏原「回顾」区的 #chipRecent 已随右栏清空删除');
@@ -2318,6 +2457,44 @@ function groupSnapshot(doc) {
         '点**玩家1** 的「重置分组」→ 玩家1 回到默认：' + blk(grpSeq()).join(' → '));
       ok(blk(grpSeq2()).join(',') === order2.join(','),
         '**玩家2 的顺序没被玩家1 的重置影响**：' + blk(grpSeq2()).join(' → '));
+    }
+
+    // ③b 触摸端双人同屏：P1 / P2 标签切换当前单手牌（PC 仍上下两行同时显示）
+    {
+      const SvD = win.ShuangShengApp;
+      const oldIW2 = win.innerWidth, oldIH2 = win.innerHeight;
+      win.innerWidth = 390; win.innerHeight = 844;
+      SvD.refreshLayoutMode();
+      SvD.syncHandTabs();
+      ok(SvD.handTabMode() === true, '手机布局下双人同屏进入 P1/P2 标签模式');
+      ok(!$('handTabs').hidden, '触摸端双人同屏显示 P1/P2 标签');
+      ok($('handTab0').classList.contains('active') && !$('handTab2').classList.contains('active'),
+        '默认激活 P1 标签');
+      ok(!$('handRow0').hidden && $('handRow2').hidden &&
+         !$('handToolbar1').hidden && $('handToolbar2').hidden,
+        '默认只显示 P1 的手牌行与工具栏');
+      $('handTab2').click();
+      await sleep(30);
+      ok(!$('handRow2').hidden && $('handRow0').hidden &&
+         !$('handToolbar2').hidden && $('handToolbar1').hidden,
+        '点 P2 标签 → 只显示玩家2 的手牌行与工具栏');
+      ok($('handTab2').classList.contains('active') && SvD.G.handTab === 2,
+        'P2 标签高亮且 G.handTab=2');
+      ok(doc.querySelectorAll('#hand2 .card').length > 0,
+        '玩家2 手牌仍在 DOM 中（切换只是显隐，不丢牌）');
+      $('handTab0').click();
+      await sleep(30);
+      ok(!$('handRow0').hidden && $('handRow2').hidden &&
+         $('handTab0').classList.contains('active') && SvD.G.handTab === 0,
+        '点回 P1 标签 → 切回玩家1 手牌');
+      win.innerWidth = oldIW2; win.innerHeight = oldIH2;
+      SvD.refreshLayoutMode();
+      SvD.syncHandTabs();
+      ok($('handTabs').hidden, '回到 PC 视口：P1/P2 标签隐藏');
+      ok(!$('handRow0').hidden && !$('handRow2').hidden &&
+         !$('handToolbar1').hidden && !$('handToolbar2').hidden,
+        '回到 PC 视口：双人同屏恢复上下两行同时显示');
+      SvD.G.handTab = 0; SvD.G.tabPending = null;
     }
 
     // ④ 切回机器人 → 第二条工具栏收起来

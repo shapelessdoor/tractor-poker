@@ -1850,3 +1850,313 @@ body[data-tier="L3"] .pev-bar { gap: 3px; }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+/* ============================================================
+ * 第 2 步：手机全屏牌桌 / 触摸端双人标签 / 看客入口 / 统一抽屉 /
+ *         手机横屏「推荐▾」评估覆盖层 / 横屏紧凑弹窗
+ *   所有覆盖规则统一挂 body[data-layout=...]（由 app.js 判定），
+ *   不再按旧宽度阈值漏判 844 / 932 宽横屏机。
+ * ============================================================ */
+
+/* ---- 手牌两行（手机竖屏牌多时由 layoutHand 写列数，本类只负责行距） ---- */
+.hand.hand-two-row { row-gap: 4px; }
+
+/* ---- 触摸端双人同屏：P1 / P2 标签 ---- */
+.hand-tabs {
+  display: flex; align-items: center; gap: 6px; flex: 0 0 auto;
+}
+.hand-tabs[hidden] { display: none; }
+.hand-tab {
+  flex: 1 1 0; min-height: var(--touch-min-sm);
+  padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink-soft);
+  font-size: 13px; font-weight: 700; white-space: nowrap;
+}
+.hand-tab.active {
+  background: var(--brand); border-color: var(--brand); color: #fff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, .28);
+}
+.hand-tab:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+
+/* ---- 看客「四家明牌」入口条 ---- */
+.spec-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 8px 5px 10px; border-radius: 10px;
+  background: var(--bg-2); border: 1px solid var(--line);
+  min-height: var(--touch-min-sm);
+}
+.spec-bar[hidden] { display: none; }
+.spec-bar-title { font-size: 12.5px; font-weight: 700; color: var(--ink-soft); }
+.spec-bar .btn { min-height: var(--touch-min-sm); }
+
+/* ---- 统一「本局信息」抽屉（手机 / PAD 从侧边或底部滑出，PC 也可点开） ---- */
+.drawer-backdrop {
+  position: fixed; inset: 0; z-index: 78;
+  background: var(--overlay-bg);
+  -webkit-backdrop-filter: blur(1px); backdrop-filter: blur(1px);
+}
+.drawer-backdrop.hidden { display: none; }
+.info-drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 80;
+  width: min(420px, 92vw); max-width: 100%;
+  display: flex; flex-direction: column;
+  background: var(--drawer-bg); color: var(--ink);
+  box-shadow: -10px 0 36px rgba(15, 23, 42, .32);
+  padding-top: var(--safe-top); padding-right: var(--safe-right); padding-bottom: var(--safe-bottom);
+}
+.info-drawer.hidden { display: none; }
+.drawer-head {
+  flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; padding: 12px 14px 12px 16px; border-bottom: 1px solid var(--line);
+}
+.drawer-head h2 { margin: 0; font-size: 17px; }
+.drawer-head .close {
+  font-size: 26px; line-height: 1; color: var(--ink-soft);
+  min-width: 44px; min-height: 44px; padding: 0 6px; border-radius: 10px;
+}
+.drawer-head .close:hover { background: var(--bg-2); }
+.drawer-body {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+  padding: 12px 14px 16px; display: flex; flex-direction: column; gap: 10px;
+  scrollbar-width: thin;
+}
+.drawer-section { display: flex; flex-direction: column; gap: 6px; }
+.drawer-section .trump-card,
+.drawer-section .score-card { box-shadow: none; }
+.drawer-section > .info-score > .score-card {
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: none; font-size: 13px;
+}
+.info-lines .result-line { padding: 5px 0; font-size: 13px; }
+.info-lines .result-line b { text-align: right; }
+.drawer-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.drawer-actions .btn { flex: 1 1 auto; min-height: var(--touch-min-sm); font-size: 12.5px; }
+.drawer-body .member-list { display: flex; flex-direction: column; gap: 6px; }
+
+/* ---- 手机横屏「推荐▾」出牌评估覆盖层 ---- */
+.eval-toggle { flex: 0 0 auto; white-space: nowrap; }
+.eval-toggle[hidden] { display: none; }
+.eval-toggle[aria-expanded="true"] {
+  background: var(--brand); border-color: var(--brand); color: #fff;
+}
+
+/* ---- 手机横屏：毛毡铺满全屏、状态带 / 手牌带叠在牌桌上 ---- */
+body[data-layout="phone-landscape"] {
+  --hand-card-w: 46px;
+  --hand-card-h: 66px;
+  --trick-w: calc(var(--hand-card-w) * var(--trick-scale));
+  --trick-h: calc(var(--hand-card-h) * var(--trick-scale));
+  height: 100dvh; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column;
+}
+body[data-layout="phone-landscape"][data-tier="L3"] {
+  --hand-card-w: 42px;
+  --hand-card-h: 60px;
+  --trick-w: calc(var(--hand-card-w) * var(--trick-scale));
+  --trick-h: calc(var(--hand-card-h) * var(--trick-scale));
+}
+body[data-layout="phone-landscape"] .topbar {
+  flex: 0 0 auto; flex-wrap: nowrap; gap: 8px;
+  padding: calc(4px + var(--safe-top)) 8px 4px;
+  min-height: 0; position: relative; z-index: 60;
+  padding-left: max(8px, var(--safe-left)); padding-right: max(8px, var(--safe-right));
+}
+body[data-layout="phone-landscape"] .brand { gap: 6px; }
+body[data-layout="phone-landscape"] .brand .logo { font-size: 18px; }
+body[data-layout="phone-landscape"] .brand .title { font-size: 14px; }
+body[data-layout="phone-landscape"] .topbar .btn {
+  padding: 5px 8px; font-size: 12px; min-height: 0;
+}
+body[data-layout="phone-landscape"] .controls { gap: 5px; flex-wrap: nowrap; }
+body[data-layout="phone-landscape"] .topbar.open .controls {
+  position: absolute; top: 100%; left: 6px; right: 6px; z-index: 61;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+  padding: 8px; box-shadow: var(--shadow);
+}
+body[data-layout="phone-landscape"][data-tier="L3"] .topbar {
+  padding-top: calc(2px + var(--safe-top)); padding-bottom: 2px;
+}
+body[data-layout="phone-landscape"][data-tier="L3"] .topbar .btn {
+  padding: 3px 7px; font-size: 11.5px;
+}
+
+/* 状态带：顶部渐变叠加条（fixed 在顶栏下沿，不占牌桌高度） */
+body[data-layout="phone-landscape"] .statusbar {
+  position: fixed; top: var(--topbar-h); left: 0; right: 0; z-index: 45;
+  border-bottom: 0;
+  background: linear-gradient(to bottom, rgba(15, 23, 42, .82) 0%, rgba(15, 23, 42, .52) 62%, rgba(15, 23, 42, 0) 100%);
+  padding: 3px max(8px, var(--safe-right)) 9px max(8px, var(--safe-left));
+}
+body[data-layout="phone-landscape"][data-tier="L3"] .statusbar {
+  padding-top: 2px; padding-bottom: 5px; gap: 4px;
+}
+
+/* 主体：牌桌毛毡铺满顶栏下方的整块区域；上下 padding 让开两条叠层 */
+body[data-layout="phone-landscape"] .board {
+  flex: 1 1 auto; min-height: 0; display: block; overflow: hidden;
+  background: radial-gradient(120% 120% at 50% 0%, var(--felt) 0%, var(--felt-2) 100%);
+  gap: 0;
+  padding: calc(var(--land-status-h, 28px) + 2px) 0 calc(var(--land-dock-h, 140px) + 2px);
+}
+body[data-layout="phone-landscape"] .table-wrap {
+  flex: 1 1 auto; height: 100%; min-height: 0; overflow: hidden; order: 0;
+}
+body[data-layout="phone-landscape"] .table {
+  width: 100%; height: 100%; min-height: 0;
+  background: transparent; border: 0; border-radius: 0; box-shadow: none;
+  padding: 2px 8px; gap: 2px;
+  grid-template-areas:
+    ".    top    ."
+    "left trick  right"
+    ".    bottom .";
+}
+body[data-layout="phone-landscape"] .seat-info {
+  max-width: 128px; font-size: 10px; padding: 2px 5px; gap: 3px;
+}
+body[data-layout="phone-landscape"] .seat-info .pcount { font-size: 10px; padding: 0 4px; }
+body[data-layout="phone-landscape"] .seat-info .badge { font-size: 9px; padding: 0 3px; }
+body[data-layout="phone-landscape"] .seat-info .badge-liang {
+  font-size: 8px; padding: 0 2px; letter-spacing: 0;
+}
+body[data-layout="phone-landscape"] .seat-info .pname {
+  flex-wrap: wrap; justify-content: center;
+}
+body[data-layout="phone-landscape"][data-tier="L3"] .seat-info {
+  max-width: 104px; padding: 1px 4px; gap: 2px;
+}
+body[data-layout="phone-landscape"][data-tier="L3"] .seat-info .badge {
+  font-size: 8px; padding: 0 2px;
+}
+body[data-layout="phone-landscape"] .trick-slot { padding: 2px; }
+body[data-layout="phone-landscape"] .center-msg {
+  font-size: 11px; padding: 4px 10px; top: calc(50% + 16px);
+}
+
+/* 手牌带：底部叠层。第一行左辅助行 + 右操作簇，第二行手牌 */
+body[data-layout="phone-landscape"] .hand-dock {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto; align-items: center;
+  column-gap: 6px; row-gap: 2px;
+  border-top: 0; box-shadow: none;
+  background: linear-gradient(to top, rgba(255,255,255,.96) 0%, rgba(255,255,255,.9) 58%, rgba(255,255,255,.62) 84%, rgba(255,255,255,0) 100%);
+  padding: 2px max(8px, var(--safe-right)) calc(4px + var(--safe-bottom)) max(8px, var(--safe-left));
+}
+body[data-layout="phone-landscape"] .hand-tabs {
+  grid-column: 1 / -1; grid-row: 1; min-width: 0;
+}
+body[data-layout="phone-landscape"] .hand-tab {
+  min-height: var(--touch-min-sm); padding: 4px 10px; font-size: 12.5px;
+}
+body[data-layout="phone-landscape"] .hand-toolbar {
+  grid-column: 1; grid-row: 2; min-width: 0; min-height: 0;
+  flex-wrap: nowrap; gap: 6px; padding: 1px 6px;
+  background: rgba(255, 255, 255, .78); border-radius: 10px;
+}
+body[data-layout="phone-landscape"] .hand-tools { flex-wrap: nowrap; gap: 5px; min-width: 0; flex: 1 1 auto; justify-content: flex-end; }
+body[data-layout="phone-landscape"] .hand-tools .btn { min-height: var(--touch-min-sm); padding: 5px 9px; font-size: 12px; }
+body[data-layout="phone-landscape"] .pev-bar {
+  grid-column: 2; grid-row: 2; justify-self: end; align-self: center;
+  max-width: 100%; position: relative;
+  display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 4px;
+}
+body[data-layout="phone-landscape"] .actionbar {
+  padding: 4px 6px; min-height: 0; flex-wrap: nowrap; gap: 6px;
+}
+body[data-layout="phone-landscape"] .actionbar .btn { min-height: var(--touch-min); }
+body[data-layout="phone-landscape"] .hand-row {
+  grid-column: 1 / -1; grid-row: 3; gap: 6px; align-items: flex-end;
+}
+body[data-layout="phone-landscape"] .hand-label { display: none; }
+body[data-layout="phone-landscape"] .hand {
+  min-height: 0; padding: 0 2px; flex: 1 1 auto;
+}
+body[data-layout="phone-landscape"] #handRow0 .card,
+body[data-layout="phone-landscape"] #handRow2 .card {
+  width: var(--hand-card-w); height: var(--hand-card-h);
+}
+body[data-layout="phone-landscape"]:not(.fs-large):not(.fs-xl) .hand .card .rank { font-size: 14px; }
+body[data-layout="phone-landscape"]:not(.fs-large):not(.fs-xl) .hand .card .suit { font-size: 17px; margin-top: 1px; }
+body[data-layout="phone-landscape"]:not(.fs-large):not(.fs-xl) .hand .card.joker .rank { font-size: 10.5px; line-height: 14px; }
+body[data-layout="phone-landscape"]:not(.fs-large):not(.fs-xl) .hand .card.joker .suit { font-size: 15px; top: 2px; }
+body[data-layout="phone-landscape"] .hand .card.selected { transform: translateY(-8px); }
+
+/* 看客：入口条 / 四家明牌在横屏叠层里占满整列 */
+body[data-layout="phone-landscape"] .spec-bar { grid-column: 1 / -1; grid-row: 1; min-height: 0; padding: 2px 8px; }
+body[data-layout="phone-landscape"] .spec-panel {
+  grid-column: 1 / -1; grid-row: 2 / span 2;
+  max-height: 58dvh; overflow-y: auto; -webkit-overflow-scrolling: touch;
+}
+body[data-layout="phone-landscape"] .spec-block { background: rgba(255, 255, 255, .96); }
+body[data-layout="phone-landscape"] .seat-hand-face .card { width: 40px; height: 57px; }
+
+/* 出牌评估覆盖层：默认隐藏，展开时浮在操作簇上方（可内部滚动，不撑高牌桌） */
+body[data-layout="phone-landscape"] #playEval {
+  display: none; position: absolute; right: 0; bottom: calc(100% + 4px);
+  width: max-content; max-width: min(92vw, 680px); max-height: 56dvh;
+  overflow-y: auto; z-index: 55;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, .35);
+  border-color: rgba(148, 163, 184, .7);
+}
+body[data-layout="phone-landscape"] #playEval[hidden] { display: none; }
+body[data-layout="phone-landscape"].eval-open #playEval { display: flex; }
+body[data-layout="phone-landscape"] .eval-toggle { min-height: var(--touch-min-sm); padding: 5px 9px; font-size: 12px; }
+
+/* ---- 手机竖屏：牌桌保留三行名牌、手牌自动两行、操作簇右下、抽屉底部上推 ---- */
+body[data-layout="phone-portrait"] .hand-tabs { order: -1; }
+body[data-layout="phone-portrait"] .hand-tab { min-height: var(--touch-min); font-size: 14px; }
+body[data-layout="phone-portrait"] .actionbar {
+  justify-content: flex-end; border: 1px solid var(--line);
+  border-radius: 999px; background: rgba(255, 255, 255, .94);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, .12);
+  padding: 4px 8px; gap: 6px;
+}
+body[data-layout="phone-portrait"] .actionbar .btn { flex: 0 0 auto; }
+body[data-layout="phone-portrait"] .actionbar .hint,
+body[data-layout="phone-portrait"] .actionbar .recommend { flex: 1 0 100%; text-align: left; }
+body[data-layout="phone-portrait"] .pev-bar { align-items: stretch; }
+body[data-layout="phone-portrait"] .info-drawer {
+  top: auto; left: 0; right: 0; bottom: 0; width: 100%;
+  max-height: 82dvh; height: auto;
+  border-radius: 18px 18px 0 0;
+  box-shadow: 0 -10px 40px rgba(15, 23, 42, .35);
+  padding-right: 0; padding-bottom: calc(6px + var(--safe-bottom));
+}
+body[data-layout="phone-portrait"] .info-drawer .drawer-head { padding-top: 10px; }
+body[data-layout="phone-portrait"] .info-drawer .drawer-body { padding-bottom: 14px; }
+body[data-layout="phone-landscape"] .info-drawer { width: min(360px, 88vw); }
+
+/* ---- 手机横屏：关键弹窗横向紧凑布局（弹窗内部滚动，不撑破可视高） ---- */
+body[data-layout="phone-landscape"] .modal { padding: 4px 6px; }
+body[data-layout="phone-landscape"] .modal-card {
+  width: min(720px, 100%);
+  max-height: calc(100dvh - var(--topbar-h) - 8px);
+  border-radius: 12px;
+}
+body[data-layout="phone-landscape"] .modal-card.small { width: min(440px, 100%); }
+body[data-layout="phone-landscape"] .modal-card.wide { width: min(760px, 100%); }
+body[data-layout="phone-landscape"] .modal-head { padding: 6px 10px; }
+body[data-layout="phone-landscape"] .modal-head h2 { font-size: 14px; }
+body[data-layout="phone-landscape"] .modal-head .close {
+  min-width: 36px; min-height: 36px; font-size: 20px; padding: 0 4px;
+}
+body[data-layout="phone-landscape"] .modal-body {
+  padding: 8px 10px; font-size: 12.5px; line-height: 1.5;
+}
+body[data-layout="phone-landscape"] .modal-foot { padding: 6px 10px; }
+body[data-layout="phone-landscape"] .declare-opts { gap: 4px; margin: 6px 0; }
+body[data-layout="phone-landscape"] .declare-opts .btn { font-size: 12px; padding: 5px 8px; }
+body[data-layout="phone-landscape"] .declare-opts .btn small { font-size: 10px; }
+body[data-layout="phone-landscape"] .decl-score { padding: 6px 8px; margin: 6px 0 2px; }
+body[data-layout="phone-landscape"] .decl-score-num { font-size: 22px; }
+body[data-layout="phone-landscape"] .decl-score-why li { font-size: 11.5px; line-height: 1.45; }
+body[data-layout="phone-landscape"] .kitty-hand { max-height: 28dvh; padding: 4px; gap: 3px; }
+body[data-layout="phone-landscape"] .kitty-hand .card { width: 38px; height: 54px; }
+body[data-layout="phone-landscape"] .kitty-strats { gap: 4px; padding: 2px; }
+body[data-layout="phone-landscape"] .kstrat { min-width: 110px; padding: 3px 6px; }
+body[data-layout="phone-landscape"] .settings-card { padding: 8px 10px; }
+body[data-layout="phone-landscape"] .ctl-row { gap: 6px; }
+body[data-layout="phone-landscape"] .score-table { font-size: 12px; }
+body[data-layout="phone-landscape"] .score-table th,
+body[data-layout="phone-landscape"] .score-table td { padding: 3px 5px; }

@@ -34,6 +34,34 @@ async function gotoAndWaitNotice(page, pathname) {
   await expect(notice).toBeHidden({ timeout: 8000 });
 }
 
+async function waitForPlayTurn(page, maxMs) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < (maxMs || 20000)) {
+    const st = await page.evaluate(() => {
+      const vis = (id) => {
+        const e = document.getElementById(id);
+        return !!e && !e.classList.contains('hidden') && !e.hidden;
+      };
+      return {
+        playEval: !document.getElementById('playEval').hidden,
+        declare: vis('modalDeclare'),
+        kitty: vis('modalKitty'),
+        result: vis('modalResult'),
+        gameOver: vis('modalGameOver'),
+      };
+    });
+    if (st.playEval) return true;
+    if (st.declare) await page.locator('#btnPassDeclare').click({ timeout: 1500 }).catch(() => {});
+    else if (st.kitty) {
+      await page.locator('#btnKittyAuto').click({ timeout: 1500 }).catch(() => {});
+      await page.locator('#btnKittyConfirm').click({ timeout: 1500 }).catch(() => {});
+    } else if (st.result) await page.locator('#btnNextRound').click({ timeout: 1500 }).catch(() => {});
+    else if (st.gameOver) await page.locator('#btnNewGame').click({ timeout: 1500 }).catch(() => {});
+    await page.waitForTimeout(120);
+  }
+  return false;
+}
+
 test('健康游戏忠告展示约 2 秒、拦截真实点击、刷新后重现且不写存储抑制', async ({ page }) => {
   const errors = trackPageErrors(page);
   await setLocalSettings(page);
@@ -200,6 +228,196 @@ test('手机视口：菜单开合可用、弹窗可开、无横向溢出', async
   expect(metrics.docScrollWidth).toBeLessThanOrEqual(metrics.innerWidth + 1);
   expect(metrics.bodyScrollWidth).toBeLessThanOrEqual(metrics.innerWidth + 1);
   expect(metrics.handDockScrollWidth).toBeLessThanOrEqual(metrics.handDockClientWidth + 1);
+
+  expect(errors).toEqual([]);
+});
+
+test('手机横屏 844×390：牌桌撑满全屏、状态/手牌叠加、抽屉与原弹窗紧凑可用', async ({ page }) => {
+  const errors = trackPageErrors(page);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await setLocalSettings(page); // declareThinkMs=15000，避免初始流程弹窗挡住点击
+  await gotoAndWaitNotice(page);
+  await expect(page.locator('#hand0 .card')).toHaveCount(25);
+
+  const shell = await page.evaluate(() => {
+    const b = document.body;
+    const cs = (sel) => getComputedStyle(document.querySelector(sel));
+    const r = (sel) => document.querySelector(sel).getBoundingClientRect();
+    return {
+      layout: b.getAttribute('data-layout'),
+      tier: b.getAttribute('data-tier'),
+      scrollH: document.documentElement.scrollHeight,
+      scrollW: document.documentElement.scrollWidth,
+      vh: window.innerHeight, vw: window.innerWidth,
+      tableBorder: cs('.table').borderTopWidth,
+      tableRadius: cs('.table').borderTopLeftRadius,
+      statusPos: cs('#statusbar').position,
+      dockPos: cs('#handDock').position,
+      dockBottom: Math.round(r('#handDock').bottom),
+      tableH: Math.round(r('.table').height),
+      boardH: Math.round(r('.board').height),
+      topbarH: Math.round(r('.topbar').height),
+      evalToggleHidden: document.getElementById('btnEvalToggle').hidden,
+    };
+  });
+  expect(shell.layout).toBe('phone-landscape');
+  expect(shell.tier).toBe('L2');
+  expect(shell.scrollH).toBeLessThanOrEqual(shell.vh + 1);
+  expect(shell.scrollW).toBeLessThanOrEqual(shell.vw + 1);
+  expect(shell.tableBorder).toBe('0px');
+  expect(shell.tableRadius).toBe('0px');
+  expect(shell.statusPos).toBe('fixed');
+  expect(shell.dockPos).toBe('fixed');
+  expect(shell.dockBottom).toBeLessThanOrEqual(shell.vh + 1);
+  // 牌桌区域占满顶栏下方，并且手牌带叠加在牌桌区域内（不是把牌桌挤出页面）。
+  expect(shell.tableH).toBeGreaterThan(100);
+  expect(shell.boardH).toBeGreaterThanOrEqual(shell.vh - shell.topbarH - 2);
+
+  // 主牌药丸 → 右侧「本局信息」抽屉
+  await page.click('#chipTrump');
+  await expect(page.locator('#infoDrawer')).toBeVisible();
+  await expect(page.locator('#infoDrawerBody')).toContainText('当前定主');
+  await expect(page.locator('#infoDrawerBody')).toContainText('本局得分');
+  await expect(page.locator('#infoDrawerBody')).toContainText('对局概况');
+  const drawer = await page.locator('#infoDrawer').boundingBox();
+  expect(drawer.y).toBeLessThanOrEqual(1);
+  expect(drawer.height).toBeGreaterThanOrEqual(shell.vh - 2);
+
+  // 抽屉内入口 → 原 #modalCounter 横向紧凑、内部可滚
+  await page.click('#infoBtnCounter');
+  await expect(page.locator('#modalCounter')).toBeVisible();
+  await expect(page.locator('#infoDrawer')).toBeHidden();
+  const counter = await page.evaluate(() => {
+    const card = document.querySelector('#modalCounter .modal-card').getBoundingClientRect();
+    const body = document.querySelector('#modalCounter .modal-body');
+    return {
+      bottom: Math.round(card.bottom), vh: window.innerHeight,
+      w: Math.round(card.width), sw: body.scrollWidth, cw: body.clientWidth,
+    };
+  });
+  expect(counter.bottom).toBeLessThanOrEqual(counter.vh + 1);
+  expect(counter.sw).toBeLessThanOrEqual(counter.cw + 1);
+  await page.locator('[data-close="modalCounter"]').click();
+
+  // 设置弹窗同样限高在可视区内，弹窗体内部滚动
+  await page.click('#btnSettings');
+  await expect(page.locator('#modalSettings')).toBeVisible();
+  const settings = await page.evaluate(() => {
+    const card = document.querySelector('#modalSettings .modal-card').getBoundingClientRect();
+    const body = document.querySelector('#modalSettings .modal-body');
+    return {
+      bottom: Math.round(card.bottom), vh: window.innerHeight,
+      bodySH: body.scrollHeight, bodyCH: body.clientHeight,
+      overflowY: getComputedStyle(body).overflowY,
+    };
+  });
+  expect(settings.bottom).toBeLessThanOrEqual(settings.vh + 1);
+  expect(settings.bodySH).toBeGreaterThan(settings.bodyCH);
+  expect(settings.overflowY).toBe('auto');
+  await page.locator('[data-close="modalSettings"]').click();
+
+  expect(errors).toEqual([]);
+});
+
+test('手机横屏出牌评估折叠为「推荐▾」覆盖层并可展开/收起', async ({ page }) => {
+  test.setTimeout(60000);
+  const errors = trackPageErrors(page);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await setLocalSettings(page, { declareThinkMs: 0 });
+  await gotoAndWaitNotice(page);
+  await expect(page.locator('#hand0 .card')).toHaveCount(25);
+  const reached = await waitForPlayTurn(page, 25000);
+  expect(reached).toBe(true);
+
+  const toggle = page.locator('#btnEvalToggle');
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#playEval')).toBeHidden();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#playEval')).toBeVisible();
+  const box = await page.evaluate(() => {
+    const b = document.body;
+    const p = document.getElementById('playEval').getBoundingClientRect();
+    const t = document.querySelector('.table').getBoundingClientRect();
+    const a = document.getElementById('actionbar').getBoundingClientRect();
+    return {
+      evalOpen: b.classList.contains('eval-open'),
+      pevLeft: Math.round(p.left), pevTop: Math.round(p.top),
+      pevRight: Math.round(p.right), pevBottom: Math.round(p.bottom),
+      armTop: Math.round(a.top), armLeft: Math.round(a.left),
+      vw: window.innerWidth, vh: window.innerHeight,
+      scrollH: document.documentElement.scrollHeight,
+      tableVisible: t.width > 100 && t.height > 100,
+      pevInsideViewport: p.left >= -1 && p.right <= window.innerWidth + 1 &&
+        p.top >= -1 && p.bottom <= window.innerHeight + 1,
+      pevAboveActionbar: p.bottom <= a.top + 1,
+    };
+  });
+  expect(box.evalOpen).toBe(true);
+  expect(box.pevInsideViewport).toBe(true);
+  expect(box.pevAboveActionbar).toBe(true);
+  expect(box.scrollH).toBeLessThanOrEqual(box.vh + 1);
+  expect(box.tableVisible).toBe(true);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#playEval')).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test('手机竖屏 390×844：单屏不滚、手牌自动两行、抽屉底部上推、触摸端双人标签', async ({ page }) => {
+  const errors = trackPageErrors(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setLocalSettings(page, { partnerHuman: true });
+  await gotoAndWaitNotice(page);
+  await expect(page.locator('#hand0 .card')).toHaveCount(25);
+
+  // 双人同屏（触摸端）：P1/P2 标签切换，不同时堆两行手牌
+  await expect(page.locator('#handTabs')).toBeVisible();
+  await expect(page.locator('#handTab0')).toHaveClass(/active/);
+  await expect(page.locator('#handRow0')).toBeVisible();
+  await expect(page.locator('#handRow2')).toBeHidden();
+  await page.click('#handTab2');
+  await expect(page.locator('#handRow2')).toBeVisible();
+  await expect(page.locator('#handRow0')).toBeHidden();
+  await expect(page.locator('#handToolbar2')).toBeVisible();
+  await expect(page.locator('#handToolbar1')).toBeHidden();
+  await expect(page.locator('#hand2 .card')).toHaveCount(25);
+  await page.click('#handTab0');
+  await expect(page.locator('#handRow0')).toBeVisible();
+  await expect(page.locator('#handRow2')).toBeHidden();
+
+  const metrics = await page.evaluate(() => {
+    const b = document.body;
+    const hand = document.getElementById('hand0');
+    const cols = getComputedStyle(hand).gridTemplateColumns.trim().split(/\s+/).filter(Boolean);
+    return {
+      layout: b.getAttribute('data-layout'),
+      tier: b.getAttribute('data-tier'),
+      scrollH: document.documentElement.scrollHeight,
+      scrollW: document.documentElement.scrollWidth,
+      vh: window.innerHeight, vw: window.innerWidth,
+      handTwoRow: hand.classList.contains('hand-two-row'),
+      cols: cols.length,
+      cardCount: hand.querySelectorAll('.card').length,
+    };
+  });
+  expect(metrics.layout).toBe('phone-portrait');
+  expect(metrics.tier).toBe('L2');
+  expect(metrics.scrollH).toBeLessThanOrEqual(metrics.vh + 1);
+  expect(metrics.scrollW).toBeLessThanOrEqual(metrics.vw + 1);
+  expect(metrics.handTwoRow).toBe(true);
+  expect(metrics.cols).toBe(Math.ceil(metrics.cardCount / 2));
+
+  // 主牌药丸 → 底部上推抽屉（贴底、宽度铺满）
+  await page.click('#chipTrump');
+  await expect(page.locator('#infoDrawer')).toBeVisible();
+  const drawer = await page.locator('#infoDrawer').boundingBox();
+  expect(Math.round(drawer.y + drawer.height)).toBeGreaterThanOrEqual(metrics.vh - 2);
+  expect(Math.round(drawer.width)).toBe(metrics.vw);
+  await expect(page.locator('#infoDrawerBody')).toContainText('当前定主');
+  await page.click('#btnInfoDrawerClose');
+  await expect(page.locator('#infoDrawer')).toBeHidden();
 
   expect(errors).toEqual([]);
 });

@@ -103,7 +103,7 @@
 - `test/dom.js` 使用 `jsdom` 加载 `index.html`/脚本/样式，检查 DOM 结构、类名、状态变化与关键文本。
 - `test/online.js` 使用真实 `server.js` + jsdom 页面模拟多个真人玩家、机器人、看客，验证端到端流程。
 - `test/deploy/*.test.sh` 使用 Bash/OpenSSL 断言与临时目录：用本地 git/`file://` fixture 验证 `local-user-source.sh` 的环境×版本策略、manifest 生成与 GitHub 镜像候选生成，source `dep/lib/*.sh` 验证模板渲染与白名单清单解析，执行 `local-user-deploy.sh --dry-run` 正反例矩阵（含清单缺失/坏哈希/环境不一致），source `dep/tls-cert.sh`（入口加 `BASH_SOURCE` 守卫）验证参数/配置/登记/认证解析/证书 SAN/部署前检查；不调用真实 certbot/Nginx、不写系统目录。
-- `e2e/game.spec.js` 使用 Playwright Chromium，`playwright.config.js` 的 `webServer` 启动真实 `node server.js`（测试端口与临时 `SS_DATA`），覆盖健康忠告、设置/规则弹窗、双人同屏、在线双页开桌落座与移动端；首次安装需 `npx playwright install chromium`。
+- `e2e/game.spec.js` 使用 Playwright Chromium，`playwright.config.js` 的 `webServer` 启动真实 `node server.js`（测试端口与临时 `SS_DATA`），覆盖健康忠告、设置/规则弹窗、双人同屏、在线双页开桌落座、移动端菜单与无横向溢出、手机横屏全屏叠层/抽屉/紧凑弹窗/「推荐▾」评估覆盖层、手机竖屏单屏两行手牌与双人标签；首次安装需 `npx playwright install chromium`。
 - 欢迎页与真实部署仍通过人工检查清单、截图、`curl`、浏览器 DevTools 完成。
 
 ---
@@ -162,10 +162,10 @@ npm run test:all        # core + jsdom + e2e
 | T-AUTO | `test/auto.js` | 策略与托管 | 无 | 六种策略出牌多样性/合法性、整局四家出完、分数守恒、候选评估 | `node test/auto.js` |
 | T-SERVER | `test/server.js` | 服务端/协议集成 | 无 | 房间大厅、动作校验、定主两阶段、快照脱敏、静态/缓存/gzip、WS/鉴权/心跳、记录持久化、命名 | `node test/server.js` |
 | T-HEALTH | `test/health-notice.js` | 健康忠告组件时序/输入 | 无 | 假 DOM/假时钟：首屏 2 秒、180ms 淡出、真实输入拦截、程序化事件放行、BFCache 重放、可见性暂停/恢复、无持久化访问 | `node test/health-notice.js` |
-| T-DOM | `test/dom.js` | DOM/CSS/交互契约 | `jsdom`（缺失打印 SKIP） | 页面结构、统一布局模式（五类形态 + L0–L3 分级）、三栏/响应式契约、状态条、评估、前几轮、规则/结算/托管、双人同屏、思考流程、健康忠告静态契约、无 JS 错误 | `node test/dom.js` 或 `npm run test:dom`（包装拒绝 SKIP） |
+| T-DOM | `test/dom.js` | DOM/CSS/交互契约 | `jsdom`（缺失打印 SKIP） | 页面结构、统一布局模式（五类形态 + L0–L3 分级）、三栏/响应式契约、状态条、评估、前几轮、规则/结算/托管、双人同屏与触摸 P1/P2 标签、通知抽屉、横屏「推荐▾」、竖屏两行手牌、思考流程、健康忠告静态契约、无 JS 错误 | `node test/dom.js` 或 `npm run test:dom`（包装拒绝 SKIP） |
 | T-ONLINE | `test/online.js` | 端到端在线 | `jsdom`（缺失打印 SKIP） | 真实服务 + 多页面：开桌/落座/转桌、看客、托管与接管、回顾落盘、离开回单机、反复进出、定主两阶段 | `node test/online.js` 或 `npm run test:online`（包装拒绝 SKIP） |
 | T-DEPLOY | `test/deploy/nginx-render.test.sh`、`local-source.test.sh`、`local-dryrun.test.sh`、`tls-cert.test.sh`、`run.sh` | 部署脚本/源码准备/模板/证书工具测试 | Bash、Git、OpenSSL（无 npm） | `local-user-source.sh` 离线 fixture 矩阵（环境×版本策略、manifest/SHA-256、tar 排除项）；模板渲染 smoke（single/split/端口/证书目录/路由/敏感路径/残留占位失败）；`local-user-deploy.sh --dry-run` 正反例矩阵（含清单缺失/坏哈希/环境不一致）；`tls-cert.sh` CLI/root 守卫/配置/登记/认证解析/证书配对与 SAN/部署前检查 | `npm run test:deploy` 或 `bash test/deploy/run.sh` |
-| T-E2E | `e2e/game.spec.js`、`playwright.config.js` | 真实浏览器端到端 | `@playwright/test` + Chromium | 健康忠告展示/拦截/刷新重放/无存储抑制；规则与设置弹窗、双人同屏与字号；在线开桌/房间列表加入/双页落座开局；手机菜单开合、弹窗、无横向溢出 | `npm run test:e2e` |
+| T-E2E | `e2e/game.spec.js`、`playwright.config.js` | 真实浏览器端到端 | `@playwright/test` + Chromium | 健康忠告展示/拦截/刷新重放/无存储抑制；规则与设置弹窗、双人同屏与字号；在线开桌/房间列表加入/双页落座开局；手机菜单开合、弹窗、无横向溢出；手机横屏全屏叠层/信息抽屉/紧凑弹窗/「推荐▾」评估覆盖层；手机竖屏单屏两行手牌/底部抽屉/双人 P1-P2 标签 | `npm run test:e2e` |
 | T-DOCS | `test/docs-links.js` | 文档链接检查 | 无 | README/AGENTS/CONTRIBUTING/SECURITY/`doc/**/*.md`/`.github/**/*.md` 相对链接目标存在性 | `node test/docs-links.js` 或 `npm run test:docs` |
 
 > 注意：`dom`、`online` 在找不到 `jsdom` 时会打印 `SKIP` 并以退出码 0 结束。因此 CI/发布门禁必须通过 `test/run.js`/`npm run test:jsdom` 检查日志中确实出现成功标记且无 `SKIP`/`FAIL`，不能只看裸 `node` 命令的退出码。
@@ -186,7 +186,7 @@ npm run test:all        # core + jsdom + e2e
 | T-DOM | `npm run test:dom`（需 jsdom） | 退出码 0，输出 `ALL DOM TESTS PASSED` 且无 `SKIP`/`FAIL` | 18 个章节：DOM/CSS 契约、弹窗、布局、移动端、双人同屏、规则文案、无 JS 运行时错误。 |
 | T-ONLINE | `npm run test:online`（需 jsdom） | 退出码 0，输出 `online: passed=<N> failed=0` 且无 `SKIP`/`FAIL` | 11 个端到端章节：真实 `server.js` + jsdom 页面。 |
 | T-DEPLOY | `npm run test:deploy` | 退出码 0，输出 `deploy: passed=<N> failed=0` 且无 `FAIL`/`SKIP` | 源码准备离线 fixture 矩阵、模板渲染 smoke、dry-run 正反例（含 manifest 校验）、证书脚本 CLI/配置/证书函数桩测试（不执行真实签发/部署）。 |
-| T-E2E | `npm run test:e2e` | 退出码 0，输出 `N passed`，无 `skipped`/`failed` | Chromium 真实页面：健康忠告、规则/设置/双人同屏、在线双页、移动端。 |
+| T-E2E | `npm run test:e2e` | 退出码 0，输出 `N passed`，无 `skipped`/`failed` | Chromium 真实页面：健康忠告、规则/设置/双人同屏、在线双页、移动端菜单、手机横屏叠层/抽屉/紧凑弹窗/评估覆盖层、手机竖屏两行手牌/底部抽屉/双人标签。 |
 | T-DOCS | `node test/docs-links.js` | 退出码 0，输出 `broken=0` | 文档相对链接目标存在性。 |
 
 **判定规则**：退出码 0 + 对应成功标记 + 日志无 `FAIL`/`FAILED`；`dom`/`online` 必须确认不是 `SKIP`（缺 jsdom 时裸命令仍以 0 退出，包装脚本会失败）。`node test/run.js core`/`jsdom`/`e2e`/`all` 统一执行这些检查。若通过数明显变化，应在提交说明/测试报告中记录新增或调整的用例，但不要把固定数字写死为门禁。
@@ -269,7 +269,8 @@ npm run test:all        # core + jsdom + e2e
 | 理牌分组/发牌牌风 | 六组排序、拖拽整组（含触屏 400ms）契约、默认/重置顺序、牌风选项与设置持久化。 | FR-02/08/14/15 |
 | 侧栏/回顾空态/大图标 | 左栏主牌大图标、得分与分牌明细；右栏回顾/欢迎图/人员卡；空态正确。 | FR-12/13 |
 | 三栏布局 | `.board` 三列网格；桌面 ≥1000px 不整块隐藏侧栏；窄屏/矮屏上下堆叠与媒体查询；牌桌 3×3 网格、四方名牌与中央出牌区。 | FR-14 |
-| 统一布局模式 / 降级分级 | `computeLayout` 纯函数覆盖 5 类形态（pc / pad 横竖屏 / phone 横竖屏）与 L0–L3（PC 紧凑、手机 L2、横屏 <340 / 特大字号 / 窄屏双人 L3）；932px 宽横屏识别为 phone；body 写 `data-layout/data-device/data-orient/data-tier` 与 `layout-*/tier-l*` class；手机状态带强制单行缩减；横屏宽 844 仍走 pev 缩减版；设计令牌与 `data-component` 语义标记齐全。 | FR-14 |
+| 统一布局模式 / 降级分级 | `computeLayout` 纯函数覆盖 5 类形态（pc / pad 横竖屏 / phone 横竖屏）与 L0–L3（PC 紧凑、手机 L2、横屏 <340 / 特大字号 / 窄屏双人 L3）；932px 宽横屏识别为 phone；body 写 `data-layout/data-device/data-orient/data-tier` 与 `layout-*/tier-l*` class；手机状态带强制单行缩减；横屏宽 844 仍走 pev 缩减版；设计令牌与 `data-component` 语义标记齐全；第 2 步静态 CSS/HTML/JS 契约（P1/P2 标签、看客入口条、抽屉、横屏评估覆盖层、两行手牌）齐备。 | FR-14 |
+| 第 2 步手机/抽屉/双人/看客 | 主牌药丸按钮打开/关闭统一「本局信息」抽屉，内容含当前定主/本局得分/对局概况/本房人员，抽屉内入口切到原 `#modalCounter/#modalRecent/#modalLiveScore`；手机横屏「推荐▾」默认收起、点击切 `body.eval-open` 与 `aria-expanded`；手机竖屏 25 张手牌自动 `hand-two-row` 且列数 `ceil(n/2)`；触摸端双人 `handTabMode/syncHandTabs` 与点击 `#handTab0/#handTab2` 只显隐当前手牌/工具栏，PC 恢复两行；恢复 PC 后覆盖层复位。 | FR-07/12/14 |
 | 玩家取名策略 | 浏览器端 `naming.js` 生成与校验与 Node 一致。 | FR-16 |
 | 庄/定主徽章 | 桌面/手牌/侧栏徽章展示与定主信息一致。 | FR-03/12 |
 | 推荐出牌/牌型标签 | 选牌牌型标签、推荐出牌轮换、评估候选显示。 | FR-09/12 |
@@ -293,7 +294,7 @@ npm run test:all        # core + jsdom + e2e
 | 真人自选方位 | 第 2 人自动坐北；转看客；看客自选西落座；原座位空出；座位状态实时同步。 | FR-17 |
 | 坐东指定机器人 | 空位设机器人、两台机器人文雅名不重复、`bots[]` 标记、坐下真人恢复为真人；三缺一/二缺二适配。 | FR-17/18 |
 | 开局·屏幕转桌 | 四座齐开局进入定主；机器人徽章；进入在线后本地思考复位；A（东）视角座位位置（自己下方、下一家右、对家上、上一家左）；B（西）视角转桌；`d()/a()` 换算；无重复牌背。 | FR-18/19 |
-| 第 5 个真人→看客 | 满员第 5 人自动看客；看客 `spec-mode`、无自己的手牌、看客面板四家明牌各 25 张；无旧底牌弹窗/旧说明；牌桌仍四人名牌。 | FR-17/19 |
+| 第 5 个真人→看客 | 满员第 5 人自动看客；看客 `spec-mode`、无自己的手牌、看客入口条 `#specBar` 显示且 `#btnSpecToggle` 折叠/展开 `#specPanel`（文案与 `aria-expanded` 同步）、看客面板四家明牌各 25 张；无旧底牌弹窗/旧说明；牌桌仍四人名牌；看客点主牌药丸打开本局信息抽屉（含房间号）并可关闭。 | FR-17/19 |
 | 看客记牌器/本房人员 | 看客记牌器可开关且底牌计数 0/未标注；在座真人/看客都能在右栏“本房人员”看到四方座位、真人/机器人/看客计数与在线/掉线/接管/托管徽章；自己标识正确；不把在座真人误列看客。 | FR-13/17 |
 | 第一轮出牌 | 托管由服务端执行；真人 pending 时显示“出牌”按钮且不被定主按钮覆盖；看客/非当前玩家无操作。 | FR-11/19/20 |
 | 真人退出→机器人接管 | 牌局中离开保留座位，他人看到“🤖接管中”；本房人员标“掉线 + 接管中”，仍计真人席；机器人接管打完整局。 | FR-20 |
@@ -334,6 +335,9 @@ npm run test:all        # core + jsdom + e2e
 | 规则/设置/双人同屏 | 规则弹窗打开/关闭与正文；设置弹窗打开/关闭；切换对家为真人对局重开并出现玩家 2 工具栏与 25 张手牌；字号按钮切换 `fs-large/fs-xl`；无页面错误。 | FR-07/09/12/14/15 |
 | 在线双页 | A 开桌获得二字房名并落座东；B 通过房间列表点选房名、填昵称加入并落座北；A 将西/南设为机器人并开始；双方大厅关闭、进入在线牌局、成员卡展示“东家/北家”、状态条显示房名。 | FR-16/17/18/19 |
 | 手机视口 | 390×844 下菜单按钮可见、初始 `aria-expanded=false`、展开后顶栏 `.open` 且规则按钮可见、规则弹窗可开/关；收起后页面/body/手牌区 `scrollWidth` 不超过视口/容器宽度。 | FR-12/14 |
+| 手机横屏（第 2 步） | 844×390 下 `data-layout=phone-landscape`、`L2`；无整页滚动/横向溢出；牌桌去白边圆角并占满顶栏下方，状态带与手牌带 fixed 叠加；主牌药丸打开右侧本局信息抽屉；抽屉内记牌入口切到原弹窗且紧凑限高、内部可滚；设置弹窗限高且 body 内部滚动。 | FR-12/14/21 |
+| 手机横屏评估覆盖层（第 2 步） | 844×390 进入出牌回合后 `#btnEvalToggle` 可见、`aria-expanded=false`、`#playEval` 隐藏；点击后 `body.eval-open`、`aria-expanded=true`、评估覆盖层在视口内且位于操作栏上方、不撑高页面；再点收起。 | FR-09/14 |
+| 手机竖屏双人（第 2 步） | 390×844 双人同屏显示 P1/P2 标签并只显示当前手牌/工具栏，点 P2 切到玩家 2 且 25 张牌仍在 DOM；单屏无滚动/横向溢出；手牌 `hand-two-row` 且列数 `ceil(n/2)`；主牌药丸打开底部上推抽屉（宽铺满、贴底）。 | FR-07/12/14 |
 
 ---
 
@@ -345,8 +349,9 @@ npm run test:all        # core + jsdom + e2e
 | --- | --- | --- |
 | 单机整局 | 桌面 Chrome 打开 `index.html`（或静态服务器），完成定主/扣底/多轮出牌至结算 | 无卡顿/错位/控制台错误；得分、抠底、升级正确；下一局与回顾可用。 |
 | 双人同屏 | 设置中开启对家真人，完成两个真人轮流出牌与托管 | 两套工具栏/手牌/分组独立；操作权不串；设置恢复。 |
-| 手机竖屏 | 360×640、390×844、430×932 等视口 | 侧栏隐藏/上下布局；顶栏收进菜单；手牌永不内部滚动且无横向溢出；出牌评估仅缩减版；按钮可点。 |
-| 手机横屏/平板 | 844×390、768×1024、1024×768 | 牌桌/手牌空间合理，整页滚动兜底；顶栏图标模式；无重叠遮挡。 |
+| 手机竖屏 | 360×640、390×844、430×932 等视口 | 侧栏隐藏/单屏壳；顶栏收进菜单；牌多自动两行；手牌永不内部滚动且无横向溢出；信息抽屉底部上推；双人同屏 P1/P2 标签切换；按钮可点。 |
+| 手机横屏 | 844×390、667×375、568×320（L3） | 牌桌毛毡铺满全屏、状态带/手牌带叠加、四家名牌与操作簇在视口内、无整页滚动；「推荐▾」覆盖层可展开；信息抽屉右侧滑出；关键弹窗限高内滚；568×320 进入 L3 仍保留核心要素。 |
+| 平板 | 768×1024、820×1180、1180×820、1024×768 | 布局形态、三乘三牌桌与手牌空间合理，整页滚动策略符合第 3 步 PAD 设计；顶栏图标模式；无重叠遮挡。 |
 | 大屏/高分辨率 | 1920×1080、2560×1440 | 牌桌 `--trick-scale` 放大合适；三栏对齐；不溢出。 |
 | 字号/全屏 | 切换 `Aa` 三档、进入/退出全屏、Esc | 字号与牌面等比；全屏滚动/触摸处理正常，退出恢复布局。 |
 | 叠放/拖拽 | 设置五个区域四档；鼠标拖拽整组；触屏长按 400ms 拖动 | 各区叠放变化且可读；分组顺序持久化；对子不拆散。 |
@@ -510,7 +515,7 @@ npm run test:all        # core + jsdom + e2e
 - [ ] `npm run test:e2e` 退出码 0，Playwright 输出 `N passed` 且无 `skipped/failed`
 - [ ] `bash -n dep/*.sh dep/lib/*.sh test/deploy/*.sh` 与 `git diff --check` 通过
 - [ ] 检查日志无 `SKIP`、无未捕获异常、无端口/临时目录残留
-- [ ] 修改涉及界面时完成多视口人工检查（E2E 覆盖健康忠告、设置/规则、双人同屏、在线双页与手机无横向溢出）
+- [ ] 修改涉及界面时完成多视口人工检查（E2E 覆盖健康忠告、设置/规则、双人同屏、在线双页、手机无横向溢出、手机横屏叠层/抽屉/紧凑弹窗/评估覆盖层与手机竖屏两行手牌/双人标签）
 - [ ] 修改涉及健康忠告时实测打开、刷新、BFCache 重放与真实输入拦截
 - [ ] 修改涉及服务端/协议时完成 HTTPS/WSS、single/split 路由、根 `/api/` 与敏感路径屏蔽检查
 - [ ] 修改涉及源码准备/部署脚本/模板/证书工具时运行 `npm run test:deploy`（含 `local-user-source.sh` fixture 与 dry-run manifest 校验），并按改动范围执行目标机/实机 `--check-public`、证书签发/续期与 Nginx reload 验收
