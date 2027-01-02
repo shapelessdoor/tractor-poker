@@ -421,3 +421,303 @@ test('手机竖屏 390×844：单屏不滚、手牌自动两行、抽屉底部�
 
   expect(errors).toEqual([]);
 });
+
+test('PC 桌面：顶栏+状态条单行应用栏、左右信息栏常驻、Esc 关闭非阻断层、F 全屏', async ({ page }) => {
+  const errors = trackPageErrors(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await setLocalSettings(page);
+  await gotoAndWaitNotice(page);
+  await expect(page.locator('#hand0 .card')).toHaveCount(25);
+
+  const shell = await page.evaluate(() => {
+    const r = (sel) => document.querySelector(sel).getBoundingClientRect();
+    const cs = (sel) => getComputedStyle(document.querySelector(sel));
+    return {
+      layout: document.body.getAttribute('data-layout'),
+      tier: document.body.getAttribute('data-tier'),
+      topbar: r('.topbar').toJSON(), status: r('#statusbar').toJSON(),
+      sideL: r('.side-left').toJSON(), sideR: r('.side-right').toJSON(),
+      board: r('.board').toJSON(),
+      sideLDisp: cs('.side-left').display, sideRDisp: cs('.side-right').display,
+      statusWrap: cs('#statusbar').flexWrap,
+      scrollH: document.documentElement.scrollHeight, scrollW: document.documentElement.scrollWidth,
+      vh: window.innerHeight, vw: window.innerWidth,
+      railHidden: document.getElementById('btnRailToggle').hidden,
+    };
+  });
+  expect(shell.layout).toBe('pc');
+  expect(shell.tier).toBe('L0');
+  // 顶栏与状态条同一行（top 相同、高度一致），且纵向不折行。
+  expect(Math.round(shell.topbar.top)).toBe(0);
+  expect(Math.round(shell.status.top)).toBe(0);
+  expect(Math.round(shell.topbar.height)).toBe(Math.round(shell.status.height));
+  expect(shell.status.left).toBeGreaterThan(shell.topbar.width - 2);
+  expect(shell.status.right).toBeLessThanOrEqual(shell.vw + 1);
+  expect(shell.statusWrap).toBe('nowrap');
+  // 左右信息栏常驻、牌桌在中间三栏内。
+  expect(shell.sideLDisp).toBe('flex');
+  expect(shell.sideRDisp).toBe('flex');
+  expect(shell.sideL.width).toBeGreaterThan(150);
+  expect(shell.sideR.width).toBeGreaterThan(180);
+  expect(shell.board.top).toBeGreaterThanOrEqual(shell.topbar.bottom - 1);
+  expect(shell.railHidden).toBe(true);
+  expect(shell.scrollH).toBeLessThanOrEqual(shell.vh + 1);
+  expect(shell.scrollW).toBeLessThanOrEqual(shell.vw + 1);
+
+  // Esc 关闭非阻断弹窗（规则）
+  await page.click('#btnRules');
+  await expect(page.locator('#modalRules')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#modalRules')).toHaveClass(/hidden/);
+
+  // 输入控件聚焦时 Esc / F 不抢键
+  await page.click('#btnSettings');
+  await expect(page.locator('#modalSettings')).toBeVisible();
+  await page.focus('#partnerBot');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#modalSettings')).toBeVisible();
+  await page.keyboard.press('Escape'); // 焦点已从 select 移开？先点标题空白确保 target 非输入
+  await page.locator('#modalSettings .modal-head h2').click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#modalSettings')).toHaveClass(/hidden/);
+
+  // Esc 关闭统一信息抽屉并同步 aria-expanded
+  await page.click('#chipTrump');
+  await expect(page.locator('#infoDrawer')).toBeVisible();
+  await expect(page.locator('#chipTrump')).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#infoDrawer')).toBeHidden();
+  await expect(page.locator('#chipTrump')).toHaveAttribute('aria-expanded', 'false');
+
+  // Esc 不关闭阻断型流程弹窗（#modalDeclare 无 [data-close]）
+  await page.evaluate(() => document.getElementById('modalDeclare').classList.remove('hidden'));
+  await page.locator('body').click({ position: { x: 5, y: 5 } }).catch(() => {});
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#modalDeclare')).toBeVisible();
+  await page.evaluate(() => document.getElementById('modalDeclare').classList.add('hidden'));
+
+  // F 全屏快捷键（stub requestFullscreen，避免无头浏览器限制）
+  await page.evaluate(() => {
+    window.__fsCalls = 0;
+    const de = document.documentElement;
+    de.requestFullscreen = function () { window.__fsCalls++; return Promise.resolve(); };
+  });
+  await page.locator('body').click({ position: { x: 5, y: 5 } }).catch(() => {});
+  await page.keyboard.press('f');
+  expect(await page.evaluate(() => window.__fsCalls)).toBe(1);
+  await page.locator('#btnSettings').click();
+  await page.focus('#partnerBot');
+  await page.keyboard.press('f');
+  expect(await page.evaluate(() => window.__fsCalls)).toBe(1);
+  await page.locator('[data-close="modalSettings"]').click();
+
+  // 进入出牌阶段后再验证 hover / 点击选牌（定主阶段点牌不进入选牌）
+  const reached = await waitForPlayTurn(page, 25000);
+  expect(reached).toBe(true);
+  // 鼠标 hover 与点击选牌反馈（非唯一反馈：selected 类 + 位移）
+  // 取最右一张牌（叠放时只有它整张露出，不会被后一张盖住）
+  const card = page.locator('#hand0 .card').last();
+  const idleBox = await card.boundingBox();
+  await card.hover();
+  await page.waitForTimeout(180);
+  const hoverBox = await card.boundingBox();
+  expect(hoverBox.y).toBeLessThan(idleBox.y);
+  await card.click();
+  await expect(card).toHaveClass(/selected/);
+
+  expect(errors).toEqual([]);
+});
+
+test('PC 紧凑档 1024×768：L1 单行应用栏不挤爆、三栏与完整出牌评估保留', async ({ page }) => {
+  const errors = trackPageErrors(page);
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await setLocalSettings(page);
+  await gotoAndWaitNotice(page);
+  await expect(page.locator('#hand0 .card')).toHaveCount(25);
+  const shell = await page.evaluate(() => {
+    const r = (sel) => document.querySelector(sel).getBoundingClientRect();
+    const sb = document.getElementById('statusbar');
+    return {
+      layout: document.body.getAttribute('data-layout'),
+      tier: document.body.getAttribute('data-tier'),
+      topbarH: Math.round(r('.topbar').height),
+      statusH: Math.round(r('#statusbar').height),
+      statusOverflow: sb.scrollWidth > sb.clientWidth + 1,
+      sideLDisp: getComputedStyle(document.querySelector('.side-left')).display,
+      sideRDisp: getComputedStyle(document.querySelector('.side-right')).display,
+      tableW: Math.round(r('.table').width),
+      cardW: Math.round(r('#hand0 .card').width),
+      cardH: Math.round(r('#hand0 .card').height),
+      scrollH: document.documentElement.scrollHeight,
+      scrollW: document.documentElement.scrollWidth,
+      vh: window.innerHeight, vw: window.innerWidth,
+    };
+  });
+  expect(shell.layout).toBe('pc');
+  expect(shell.tier).toBe('L1');
+  expect(shell.topbarH).toBe(shell.statusH);
+  expect(shell.statusOverflow).toBe(false);
+  expect(shell.sideLDisp).toBe('flex');
+  expect(shell.sideRDisp).toBe('flex');
+  expect(shell.tableW).toBeGreaterThan(420);
+  expect(shell.cardW).toBe(52);
+  expect(shell.cardH).toBe(74);
+  expect(shell.scrollH).toBeLessThanOrEqual(shell.vh + 1);
+  expect(shell.scrollW).toBeLessThanOrEqual(shell.vw + 1);
+  expect(errors).toEqual([]);
+});
+
+test('PAD 横屏 1180×820：左侧对局信息栏可收起、评估横条可展开、底部 58×83 大手牌', async ({ browser }) => {
+  test.setTimeout(60000);
+  const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true });
+  const page = await ctx.newPage();
+  const errors = trackPageErrors(page);
+  await setLocalSettings(page, { declareThinkMs: 0 });
+  await gotoAndWaitNotice(page);
+  await expect(page.locator('#hand0 .card')).toHaveCount(25);
+
+  const base = await page.evaluate(() => {
+    const r = (sel) => document.querySelector(sel).getBoundingClientRect();
+    const card = document.querySelector('#hand0 .card').getBoundingClientRect();
+    return {
+      layout: document.body.getAttribute('data-layout'),
+      tier: document.body.getAttribute('data-tier'),
+      sideLDisp: getComputedStyle(document.querySelector('.side-left')).display,
+      sideRDisp: getComputedStyle(document.querySelector('.side-right')).display,
+      sideLW: Math.round(r('.side-left').width),
+      tableW: Math.round(r('.table').width),
+      cardW: Math.round(card.width), cardH: Math.round(card.height),
+      boardDisp: getComputedStyle(document.querySelector('.board')).display,
+      railVisible: !document.getElementById('btnRailToggle').hidden,
+      railExpanded: document.getElementById('btnRailToggle').getAttribute('aria-expanded'),
+      scrollH: document.documentElement.scrollHeight,
+      scrollW: document.documentElement.scrollWidth,
+      vh: window.innerHeight, vw: window.innerWidth,
+    };
+  });
+  expect(base.layout).toBe('pad-landscape');
+  expect(base.tier).toBe('L0');
+  expect(base.boardDisp).toBe('grid');
+  expect(base.sideLDisp).toBe('flex');
+  expect(base.sideRDisp).toBe('none');
+  expect(base.sideLW).toBeGreaterThan(150);
+  expect(base.cardW).toBe(58);
+  expect(base.cardH).toBe(83);
+  expect(base.railVisible).toBe(true);
+  expect(base.railExpanded).toBe('true');
+  expect(base.scrollH).toBeLessThanOrEqual(base.vh + 1);
+  expect(base.scrollW).toBeLessThanOrEqual(base.vw + 1);
+
+  // 收起左栏 → 对局信息隐藏、牌桌吃满整行
+  await page.click('#btnRailToggle');
+  await expect(page.locator('#btnRailToggle')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#sidePanel')).toBeHidden();
+  const collapsed = await page.evaluate(() => ({
+    tableW: Math.round(document.querySelector('.table').getBoundingClientRect().width),
+    cls: document.body.classList.contains('rail-collapsed'),
+  }));
+  expect(collapsed.cls).toBe(true);
+  expect(collapsed.tableW).toBeGreaterThan(base.tableW + 150);
+  await page.click('#btnRailToggle');
+  await expect(page.locator('#sidePanel')).toBeVisible();
+
+  // 进入出牌阶段：评估折叠为「推荐▾」，展开为横条（贴满宽度、内部可滚、在视口内）
+  const reached = await waitForPlayTurn(page, 25000);
+  expect(reached).toBe(true);
+  const toggle = page.locator('#btnEvalToggle');
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#playEval')).toBeHidden();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#playEval')).toBeVisible();
+  const bar = await page.evaluate(() => {
+    const p = document.getElementById('playEval').getBoundingClientRect();
+    const a = document.getElementById('actionbar').getBoundingClientRect();
+    const dock = document.getElementById('handDock').getBoundingClientRect();
+    return {
+      w: Math.round(p.width), left: Math.round(p.left), right: Math.round(p.right),
+      top: Math.round(p.top), bottom: Math.round(p.bottom),
+      actionTop: Math.round(a.top), dockTop: Math.round(dock.top),
+      vw: window.innerWidth, vh: window.innerHeight,
+      overflowY: getComputedStyle(document.getElementById('playEval')).overflowY,
+      scrollH: document.documentElement.scrollHeight,
+    };
+  });
+  expect(bar.w).toBeGreaterThan(900);
+  expect(bar.left).toBeGreaterThanOrEqual(0);
+  expect(bar.right).toBeLessThanOrEqual(bar.vw + 1);
+  expect(bar.bottom).toBeLessThanOrEqual(bar.dockTop + 1);
+  expect(bar.top).toBeGreaterThanOrEqual(0);
+  expect(bar.overflowY).toBe('auto');
+  expect(bar.scrollH).toBeLessThanOrEqual(bar.vh + 1);
+  await toggle.click();
+  await expect(page.locator('#playEval')).toBeHidden();
+
+  expect(errors).toEqual([]);
+  await ctx.close();
+});
+
+test('PAD 竖屏 820×1180：无侧栏、52dvh 三乘三牌桌、底部大手牌与悬浮操作簇', async ({ browser }) => {
+  test.setTimeout(60000);
+  const ctx = await browser.newContext({ viewport: { width: 820, height: 1180 }, hasTouch: true });
+  const page = await ctx.newPage();
+  const errors = trackPageErrors(page);
+  await setLocalSettings(page, { declareThinkMs: 0 });
+  await gotoAndWaitNotice(page);
+  await expect(page.locator('#hand0 .card')).toHaveCount(25);
+  const reached = await waitForPlayTurn(page, 25000);
+  expect(reached).toBe(true);
+
+  const m = await page.evaluate(() => {
+    const r = (sel) => document.querySelector(sel).getBoundingClientRect();
+    const card = document.querySelector('#hand0 .card').getBoundingClientRect();
+    const a = r('#actionbar');
+    const t = r('.table');
+    const dock = r('#handDock');
+    const cs = getComputedStyle(document.querySelector('.table'));
+    return {
+      layout: document.body.getAttribute('data-layout'),
+      tier: document.body.getAttribute('data-tier'),
+      sideLDisp: getComputedStyle(document.querySelector('.side-left')).display,
+      sideRDisp: getComputedStyle(document.querySelector('.side-right')).display,
+      tableAreas: cs.gridTemplateAreas,
+      tableH: Math.round(t.height), vh: window.innerHeight,
+      cardW: Math.round(card.width), cardH: Math.round(card.height),
+      actionPos: getComputedStyle(document.getElementById('actionbar')).position,
+      actionRight: Math.round(a.right), actionLeft: Math.round(a.left),
+      actionBottom: Math.round(a.bottom),
+      dockTop: Math.round(dock.top),
+      actionHasBtns: document.getElementById('actionbar').classList.contains('has-actions'),
+      railHidden: document.getElementById('btnRailToggle').hidden,
+      evalToggleHidden: document.getElementById('btnEvalToggle').hidden,
+      scrollH: document.documentElement.scrollHeight,
+      scrollW: document.documentElement.scrollWidth,
+      vw: window.innerWidth,
+    };
+  });
+  expect(m.layout).toBe('pad-portrait');
+  expect(m.tier).toBe('L0');
+  expect(m.sideLDisp).toBe('none');
+  expect(m.sideRDisp).toBe('none');
+  expect(m.railHidden).toBe(true);
+  expect(m.evalToggleHidden).toBe(true);
+  expect(m.tableAreas).toMatch(/left trick\s+right/);
+  expect(m.tableAreas).not.toContain('trick trick trick');
+  // 牌桌约 45–55% 可视高度
+  expect(m.tableH / m.vh).toBeGreaterThanOrEqual(0.45);
+  expect(m.tableH / m.vh).toBeLessThanOrEqual(0.55);
+  expect(m.cardW).toBe(58);
+  expect(m.cardH).toBe(83);
+  // 操作簇脱离手牌文档流、悬浮在右下（贴近手牌带上方）
+  expect(m.actionPos).toBe('absolute');
+  expect(m.actionHasBtns).toBe(true);
+  expect(m.actionLeft).toBeGreaterThan(m.vw * 0.5);
+  expect(m.actionRight).toBeLessThanOrEqual(m.vw + 1);
+  expect(m.actionBottom).toBeLessThanOrEqual(m.dockTop + 1);
+  expect(m.scrollH).toBeLessThanOrEqual(m.vh + 1);
+  expect(m.scrollW).toBeLessThanOrEqual(m.vw + 1);
+
+  expect(errors).toEqual([]);
+  await ctx.close();
+});

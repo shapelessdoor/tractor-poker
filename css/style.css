@@ -2160,3 +2160,345 @@ body[data-layout="phone-landscape"] .ctl-row { gap: 6px; }
 body[data-layout="phone-landscape"] .score-table { font-size: 12px; }
 body[data-layout="phone-landscape"] .score-table th,
 body[data-layout="phone-landscape"] .score-table td { padding: 3px 5px; }
+
+/* ============================================================
+ * 第 3 步：PC 单行应用栏与紧凑档 / PAD 横屏左栏与横条评估 /
+ *         PAD 竖屏三乘三牌桌与悬浮操作簇 / 键鼠与触控打磨
+ *   全部以 body[data-layout=...] / body[data-tier=...] 覆盖旧宽度阈值，
+ *   不移动 DOM、不破坏既有 id / 组件顺序与静态 CSS 契约。
+ * ============================================================ */
+
+/* ---- PC：顶栏 + 状态条合并为单行应用栏（CSS grid，不改 DOM） ---- */
+body[data-layout="pc"] {
+  height: 100dvh; min-height: 0; overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "topbar status"
+    "board  board"
+    "hand   hand";
+}
+body[data-layout="pc"] .topbar {
+  grid-area: topbar; min-width: 0;
+  flex-wrap: nowrap; gap: 10px;
+  padding: 8px 14px; border-bottom: 1px solid var(--line);
+}
+body[data-layout="pc"] .brand { flex: 0 0 auto; gap: 8px; }
+body[data-layout="pc"] .brand .logo { font-size: 22px; }
+body[data-layout="pc"] .brand .title { font-size: 18px; }
+body[data-layout="pc"] .controls { flex-wrap: nowrap; gap: 6px; min-width: 0; }
+body[data-layout="pc"] .controls-toggle { display: none; }
+body[data-layout="pc"] .ctl-more { display: contents; }
+body[data-layout="pc"] .topbar .btn { padding: 7px 10px; font-size: 12.5px; }
+body[data-layout="pc"] .statusbar {
+  grid-area: status; min-width: 0; min-height: 0;
+  flex-wrap: nowrap; align-items: center; gap: 6px;
+  overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  padding: 5px 12px;
+  background: var(--surface); border-bottom: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+}
+body[data-layout="pc"] .statusbar::-webkit-scrollbar { display: none; }
+body[data-layout="pc"] .chip { padding: 3px 9px; font-size: 11.5px; }
+body[data-layout="pc"] .rail-toggle { display: none; }
+
+/* PC 主体：恢复三栏（覆盖 ≤1200 堆叠与 ≤1000 隐藏侧栏），左右信息栏常驻可滚 */
+body[data-layout="pc"] .board {
+  grid-area: board;
+  display: grid;
+  grid-template-columns: var(--panel-l) minmax(0, 1fr) var(--panel-r);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--board-gap);
+  padding: 10px var(--board-pad) 8px;
+  min-height: 0; overflow: hidden;
+}
+body[data-layout="pc"] .side-panel {
+  display: flex; flex-direction: column; gap: 10px;
+  overflow-y: auto; overflow-x: hidden;
+  padding-right: 2px;
+}
+body[data-layout="pc"] .side-left,
+body[data-layout="pc"] .side-right {
+  display: flex; grid-template-columns: none; align-items: stretch;
+}
+body[data-layout="pc"] .table-wrap {
+  order: 0; flex: 1 1 auto; min-width: 0; min-height: 0;
+  display: flex; overflow: hidden;
+}
+body[data-layout="pc"] .table {
+  width: 100%; height: 100%; min-height: 220px;
+}
+body[data-layout="pc"] .seat-info { max-width: 196px; }
+body[data-layout="pc"] .hand-dock {
+  grid-area: hand;
+  padding-bottom: 8px;
+}
+
+/* PC 紧凑档（L1：1024–1199px 或可视高 <700px） */
+body[data-layout="pc"][data-tier="L1"] {
+  --hand-card-w: 52px;
+  --hand-card-h: 74px;
+  --trick-w: calc(var(--hand-card-w) * var(--trick-scale));
+  --trick-h: calc(var(--hand-card-h) * var(--trick-scale));
+  --panel-l: clamp(180px, 16vw, 250px);
+  --panel-r: clamp(200px, 17vw, 280px);
+  --board-gap: 8px;
+  --board-pad: 10px;
+}
+body[data-layout="pc"][data-tier="L1"] #handRow0 .card,
+body[data-layout="pc"][data-tier="L1"] #handRow2 .card {
+  width: var(--hand-card-w); height: var(--hand-card-h);
+}
+body[data-layout="pc"][data-tier="L1"] .topbar { padding: 6px 12px; gap: 8px; }
+body[data-layout="pc"][data-tier="L1"] .brand .logo { font-size: 20px; }
+body[data-layout="pc"][data-tier="L1"] .brand .title { font-size: 16px; }
+body[data-layout="pc"][data-tier="L1"] .topbar .btn { padding: 6px 8px; font-size: 12px; }
+body[data-layout="pc"][data-tier="L1"] .statusbar { padding: 3px 10px; gap: 4px; }
+body[data-layout="pc"][data-tier="L1"] .chip { padding: 2px 6px; font-size: 11px; }
+body[data-layout="pc"][data-tier="L1"] .board { padding: 8px 10px 6px; }
+body[data-layout="pc"][data-tier="L1"] .table { min-height: 180px; border-width: 8px; border-radius: 18px; padding: 6px; }
+body[data-layout="pc"][data-tier="L1"] .seat-info { max-width: 168px; font-size: 11.5px; padding: 3px 7px; gap: 5px; }
+body[data-layout="pc"][data-tier="L1"] .side-panel { gap: 8px; }
+body[data-layout="pc"][data-tier="L1"] .score-card,
+body[data-layout="pc"][data-tier="L1"] .trump-card,
+body[data-layout="pc"][data-tier="L1"] .settings-card,
+body[data-layout="pc"][data-tier="L1"] .counter-card { padding: 8px 10px; }
+body[data-layout="pc"][data-tier="L1"] .hand-dock { padding: 4px 12px 6px; gap: 3px; }
+body[data-layout="pc"][data-tier="L1"] .hand-toolbar { gap: 8px; }
+body[data-layout="pc"][data-tier="L1"] .hand-tools .btn { padding: 4px 8px; font-size: 11.5px; }
+body[data-layout="pc"][data-tier="L1"] .play-eval { padding: 4px 7px; }
+body[data-layout="pc"][data-tier="L1"] .pstrat { padding: 3px 7px; min-width: 112px; }
+body[data-layout="pc"][data-tier="L1"] .actionbar { padding: 4px 7px; gap: 8px; }
+@media (max-width: 1199px) {
+  body[data-layout="pc"] .brand .title { display: none; }
+  body[data-layout="pc"] .ctl-more .tb-tx {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }
+  body[data-layout="pc"] .tb-btn { padding: 8px 9px; }
+}
+body[data-layout="pc"] .hand .card:hover {
+  border-color: var(--brand); box-shadow: 0 4px 12px rgba(37, 99, 235, .22);
+}
+body[data-layout="pc"] .hand .card:focus-visible {
+  outline: 2px solid var(--brand); outline-offset: 1px;
+}
+
+/* ---- PAD 横屏 / 竖屏共用：大手牌 58×83、三乘三牌桌、触控目标下限 ---- */
+body[data-layout="pad-landscape"],
+body[data-layout="pad-portrait"] {
+  --hand-card-w: 58px;
+  --hand-card-h: 83px;
+  --trick-w: calc(var(--hand-card-w) * var(--trick-scale));
+  --trick-h: calc(var(--hand-card-h) * var(--trick-scale));
+  height: 100dvh; min-height: 0; overflow-x: hidden;
+  display: flex; flex-direction: column;
+}
+body[data-device="pad"] .topbar { flex-wrap: nowrap; gap: 10px; }
+body[data-device="pad"] .controls { flex-wrap: nowrap; gap: 6px; }
+body[data-device="pad"] .topbar .btn { min-height: var(--touch-min-sm); padding: 8px 11px; }
+body[data-device="pad"] .hand-tools .btn,
+body[data-device="pad"] .hand-toolbar .btn { min-height: var(--touch-min-sm); padding: 6px 12px; font-size: 13px; }
+body[data-device="pad"] .hand-toolbar { gap: 8px; }
+body[data-device="pad"] .grp-hint { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body[data-device="pad"] .my-info { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+body[data-device="pad"] .modal-head .close { min-width: var(--touch-min); min-height: var(--touch-min); }
+body[data-device="pad"] .modal-foot .btn { min-height: var(--touch-min); }
+body[data-layout="pad-landscape"] .rail-toggle,
+body[data-layout="pad-portrait"] .rail-toggle { display: none; }
+
+/* ---- PAD 横屏：可收起的左侧「对局信息」窄栏 + 三乘三牌桌 + 底部大手牌 ---- */
+body[data-layout="pad-landscape"] {
+  --rail-w: clamp(190px, 20vw, 232px);
+  overflow-y: hidden;
+}
+body[data-layout="pad-landscape"] .topbar {
+  flex: 0 0 auto; padding: calc(8px + var(--safe-top)) 14px 8px;
+  padding-left: max(14px, var(--safe-left)); padding-right: max(14px, var(--safe-right));
+}
+body[data-layout="pad-landscape"] .statusbar {
+  flex: 0 0 auto; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; gap: 6px; padding: 5px 14px;
+  padding-left: max(14px, var(--safe-left)); padding-right: max(14px, var(--safe-right));
+}
+body[data-layout="pad-landscape"] .statusbar::-webkit-scrollbar { display: none; }
+body[data-layout="pad-landscape"] .board {
+  flex: 1 1 auto; min-height: 0; overflow: hidden;
+  display: grid;
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--board-gap);
+  padding: 8px max(12px, var(--safe-right)) 8px max(12px, var(--safe-left));
+}
+body[data-layout="pad-landscape"] .side-panel {
+  overflow-y: auto; overflow-x: hidden; padding-right: 2px;
+}
+body[data-layout="pad-landscape"] .side-left {
+  display: flex; flex-direction: column; gap: 8px; align-items: stretch;
+  grid-column: 1; grid-row: 1; padding-top: 44px;
+  grid-template-columns: none; overflow-y: auto; overflow-x: hidden;
+}
+body[data-layout="pad-landscape"] .side-left .trump-card,
+body[data-layout="pad-landscape"] .side-left .score-card { padding: 8px 10px; }
+body[data-layout="pad-landscape"] .side-right { display: none; }
+body[data-layout="pad-landscape"] .table-wrap {
+  grid-column: 2; grid-row: 1;
+  order: 0; flex: 1 1 auto; min-width: 0; min-height: 0;
+  display: flex; overflow: hidden;
+}
+body[data-layout="pad-landscape"] .table {
+  width: 100%; height: 100%; min-height: 220px;
+  border-width: 8px; border-radius: 18px; padding: 8px;
+  grid-template-areas:
+    ".    top    ."
+    "left trick  right"
+    ".    bottom .";
+}
+body[data-layout="pad-landscape"] .seat-info { max-width: 176px; font-size: 12px; padding: 3px 8px; gap: 5px; }
+body[data-layout="pad-landscape"] .seat-info .pname { flex-wrap: wrap; justify-content: center; }
+body[data-layout="pad-landscape"] .trick-slot { padding: 2px; }
+body[data-layout="pad-landscape"].rail-collapsed .board {
+  grid-template-columns: minmax(0, 1fr);
+}
+body[data-layout="pad-landscape"].rail-collapsed .side-left { display: none; }
+body[data-layout="pad-landscape"].rail-collapsed .table-wrap { grid-column: 1; }
+
+/* 左栏开关：贴在状态带下沿左侧，浮动在牌桌上沿；不占 .board 子元素 */
+body[data-layout="pad-landscape"] .rail-toggle:not([hidden]) {
+  display: inline-flex; align-items: center; justify-content: center;
+  position: fixed; left: max(12px, var(--safe-left));
+  top: var(--rail-top, calc(var(--topbar-h) + 44px));
+  z-index: 58;
+  min-height: var(--touch-min-sm); padding: 6px 12px;
+  border-radius: 999px; font-size: 12.5px; font-weight: 700;
+  background: var(--surface); box-shadow: var(--shadow-sm);
+}
+
+/* 手牌带：工具栏左上、操作簇右上、手牌整行铺底 */
+body[data-layout="pad-landscape"] .hand-dock {
+  position: relative; flex: 0 0 auto;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto;
+  align-items: center; column-gap: 8px; row-gap: 4px;
+  padding: 6px max(12px, var(--safe-right)) calc(8px + var(--safe-bottom)) max(12px, var(--safe-left));
+}
+body[data-layout="pad-landscape"] .hand-tabs { grid-column: 1 / -1; grid-row: 1; }
+body[data-layout="pad-landscape"] .hand-tab { min-height: var(--touch-min-sm); font-size: 13px; }
+body[data-layout="pad-landscape"] .hand-toolbar {
+  grid-column: 1; grid-row: 2; min-width: 0;
+  flex-wrap: nowrap; gap: 8px;
+}
+body[data-layout="pad-landscape"] .hand-tools { flex-wrap: nowrap; gap: 6px; min-width: 0; flex: 1 1 auto; justify-content: flex-end; }
+body[data-layout="pad-landscape"] .hand-row { grid-column: 1 / -1; grid-row: 3; gap: 8px; align-items: flex-end; }
+body[data-layout="pad-landscape"] .hand { min-height: 0; padding: 2px; flex: 1 1 auto; }
+body[data-layout="pad-landscape"] #handRow0 .card,
+body[data-layout="pad-landscape"] #handRow2 .card { width: var(--hand-card-w); height: var(--hand-card-h); }
+body[data-layout="pad-landscape"]:not(.fs-large):not(.fs-xl) .hand .card .rank { font-size: 16px; }
+body[data-layout="pad-landscape"]:not(.fs-large):not(.fs-xl) .hand .card .suit { font-size: 20px; }
+body[data-layout="pad-landscape"] .hand .card.selected { transform: translateY(-10px); }
+body[data-layout="pad-landscape"] .pev-bar {
+  grid-column: 2; grid-row: 2; justify-self: end; align-self: center;
+  position: static; flex-direction: row; align-items: center; gap: 6px;
+  max-width: 100%;
+}
+body[data-layout="pad-landscape"] .actionbar {
+  padding: 5px 8px; min-height: 0; flex-wrap: nowrap; gap: 8px;
+}
+body[data-layout="pad-landscape"] .actionbar .btn { min-height: var(--touch-min); }
+/* 评估：可展开的横条，贴着牌桌/手牌带之间整行铺开，内部可滚 */
+body[data-layout="pad-landscape"] #playEval {
+  display: none; position: absolute;
+  left: max(12px, var(--safe-left)); right: max(12px, var(--safe-right));
+  bottom: calc(100% + 6px); width: auto; max-width: none;
+  max-height: 46dvh; overflow-y: auto; z-index: 55;
+  background: var(--surface); border-color: rgba(148, 163, 184, .7);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, .3);
+  padding: 8px 10px; gap: 6px;
+}
+body[data-layout="pad-landscape"] #playEval[hidden] { display: none; }
+body[data-layout="pad-landscape"].eval-open #playEval { display: flex; }
+body[data-layout="pad-landscape"] .eval-toggle { min-height: var(--touch-min-sm); padding: 6px 11px; font-size: 12.5px; }
+body[data-layout="pad-landscape"] .spec-panel {
+  grid-column: 1 / -1; grid-row: 1 / span 3;
+  max-height: 48dvh; overflow-y: auto; -webkit-overflow-scrolling: touch;
+}
+
+/* ---- PAD 竖屏：无左右常驻栏、三乘三牌桌约 52dvh、底部大手牌、操作簇悬浮右下 ---- */
+body[data-layout="pad-portrait"] {
+  overflow-y: auto;
+}
+body[data-layout="pad-portrait"] .topbar {
+  flex: 0 0 auto; padding: calc(8px + var(--safe-top)) 12px 8px;
+  padding-left: max(12px, var(--safe-left)); padding-right: max(12px, var(--safe-right));
+}
+body[data-layout="pad-portrait"] .ctl-more { display: contents; }
+body[data-layout="pad-portrait"] .controls-toggle { display: none; }
+body[data-layout="pad-portrait"] .ctl-more .tb-tx {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+body[data-layout="pad-portrait"] .tb-btn { padding: 8px 9px; }
+body[data-layout="pad-portrait"] .statusbar {
+  flex: 0 0 auto; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; gap: 6px; padding: 5px 12px;
+}
+body[data-layout="pad-portrait"] .statusbar::-webkit-scrollbar { display: none; }
+body[data-layout="pad-portrait"] .board {
+  flex: 1 1 auto; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column; gap: 0;
+  padding: 8px max(12px, var(--safe-right)) 4px max(12px, var(--safe-left));
+}
+body[data-layout="pad-portrait"] .side-panel,
+body[data-layout="pad-portrait"] .side-left,
+body[data-layout="pad-portrait"] .side-right { display: none; }
+body[data-layout="pad-portrait"] .table-wrap {
+  order: 0; flex: 0 0 auto; width: 100%;
+  height: 52dvh; max-height: 100%; min-height: 0;
+  margin: auto 0; overflow: hidden;
+}
+body[data-layout="pad-portrait"] .table {
+  width: 100%; height: 100%; min-height: 180px;
+  border-width: 8px; border-radius: 18px; padding: 8px;
+  grid-template-areas:
+    ".    top    ."
+    "left trick  right"
+    ".    bottom .";
+}
+body[data-layout="pad-portrait"] .seat-info { max-width: 172px; font-size: 12px; padding: 3px 8px; gap: 5px; }
+body[data-layout="pad-portrait"] .seat-info .pname { flex-wrap: wrap; justify-content: center; }
+body[data-layout="pad-portrait"] .hand-dock {
+  position: relative; flex: 0 0 auto;
+  padding: 6px max(12px, var(--safe-right)) calc(8px + var(--safe-bottom)) max(12px, var(--safe-left));
+}
+body[data-layout="pad-portrait"] .hand-tabs { order: -1; }
+body[data-layout="pad-portrait"] .hand-tab { min-height: var(--touch-min); font-size: 14px; }
+body[data-layout="pad-portrait"] #handRow0 .card,
+body[data-layout="pad-portrait"] #handRow2 .card { width: var(--hand-card-w); height: var(--hand-card-h); }
+body[data-layout="pad-portrait"] .pev-bar { position: static; }
+body[data-layout="pad-portrait"] .actionbar {
+  position: absolute; right: max(16px, calc(12px + var(--safe-right)));
+  bottom: calc(100% + 10px); z-index: 46;
+  flex-wrap: nowrap; gap: 6px; padding: 5px 8px; min-height: 0;
+  background: rgba(255, 255, 255, .96); border: 1px solid var(--line);
+  border-radius: 999px; box-shadow: 0 8px 24px rgba(15, 23, 42, .22);
+}
+body[data-layout="pad-portrait"] .actionbar .btn { flex: 0 0 auto; min-height: var(--touch-min); }
+body[data-layout="pad-portrait"] .actionbar .hint,
+body[data-layout="pad-portrait"] .actionbar .recommend { display: none; }
+body[data-layout="pad-portrait"] .actionbar:not(.has-actions) {
+  position: static; background: var(--bg-2); border-radius: 10px;
+  border-color: transparent; box-shadow: none;
+}
+body[data-layout="pad-portrait"] .actionbar:not(.has-actions) .hint { display: inline; }
+body[data-layout="pad-portrait"] .actionbar:not(.has-actions) .recommend { display: inline; }
+
+/* ---- 键鼠与触控细节：键盘可见焦点 + 触控反馈（不依赖 hover） ---- */
+body[data-layout] .btn:focus-visible,
+body[data-layout] .chip-btn:focus-visible,
+body[data-layout] .drawer-head .close:focus-visible,
+body[data-layout] .modal-head .close:focus-visible {
+  outline: 2px solid var(--brand); outline-offset: 2px;
+}
+body[data-layout] .chip-btn:active { background: #dbeafe; }

@@ -395,6 +395,41 @@ ok(/function handTabMode\(\)/.test(appSrc0) && /function syncHandTabs\(\)/.test(
    /function closeInfoDrawer\(\)/.test(appSrc0) && /function syncEvalToggle\(\)/.test(appSrc0) &&
    /function layoutPhoneLandscape\(\)/.test(appSrc0),
   '第 2 步 JS：触摸双人标签 / 统一信息抽屉 / 横屏评估覆盖层 / 横屏叠层测量函数齐备');
+/* 第 3 步：PC 单行应用栏 / 紧凑档 / PAD 横竖屏 / 键鼠 Esc·F */
+ok(/body\[data-layout="pc"\] \{[\s\S]{0,260}?grid-template-areas:[\s\S]{0,120}?"topbar status"[\s\S]{0,120}?"board  board"[\s\S]{0,120}?"hand   hand"/.test(css) &&
+   /body\[data-layout="pc"\] \.statusbar \{[\s\S]{0,240}?flex-wrap: nowrap;/.test(css) &&
+   /body\[data-layout="pc"\] \.board \{[\s\S]{0,260}?grid-template-columns: var\(--panel-l\) minmax\(0, 1fr\) var\(--panel-r\);/.test(css) &&
+   /body\[data-layout="pc"\] \.side-left,\s*body\[data-layout="pc"\] \.side-right \{[\s\S]{0,120}?display: flex;/.test(css),
+  '第 3 步 PC：CSS grid 把顶栏 + 状态条合并为单行应用栏；主体恢复三栏、左右信息栏常驻');
+ok(/body\[data-layout="pc"\]\[data-tier="L1"\] \{[\s\S]{0,240}?--hand-card-w: 52px;[\s\S]{0,160}?--hand-card-h: 74px;/.test(css) &&
+   /body\[data-layout="pc"\]\[data-tier="L1"\] \.statusbar \{[\s\S]{0,120}?gap: 4px;/.test(css),
+  '第 3 步 PC 紧凑档（L1）：手牌 52×74、面板 / 间距 / 状态带同步收紧');
+ok(/body\[data-layout="pad-landscape"\] \{[\s\S]{0,220}?--rail-w: clamp\(190px, 20vw, 232px\);/.test(css) &&
+   /body\[data-layout="pad-landscape"\] \.board \{[\s\S]{0,260}?grid-template-columns: var\(--rail-w\) minmax\(0, 1fr\);/.test(css) &&
+   /body\[data-layout="pad-landscape"\] \.side-right \{ display: none; \}/.test(css) &&
+   /body\[data-layout="pad-landscape"\]\.rail-collapsed \.side-left \{ display: none; \}/.test(css) &&
+   /body\[data-layout="pad-landscape"\]\.rail-collapsed \.table-wrap \{ grid-column: 1; \}/.test(css),
+  '第 3 步 PAD 横屏：可收起左侧「对局信息」窄栏（.rail-collapsed 隐藏左栏、牌桌铺满）');
+ok(/body\[data-layout="pad-landscape"\] #playEval \{[\s\S]{0,260}?position: absolute;[\s\S]{0,360}?max-height: 46dvh; overflow-y: auto;/.test(css) &&
+   /body\[data-layout="pad-landscape"\]\.eval-open #playEval \{ display: flex; \}/.test(css) &&
+   /body\[data-layout="pad-landscape"\] \.hand-dock \{[\s\S]{0,240}?grid-template-columns: minmax\(0, 1fr\) auto;/.test(css),
+  '第 3 步 PAD 横屏：评估折叠为可展开横条（底贴牌桌 / 内部可滚），手牌带网格摆放操作簇在右');
+ok(/body\[data-layout="pad-portrait"\] \.board \{[\s\S]{0,260}?display: flex; flex-direction: column;/.test(css) &&
+   /body\[data-layout="pad-portrait"\] \.table-wrap \{[\s\S]{0,220}?height: 52dvh;/.test(css) &&
+   /body\[data-layout="pad-portrait"\] \.actionbar \{[\s\S]{0,240}?position: absolute;[\s\S]{0,200}?bottom: calc\(100% \+ 10px\);/.test(css) &&
+   /body\[data-layout="pad-portrait"\] \.side-panel,\s*body\[data-layout="pad-portrait"\] \.side-left,\s*body\[data-layout="pad-portrait"\] \.side-right \{ display: none; \}/.test(css),
+  '第 3 步 PAD 竖屏：无左右常驻栏、三乘三牌桌 52dvh、操作簇悬浮右下');
+{
+  const idxHtml5 = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  ok(/<button[^>]*id="btnRailToggle"[^>]*aria-controls="sidePanel"[^>]*aria-expanded="true"[^>]*hidden/.test(idxHtml5) &&
+     idxHtml5.indexOf('id="btnRailToggle"') < idxHtml5.indexOf('<main class="board"'),
+    'index.html：body 级 #btnRailToggle（不放进 .board，保持三栏子元素契约）');
+}
+ok(/function keyTargetIsEditable\(/.test(appSrc0) && /function topDismissibleModal\(/.test(appSrc0) &&
+   /function handleEscClose\(/.test(appSrc0) && /function syncRailToggle\(/.test(appSrc0) &&
+   /k === 'Escape' \|\| k === 'Esc' \|\| e\.keyCode === 27/.test(appSrc0) &&
+   /\(k === 'f' \|\| k === 'F'\)/.test(appSrc0) && /toggleFullscreen\(\);/.test(appSrc0),
+  '第 3 步 JS：全局 Esc 关闭抽屉 / 非阻断弹窗；F 切换全屏；syncRailToggle 同步左栏开关');
 /* 量测必须在「过渡动画关掉」的状态下做：.btn 挂着 transition:all .15s，
    setPevLevel 之后立刻量会量到字号/内边距渐变的中间值（L2 按钮 240 vs 稳态 144）
    → 判据忽宽忽窄，390×844 的等级会随机在 L2 / L3 之间跳。 */
@@ -1741,6 +1776,128 @@ function groupSnapshot(doc) {
     ok(doc.body.getAttribute('data-layout') === 'pc' &&
        evBtn.hidden && !doc.body.classList.contains('eval-open'),
       '恢复 PC 视口后：「推荐▾」隐藏、eval-open 清除、布局回 pc');
+  }
+
+  /* ---------- 第 3 步：PAD 横竖屏 / 左栏开关 / Esc·F 键鼠交互 ---------- */
+  section('第 3 步：PAD 布局 / 左栏开关 / Esc·F 键盘');
+  {
+    const Sv3 = win.ShuangShengApp;
+    const oldIW3 = win.innerWidth, oldIH3 = win.innerHeight;
+    const descTouch = Object.getOwnPropertyDescriptor(win.navigator, 'maxTouchPoints');
+    const key = (k, opts) => {
+      const ev = new win.KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, opts || {}));
+      doc.body.dispatchEvent(ev);
+      return ev;
+    };
+
+    // ① Esc：开信息抽屉 → Esc 关闭并同步 aria-expanded
+    $('chipTrump').click();
+    ok(!$('infoDrawer').classList.contains('hidden') && $('chipTrump').getAttribute('aria-expanded') === 'true',
+      '打开信息抽屉：G.infoOpen=true、#chipTrump aria-expanded=true');
+    key('Escape');
+    ok($('infoDrawer').classList.contains('hidden') && Sv3.G.infoOpen === false &&
+       $('chipTrump').getAttribute('aria-expanded') === 'false',
+      'Esc 关闭信息抽屉，并复位 G.infoOpen 与 aria-expanded=false');
+
+    // ② Esc：关闭非阻断弹窗（规则），且输入控件聚焦时不抢键
+    $('btnRules').click();
+    ok(!$('modalRules').classList.contains('hidden'), '打开规则弹窗（带 [data-close] 的非阻断弹窗）');
+    key('Escape');
+    ok($('modalRules').classList.contains('hidden'), 'Esc 关闭规则弹窗');
+    $('btnSettings').click();
+    const sel = $('partnerBot');
+    const evIn = new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    sel.dispatchEvent(evIn);
+    ok(!$('modalSettings').classList.contains('hidden') && evIn.defaultPrevented === false,
+      '焦点在 <select>/<input> 里按 Esc 不抢键、不关设置弹窗');
+    key('Escape');
+    ok($('modalSettings').classList.contains('hidden'), '焦点不在输入控件时 Esc 关闭设置弹窗');
+
+    // ③ Esc 不关闭阻断型流程弹窗（无 [data-close]）
+    $('modalDeclare').classList.remove('hidden');
+    key('Escape');
+    ok(!$('modalDeclare').classList.contains('hidden'),
+      '流程弹窗 #modalDeclare（无 [data-close]）不被 Esc 关闭');
+    $('modalDeclare').classList.add('hidden');
+    $('modalResult').classList.remove('hidden');
+    key('Escape');
+    ok(!$('modalResult').classList.contains('hidden'),
+      '结算弹窗 #modalResult（无 [data-close]）不被 Esc 关闭');
+    $('modalResult').classList.add('hidden');
+
+    // ④ F 切换全屏（stub requestFullscreen），输入控件聚焦 / 带修饰键不触发
+    const de = doc.documentElement;
+    const oldReq = de.requestFullscreen;
+    let fsCalls = 0;
+    de.requestFullscreen = function () { fsCalls++; return Promise.resolve(); };
+    Sv3.renderFullscreenBtn && Sv3.renderFullscreenBtn();
+    key('f');
+    ok(fsCalls === 1, '按 F 调用 requestFullscreen（全屏快捷键）');
+    key('f', { ctrlKey: true });
+    ok(fsCalls === 1, 'Ctrl+F 不触发全屏切换');
+    sel.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'f', bubbles: true, cancelable: true }));
+    ok(fsCalls === 1, '输入控件聚焦时按 F 不触发全屏');
+    if (oldReq) de.requestFullscreen = oldReq; else delete de.requestFullscreen;
+
+    // ⑤ PAD 横屏：左栏开关可收起 / 展开；评估「推荐▾」横条可开合
+    if (!descTouch || Object.prototype.hasOwnProperty.call(descTouch, 'value')) {
+      Object.defineProperty(win.navigator, 'maxTouchPoints', { configurable: true, value: 5 });
+    } else {
+      Object.defineProperty(win.navigator, 'maxTouchPoints', { configurable: true, get: () => 5 });
+    }
+    win.innerWidth = 1180; win.innerHeight = 820;
+    Sv3.refreshLayoutMode();
+    ok(doc.body.getAttribute('data-layout') === 'pad-landscape' &&
+       doc.body.getAttribute('data-tier') === 'L0',
+      '1180×820 粗指针 → pad-landscape / L0');
+    const rail = $('btnRailToggle');
+    ok(!!rail && !rail.hidden && rail.getAttribute('aria-expanded') === 'true' &&
+       !doc.body.classList.contains('rail-collapsed'),
+      'PAD 横屏显示左栏开关，默认展开（aria-expanded=true）');
+    rail.click();
+    ok(Sv3.G.railCollapsed === true && doc.body.classList.contains('rail-collapsed') &&
+       rail.getAttribute('aria-expanded') === 'false' && /›/.test(rail.textContent),
+      '点左栏开关 → body.rail-collapsed、aria-expanded=false、按钮文案切「› 信息」');
+    rail.click();
+    ok(Sv3.G.railCollapsed === false && !doc.body.classList.contains('rail-collapsed') &&
+       rail.getAttribute('aria-expanded') === 'true',
+      '再点左栏开关 → 恢复展开');
+    Sv3.layoutPevBar();
+    ok(!$('btnEvalToggle').hidden, 'PAD 横屏有出牌评估时也显示「推荐▾」切换按钮');
+    $('btnEvalToggle').click();
+    ok(Sv3.G.evalOpen === true && doc.body.classList.contains('eval-open'),
+      'PAD 横屏点「推荐▾」→ body.eval-open 展开横条评估');
+    $('btnEvalToggle').click();
+    ok(Sv3.G.evalOpen === false && !doc.body.classList.contains('eval-open'),
+      'PAD 横屏再点「推荐▾」→ 收起横条评估');
+
+    // ⑥ PAD 竖屏：左栏开关隐藏、评估切换隐藏（走牌桌悬浮操作簇）
+    win.innerWidth = 820; win.innerHeight = 1180;
+    Sv3.refreshLayoutMode();
+    Sv3.layoutPevBar();
+    ok(doc.body.getAttribute('data-layout') === 'pad-portrait' &&
+       rail.hidden && !doc.body.classList.contains('rail-collapsed'),
+      '820×1180 粗指针 → pad-portrait；左栏开关隐藏、rail-collapsed 清除');
+    ok($('btnEvalToggle').hidden && !doc.body.classList.contains('eval-open'),
+      'PAD 竖屏不显示「推荐▾」覆盖层切换（评估留在手牌带内）');
+
+    // ⑦ 转屏 / 回 PC 后左栏开关状态保留但只作用于 PAD 横屏
+    win.innerWidth = 1180; win.innerHeight = 820;
+    Sv3.refreshLayoutMode();
+    rail.click();
+    ok(Sv3.G.railCollapsed === true, 'PAD 横屏收起左栏（G.railCollapsed=true）');
+    if (descTouch) Object.defineProperty(win.navigator, 'maxTouchPoints', descTouch);
+    else Object.defineProperty(win.navigator, 'maxTouchPoints', { configurable: true, value: 0 });
+    win.innerWidth = oldIW3; win.innerHeight = oldIH3;
+    Sv3.refreshLayoutMode();
+    Sv3.layoutMobilePortrait();
+    Sv3.layoutPevBar();
+    ok(doc.body.getAttribute('data-layout') === 'pc' &&
+       rail.hidden && !doc.body.classList.contains('rail-collapsed') &&
+       Sv3.G.railCollapsed === true,
+      '回 PC：左栏开关隐藏、rail-collapsed 不作用于 PC；G.railCollapsed 跨转屏保留');
+    Sv3.G.railCollapsed = false;
+    Sv3.refreshLayoutMode();
   }
 
   /* ---------- 前几轮出牌：随时回看前面若干轮（默认 2 轮） ---------- */

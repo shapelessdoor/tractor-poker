@@ -685,7 +685,8 @@
   - 在线：`online`、`isSpectator`、`room`、`netNames/netBots/netAbsent/netLobby/netSpectators/netRoomCode/netIsHost`、`lobbyWaitErr`、`snapSeq`、`declareSig`、`playInitSeat`、`shownResultRound`、`netStatus`；
   - 设置：`difficulty`（默认 medium）、`sortDir`（默认 desc）、`groupOrder/groupOrder2`、`dealStyle`（默认 balanced）、`trickDisplayMs`（2000）、`declareThinkMs`（15000）、`recentTricks`（2）、`fontSize`（std）、`stack` 五区域（均 medium）、`auto:{on,on2,intervalMs:1200,strategy:'follow'}`、`partnerHuman`；
   - 历史/统计：`history`、`stats`（`freshStats` 初始 rounds 0 等）；
-  - 第 2 步界面状态：`handTab`（触摸双人当前标签 0/2）、`tabPending`（自动切换去重）、`infoOpen`（本局信息抽屉）、`specOpen`（看客明牌折叠，默认 true）、`evalOpen`（手机横屏「推荐▾」覆盖层）。
+  - 第 2 步界面状态：`handTab`（触摸双人当前标签 0/2）、`tabPending`（自动切换去重）、`infoOpen`（本局信息抽屉）、`specOpen`（看客明牌折叠，默认 true）、`evalOpen`（手机横屏 / PAD 横屏「推荐▾」覆盖层）。
+- 第 3 步界面状态：`railCollapsed`（PAD 横屏左侧「对局信息」窄栏是否收起；跨转屏保留，仅 PAD 横屏生效）。
 - 初始化 `init()`：`loadSettings()` → `wireOnline()` → `startGame()` → `resumeOnline()`（刷新恢复在线会话；`?room=` 深链打开加入框并预填）。
 - 单机流程关键函数：`startGame`、`openLocalDeclareModal`、`requestEarlyDeclare`、`humanDeclare`、`humanKitty`、`buildKittyModal`、`applyKittyStrategy`、`recommendKitty`、`confirmKitty`、`humanPlay`、`confirmHumanPlay`、`applyPlay`、`showCompletedTrick`、`renderPlayEval`、`applyPlayEval`、`hintPlay`、`nextRound`、`showResult`、`showGameOver`、`openReplay`、`buildReplay`、`buildCounter`、`buildRecent`、`buildScoreModal`、`buildRules`。
 - 在线流程关键函数：`openOnlineModal`、`renderRoomList`、`enterOnline`、`leaveOnline`、`onNetState`、`requestLobbyState`、`scheduleLobbyRetry`、`renderLobby`、`wireOnline`、`resumeOnline`、`onlineDeclare`；动作通过 `act(action)` → `Net.act`。
@@ -704,10 +705,12 @@
   - `@media (max-width:760px)` 手机档：牌面/手牌缩小、顶栏控制收进“☰ 菜单”、牌桌改三行网格与触控规则；另有 `min-height:500px` 单屏壳与 `orientation:portrait` 子查询；
   - `@media (min-width:761px) and (max-width:1023px)` 顶栏按钮仅图标；
   - `@media (max-width:420px)`、`(max-width:360px)` 进一步缩小；`@media (prefers-reduced-motion: reduce)` 降动效。
-- **JS 布局函数**：`computeLayout/detectLayout/refreshLayoutMode/layoutInfo`（五类布局形态 + L0–L3 分级，写 `body[data-layout/data-device/data-orient/data-tier]`）、`layoutHands/layoutHand/layoutSpecHand(s)`（手牌/看客明牌自适应叠放；手机竖屏牌多折两行）、`layoutTrickStacks`、`layoutRpStacks`、`layoutStatusbar`/`statusbarWraps`（完整/缩减药丸自动切换，`G.sbCompact`；L2/L3 强制缩减）、`layoutMobilePortrait`（仅手机竖屏）、`layoutPhoneLandscape`（量横屏状态带/手牌带叠层高度写 `--land-status-h/--land-dock-h`）、`dockBudget`、`setPevLevel`/`layoutPevBar`/`pevFits`/`rowWraps`（出牌评估三级缩减，手牌区不内滚）、`syncEvalToggle`（横屏「推荐▾」与 `body.eval-open`）、`handTabMode/syncHandTabs`（触摸双人 P1/P2 标签）、`openInfoDrawer/closeInfoDrawer/buildInfoDrawer`（统一本局信息抽屉）、`applyStackLevel`/`stackExpose`、`applyFontTier`、`syncTopbarH`。完整断点、函数算法与约束见 6.6。
-- **全屏**：`fsSupported/fsOn/toggleFullscreen/onFullscreenChange/renderFullscreenBtn`；进入全屏时绑定键盘/触摸处理（`fsBindTouch`、`fsLockKeys`、`fsUnlockKeys`、`fsReenter`），拦截 Esc/误触退出并将非按钮退出拉回全屏；仅顶栏“退出全屏”按钮可退出并恢复。
+  - 第 3 步在 `css/style.css` 末尾以 `body[data-layout="pc"]` / `body[data-layout="pc"][data-tier="L1"]` / `body[data-layout="pad-landscape"]` / `body[data-layout="pad-portrait"]` 追加覆盖规则（PC 单行应用栏与三栏恢复、L1 紧凑档；PAD 左栏收起、评估横条、58×83 手牌、竖屏 52dvh 牌桌与悬浮操作簇），覆盖上述旧宽度媒体查询而不移动 DOM。
+- **JS 布局函数**：`computeLayout/detectLayout/refreshLayoutMode/layoutInfo`（五类布局形态 + L0–L3 分级，写 `body[data-layout/data-device/data-orient/data-tier]`）、`layoutHands/layoutHand/layoutSpecHand(s)`（手牌/看客明牌自适应叠放；手机竖屏牌多折两行）、`layoutTrickStacks`、`layoutRpStacks`、`layoutStatusbar`/`statusbarWraps`（完整/缩减药丸自动切换，`G.sbCompact`；L2/L3 强制缩减）、`layoutMobilePortrait`（仅手机竖屏）、`layoutPhoneLandscape`（量横屏状态带/手牌带叠层高度写 `--land-status-h/--land-dock-h`）、`syncRailToggle`（PAD 横屏左栏开关显隐/文案/`aria-expanded`/`--rail-top`）、`dockBudget`、`setPevLevel`/`layoutPevBar`/`pevFits`/`rowWraps`（出牌评估三级缩减，手牌区不内滚）、`syncEvalToggle`（手机横屏 / PAD 横屏「推荐▾」与 `body.eval-open`）、`handTabMode/syncHandTabs`（触摸双人 P1/P2 标签）、`openInfoDrawer/closeInfoDrawer/buildInfoDrawer`（统一本局信息抽屉）、`applyStackLevel`/`stackExpose`、`applyFontTier`、`syncTopbarH`。完整断点、函数算法与约束见 6.6。
+- **键盘快捷键**：`keyTargetIsEditable()` 判断输入焦点（input/textarea/select/contentEditable）；`topDismissibleModal()` 取可见且含 `[data-close]` 的最高 z-index 弹窗；`handleEscClose()` 先关 `G.infoOpen` 抽屉，再关该弹窗；全局 `keydown` 在非输入焦点响应 `Escape`（含旧式 `Esc` / keyCode 27）与无修饰键 `F`（`fsSupported()` 时调用 `toggleFullscreen()`，`repeat` 忽略）。
+- **全屏**：`fsSupported/fsOn/toggleFullscreen/onFullscreenChange/renderFullscreenBtn`；进入全屏时绑定键盘/触摸处理（`fsBindTouch`、`fsLockKeys`、`fsUnlockKeys`、`fsReenter`），拦截 Esc/误触退出并将非按钮退出拉回全屏；全屏下 `onFsKeydown` 若存在抽屉或顶层可关闭弹窗，仅 `preventDefault`（阻止浏览器退出全屏）并把事件放行给全局 Esc 处理器先关层，无可关闭层时才 `stopPropagation` 拦截；仅顶栏“退出全屏”按钮或 `F` 可退出并恢复。
 - **拖拽分组**：桌面鼠标拖拽与触屏长按 400ms 拖动（`wireHandDrag`、`wireTouchGroupDrag`）；`moveGroup`/`markGroup`/`clearDragMarks`/`resetGroupOrder`；玩家 2 使用独立 `groupOrder2`。
-- **弹窗**：`openModal/closeModal/closeAllModals`；带 `[data-close]` 的弹窗由统一事件点 × 关闭，定主/扣底/结算等流程弹窗由按钮或服务端快照推进；全屏模式单独拦截 Esc（`onFsKeydown`）防止误退全屏；顶栏固定在弹窗之上；联网/大厅弹窗与其他弹窗互斥管理。弹窗 DOM 与关闭规则见 6.5.4。
+- **弹窗**：`openModal/closeModal/closeAllModals`；带 `[data-close]` 的弹窗由统一事件点 × 或全局 `Esc` 关闭，定主/扣底/结算/结束等流程弹窗（无 `[data-close]`）不被 Esc 关闭，由按钮或服务端快照推进；全屏模式由 `onFsKeydown` 协同防止误退全屏（有可关闭层时先关层）；顶栏固定在弹窗之上；联网/大厅弹窗与其他弹窗互斥管理。弹窗 DOM 与关闭规则见 6.5.4。
 - **测试契约**：`test/dom.js` 使用 jsdom 显式检查 DOM 结构、CSS 类、状态条/PEV 缩减类名、移动端类名与文本；实际尺寸相关布局需真实浏览器补充验证。
 
 ### 6.3 `dep/welcome.html` 详细设计
@@ -761,7 +764,9 @@
 | 交互域 | 元素 / 事件 | 处理函数 / 动作 | 状态与反馈 |
 | --- | --- | --- | --- |
 | 顶栏字号 | `#btnFontSize` `click` | 按 `std → large → xl` 调 `applyFontTier` | 切换 `body.fs-large/fs-xl`，重排手牌/状态条，写入 `ss-settings.fontSize` |
-| 全屏 | `#btnFullscreen` `click` | `toggleFullscreen` → `onFullscreenChange` | 顶栏按钮文案“全屏/退出全屏”；`aria-pressed` 同步；全屏下 `onFsKeydown` 拦截 Esc，只能点按钮退出 |
+| 全屏 | `#btnFullscreen` `click`、`F` 键（无修饰键、非输入焦点） | `toggleFullscreen` → `onFullscreenChange` | 顶栏按钮文案“全屏/退出全屏”；`aria-pressed` 同步；全屏下 `onFsKeydown` 在有抽屉/可关闭弹窗时放行 Esc 先关层，无可关闭层时阻止误退；`F` 可切换退出 |
+| 信息抽屉 / 全局 Esc | `#chipTrump` `click`；`keydown` Escape | `openInfoDrawer/closeInfoDrawer`；`handleEscClose` | `#chipTrump` 同步 `aria-expanded`；Esc 先关抽屉，再关顶层带 `[data-close]` 的非阻断弹窗；输入控件聚焦时不抢键；流程弹窗不被关闭 |
+| PAD 左栏开关 | `#btnRailToggle` `click`（仅 PAD 横屏可见） | 切换 `G.railCollapsed` → `syncRailToggle()` | `body.rail-collapsed`、`aria-expanded`、文案 `‹ 信息`/`› 信息` 同步；牌桌铺满整行；跨转屏保留状态但仅 PAD 横屏生效 |
 | 规则/统计 | `#btnRules`、`#btnScore` `click` | `buildRules` / `buildScoreModal` → `openModal` | 打开 `#modalRules` / `#modalScore`；历史行 `[data-review]` 再调 `openReplay` |
 | 设置入口 | `#btnSettings` `click` | `openModal('modalSettings')` | 打开设置弹窗（z-index 55），设置控件变更立即生效/持久化 |
 | 联网入口 | `#btnOnline` `click` | `wireOnline` 中 `openOnlineModal` / 大厅操作 | 打开 `#modalOnline`，拉取 `/api/rooms`；已在线时进入房间大厅而非另开新局 |
@@ -840,7 +845,7 @@
 | `#modalReplay` | 结算/统计“回顾”/ `openReplay` | 逐轮出牌、扣牌前后底牌、分牌明细；`layoutRpStacks()` | × |
 | `#modalOnline` / `#modalLobby` | 顶栏联网 / 大厅 | 房间列表、开桌/加入输入、房间内落座/看客/房主控制 | ×/离开；在线阶段切换由快照驱动显示大厅或对局 |
 
-**层级契约**：`.modal` 遮罩 `position: fixed; inset: var(--topbar-h) 0 0 0`，z-index 50；`#modalSettings` 为 55；`.topbar` 为 60，因此顶栏始终可点且不被遮罩压暗。`syncTopbarH()` 通过 `ResizeObserver` 实时写入 `--topbar-h`，避免顶栏折行（平板/窄屏）时遮罩盖住按钮。`closeAllModals()` 仅在开始新局、离开在线房间等重置流程调用，不能用于关闭定主/扣底的未决弹窗。
+**层级契约**：`.modal` 遮罩 `position: fixed; inset: var(--topbar-h) 0 0 0`，z-index 50；`#modalSettings` 为 55；`.topbar` 为 60，因此顶栏始终可点且不被遮罩压暗。`syncTopbarH()` 通过 `ResizeObserver` 实时写入 `--topbar-h`，避免顶栏折行（平板/窄屏）时遮罩盖住按钮。`closeAllModals()` 仅在开始新局、离开在线房间等重置流程调用，不能用于关闭定主/扣底的未决弹窗。**全局 Esc**：`keydown` 输入控件聚焦时不抢键；先关 `G.infoOpen` 信息抽屉，再关闭 `topDismissibleModal()` 选出的顶层带 `[data-close]` 弹窗（按 computed z-index 取最高）；无 `[data-close]` 的 `#modalDeclare/#modalKitty/#modalResult/#modalGameOver` 不响应 Esc；全屏下存在可关闭层时 `onFsKeydown` 放行给全局处理器。
 
 #### 6.5.5 反馈与异常处理
 
@@ -863,15 +868,16 @@ body（布局属性：data-layout / data-device / data-orient / data-tier + clas
 ├─ #healthGameNotice.health-notice[role="alertdialog"]（首屏静态健康忠告遮罩；独立 css/health-notice.css + js/health-notice.js）
 ├─ header.topbar
 │  ├─ .brand（主题品牌 + 双升扑克标题；≤360px 隐藏 .title）
-│  ├─ .tb-actions
-│  │  ├─ #btnFontSize、#btnFullscreen、#btnRules、#btnScore、#btnSettings、#btnOnline
-│  │  └─ #btnControls.controls-toggle（≤760px 显示；aria-controls="ctlMore"）
-│  └─ #ctlMore.ctl-more（≤760px 收拢的六按钮组，.topbar.open 时展开）
+│  └─ #controls.controls
+│     ├─ #ctlMore.ctl-more（≥761px 展开六按钮；≤760px 收拢，.topbar.open 时展开）
+│     │  ├─ #btnFontSize、#btnFullscreen、#btnRules、#btnScore、#btnSettings、#btnOnline
+│     └─ #btnControls.controls-toggle（≤760px 显示；aria-controls="ctlMore"）
 ├─ #statusbar.statusbar
 │  └─ #chipRound、#chipTrump（button.chip.chip-btn.chip-info → 本局信息抽屉）、#chipLevel、
 │     #chipDefending、#chipPhase、#chipRoom、#chipTurn、#chipAuto、#chipCounter、
 │     #chipRecentTop、#chipScore
-├─ main.board（三栏 grid；≤1200px 或矮屏改纵向 flex）
+├─ #btnRailToggle.rail-toggle（body 级；仅 PAD 横屏显示，aria-controls="sidePanel"，不占 .board 子元素）
+├─ main.board（三栏 grid；≤1200px 或矮屏改纵向 flex；PC 恢复三栏，PAD 横屏两列、竖屏纵向）
 │  ├─ aside#sidePanelLeft.side-left
 │  │  ├─ #trumpCard（#scoreA/#scoreB/#scoreCardsA/#scoreCardsB/#scoreSub 等展示子元素）
 │  │  └─ #scoreCard
@@ -890,7 +896,7 @@ body（布局属性：data-layout / data-device / data-orient / data-tier + clas
 │     ├─ #handToolbar2 / #handRow2 > #handLabel2、#hand2（双人同屏）
 │     ├─ #specBar > #btnSpecToggle（看客四家明牌折叠入口条）
 │     ├─ #specPanel > #specHands（看客明牌）
-│     └─ #pevBar.pev-bar > #btnEvalToggle（手机横屏「推荐▾」）+ #playEval.play-eval + #actionbar.actionbar
+│     └─ #pevBar.pev-bar > #btnEvalToggle（手机横屏 / PAD 横屏「推荐▾」）+ #playEval.play-eval + #actionbar.actionbar
 ├─ #infoDrawerBackdrop.drawer-backdrop + #infoDrawer.info-drawer
 │  ├─ #infoDrawerTitle / #btnInfoDrawerClose
 │  └─ #infoDrawerBody（当前定主 / 本局得分 / 对局概况 / 本房人员 / #infoBtnCounter、#infoBtnRecent、#infoBtnScore）
@@ -905,14 +911,15 @@ body（布局属性：data-layout / data-device / data-orient / data-tier + clas
 
 | 元素/区域 | 语义与约束 | 关键交互或状态 |
 | --- | --- | --- |
-| `.topbar` | 固定高度由内容决定（桌面通常约 58px，平板折行更高）；`z-index:60`；不随牌局重绘 | 全屏/字号/弹窗入口；`syncTopbarH()` 测量实际高度写 `--topbar-h` |
-| `#statusbar` | 11 个药丸顺序固定，桌面尽量单行；`layoutStatusbar()` 按实际宽度切换完整/缩减文案并允许换行；主牌药丸 `#chipTrump` 为可点按钮 | `G.sbCompact`；主牌打开本局信息抽屉；记牌/前几轮/得分/房间药丸可点 |
-| `.board` / `.table-wrap` / `#table` | 桌面三列：`var(--panel-l) minmax(0,1fr) var(--panel-r)`；`#table` 为 3×3 网格，四家名牌和四个出牌槽各占一格 | 出牌不覆盖名牌；`.table-wrap` 自身不滚动 |
-| `.side-left` / `.side-right` | 桌面常驻，内容超出时各自 `overflow-y:auto`；≤1000px `display:none`；≤1200px 时成网格排到牌桌之后 | 左栏主牌/得分；右栏成员/欢迎卡 |
-| `#handDock` | 纵向 flex，`min-height` 保底且 `flex-shrink:0`；内部手牌行不滚动；手机横屏改为 fixed 底部叠加层 | P1/P2 标签→工具栏→手牌行→看客入口/明牌→`#pevBar`；看客入口条可折叠明牌 |
-| `#pevBar` | 出牌评估 `#playEval` + 操作栏 `#actionbar`；手机上 sticky 贴底；手机横屏 `#playEval` 由 `body.eval-open` 控制为覆盖层 | 由 `body.pev-l1/l2/l3` 控制显示层级；策略列表永不折行；「推荐▾」仅在手机横屏且评估可见时显示 |
-| `#infoDrawer` | `position:fixed; z-index:80`，遮罩 78；横屏右侧滑出、竖屏底部上推、PC/其它右侧；`.drawer-body` 内部滚动 | 主牌药丸 / `openInfoDrawer()` 打开，关闭按钮、遮罩、`closeAllModals()` 关闭；内部入口切到原弹窗 |
-| `.modal` | `position:fixed; inset:var(--topbar-h) 0 0 0; z-index:50`；`#modalSettings` 为 55；手机横屏限高 `calc(100dvh - var(--topbar-h) - 8px)` | `.hidden` 控制显隐；内部 `max-height` 限制并允许弹窗 body 滚动 |
+| `.topbar` | `z-index:60`；不随牌局重绘；PC 与 `#statusbar` 同一 grid 行且 `flex-wrap:nowrap`，窄 PC 隐藏品牌标题并视觉隐藏按钮文字；PAD 横竖屏不折行 | 全屏/字号/弹窗入口；`syncTopbarH()` 测量实际高度写 `--topbar-h` |
+| `#statusbar` | 11 个药丸顺序固定；PC 单行可横滚（隐藏滚动条）；PAD 横竖屏单行可横滚；`layoutStatusbar()` 按实际宽度切换完整/缩减文案 | `G.sbCompact`；主牌打开本局信息抽屉；记牌/前几轮/得分/房间药丸可点 |
+| `#btnRailToggle` | `body` 级按钮（位于 `.statusbar` 与 `.board` 之间），`hidden` 控制显隐；仅 `pad-landscape` 显示；样式固定定位在状态带下沿左侧（`top: var(--rail-top)`） | 切换 `G.railCollapsed` / `body.rail-collapsed` / `aria-expanded` / 文案；不参与 `.board` 子元素计数 |
+| `.board` / `.table-wrap` / `#table` | 基础三列：`var(--panel-l) minmax(0,1fr) var(--panel-r)`；PC 恢复为三列 grid；PAD 横屏 `var(--rail-w) minmax(0,1fr)`（收起时单列）；PAD 竖屏纵向 flex + 约 `52dvh` 牌桌；`#table` 为 3×3 网格 | 出牌不覆盖名牌；`.table-wrap` 自身不滚动 |
+| `.side-left` / `.side-right` | PC 常驻纵向 flex 可独立滚动；PAD 横屏左栏可收起（`.rail-collapsed` 隐藏）、右栏隐藏；PAD 竖屏/手机隐藏；≤1000px/≤1200px 旧规则被属性选择器覆盖 | 左栏主牌/得分；右栏成员/欢迎卡 |
+| `#handDock` | 基础纵向 flex、`flex-shrink:0`、无 `max-height`，内部手牌行不滚动；PAD 横屏网格（标签行/工具栏+操作簇/手牌行，58×83）；PAD 竖屏相对定位（悬浮操作簇）且手牌 58×83；手机横屏 fixed 底部叠加层 | P1/P2 标签→工具栏→手牌行→看客入口/明牌→`#pevBar`；看客入口条可折叠明牌 |
+| `#pevBar` | 出牌评估 `#playEval` + 操作栏 `#actionbar`；手机上 sticky 贴底；手机横屏 / PAD 横屏 `#playEval` 由 `body.eval-open` 控制为覆盖层（PAD 为贴底横条 `max-height:46dvh`）；PAD 竖屏有操作时 `.actionbar` 绝对定位悬浮牌桌右下 | 由 `body.pev-l1/l2/l3` 控制显示层级；策略列表永不折行；「推荐▾」仅在手机横屏 / PAD 横屏且评估可见时显示 |
+| `#infoDrawer` | `position:fixed; z-index:80`，遮罩 78；横屏右侧滑出、竖屏底部上推、PC/其它右侧；`.drawer-body` 内部滚动 | 主牌药丸 / `openInfoDrawer()` 打开，关闭按钮、遮罩、全局 `Esc`、`closeAllModals()` 关闭；内部入口切到原弹窗 |
+| `.modal` | `position:fixed; inset:var(--topbar-h) 0 0 0; z-index:50`；`#modalSettings` 为 55；手机横屏限高 `calc(100dvh - var(--topbar-h) - 8px)` | `.hidden` 控制显隐；内部 `max-height` 限制并允许弹窗 body 滚动；带 `[data-close]` 可由 Esc 关闭，流程弹窗不可 |
 
 #### 6.6.2 CSS 变量与视觉令牌
 
@@ -923,7 +930,7 @@ body（布局属性：data-layout / data-device / data-orient / data-tier + clas
 | `--brand` / `--brand-2` / `--accent` | `#2563eb` / `#1d4ed8` / `#f59e0b` | 主按钮/我方、蓝色强调、对方/警示/选中描边 |
 | `--felt` / `--felt-2` | `#0f766e` / `#115e59` | 牌桌毛毡渐变 |
 | `--card-w` / `--card-h` | 桌面 `58px/83px`；手机 `44px/63px`；≥1800px `62px/88px` | 牌桌出牌小牌基准尺寸 |
-| `--hand-card-w` / `--hand-card-h` | 桌面 `58px/83px`；手机 `46px/66px` | 手牌尺寸 |
+| `--hand-card-w` / `--hand-card-h` | 桌面 L0 `58px/83px`；PC L1 `52px/74px`；PAD `58px/83px`；手机 `46px/66px`（横屏 L3 `42px/60px`） | 手牌尺寸；`--trick-w/h` 随 `--hand-card-w/h × --trick-scale` 同步 |
 | `--trick-scale` / `--trick-w/h` | `1`；按视口提升至 `1.25/1.75/2.25/3` | 牌桌主牌放大倍数与出牌槽尺寸 |
 | `--stack-table/hand/replay/recent/score` | 各 `strong 0.30 / medium 0.50（默认）/ weak 0.80 / none 1.00` | 五区域叠放露出比例；由 `applyStackLevel()` 写入 body 行内样式 |
 | `--panel-l` / `--panel-r` | `clamp(196px,15vw,340px)` / `clamp(226px,18vw,392px)` | 三栏左右栏宽；随视口平滑变化 |
@@ -937,6 +944,7 @@ body（布局属性：data-layout / data-device / data-orient / data-tier + clas
 | `--drawer-bg` / `--overlay-bg` | `var(--surface)` / `rgba(15,23,42,.48)` | 抽屉底色与遮罩色（后续抽屉 / 覆盖层共用） |
 | `--safe-top/right/bottom/left` | `env(safe-area-inset-*, 0px)` | 刘海 / 圆角安全区，写入顶栏、状态带、手牌带内边距 |
 | `--land-status-h` / `--land-dock-h` | 由 `layoutPhoneLandscape()` 实测写入（手机横屏） | 手机横屏牌桌内容区为 fixed 状态带/手牌带让出的上下内边距 |
+| `--rail-w` / `--rail-top` | `clamp(190px, 20vw, 232px)` / 由 `syncRailToggle()` 按状态带实测 bottom 写入 | PAD 横屏左侧信息栏宽度；`#btnRailToggle` 固定定位的顶部位置（避免遮住状态带/顶栏） |
 
 #### 6.6.3 断点矩阵与媒体查询
 
@@ -978,10 +986,21 @@ body（布局属性：data-layout / data-device / data-orient / data-tier + clas
 | --- | --- |
 | `phone-landscape` | `body` 高 `100dvh`、`overflow:hidden`；`.board` 铺满顶栏下方毛毡底、上下 padding 让开 `--land-status-h/--land-dock-h`；`.table` 去白边圆角、3×3 网格；`.statusbar` 与 `.hand-dock` 固定叠加（顶部/底部渐变）；`.hand-dock` 三行网格（标签/辅助+操作簇/手牌）；`.hand-label` 隐藏；评估为「推荐▾」覆盖层；抽屉右侧滑出；弹窗紧凑内滚；L3（`h<340`、特大字号、窄屏双人）进一步压缩 |
 | `phone-portrait` | 单屏壳；手牌多时 `layoutHand` 写 `ceil(n/2)` 列并加 `.hand-two-row`；P1/P2 标签在顶部；操作簇右下胶囊；信息抽屉底部上推、宽 100%、`max-height:82dvh` |
+
+**第 3 步 PC / PAD 布局约束（`body[data-layout]` / `data-tier` 属性选择器）**：
+
+| 形态/状态 | 关键样式与行为 |
+| --- | --- |
+| `body[data-layout="pc"]` | CSS Grid 三行（应用栏/主体/手牌）；顶栏与状态条同一行；`.board` 恢复 `var(--panel-l) minmax(0,1fr) var(--panel-r)` 三栏；`.side-left/.side-right` flex 常驻可滚；`#btnRailToggle`/`#btnEvalToggle` 隐藏；状态带不折行可横滚 | PC 单行应用栏、三栏与完整出牌评估常驻 |
+| `body[data-layout="pc"][data-tier="L1"]` | 手牌 52×74（含 `#handRow0/#handRow2 .card` 显式尺寸）；`--panel-l: clamp(180px,16vw,250px)`、`--panel-r: clamp(200px,17vw,280px)`；顶栏/状态带/board/手牌带/评估/操作栏间距收紧；≤1199px 品牌标题与按钮文字视觉隐藏 | 1024–1199px 或高 <700px 的紧凑桌面 |
+| `body[data-layout="pad-landscape"]` | `height:100dvh; overflow-y:hidden`；顶栏/状态带不折行；`.board` 两列 `var(--rail-w) minmax(0,1fr)`；`.side-left` 可收起窄栏（顶部留开关位）、`.side-right` 隐藏；`.table` 恢复 3×3；`.hand-dock` 网格；`#playEval` 默认 `display:none`、`body.eval-open` 展开为 absolute 横条（`max-height:46dvh` 内滚）；手牌 58×83 | PAD 横屏双手触控：牌桌与手牌最大化，信息可收起，评估按需展开 |
+| `body[data-layout="pad-portrait"]` | 隐藏侧栏；`.table-wrap` 高 `52dvh`（`max-height:100%`）；`.table` 恢复 3×3；手牌 58×83；`.hand-dock` 相对定位，`.actionbar` 有按钮时 absolute 悬浮牌桌右下（无按钮 `.actionbar:not(.has-actions)` 回流行内）；`overflow-y:auto` 兜底；`#btnRailToggle`/`#btnEvalToggle` 隐藏 | PAD 竖屏专注牌桌、手牌与悬浮主操作 |
+| `body[data-device="pad"]` 触控打磨 | 顶栏/手牌工具栏/操作栏/弹窗按钮不低于 `--touch-min-sm` / `--touch-min`；弹窗关闭目标 ≥44px；`grp-hint`/`my-info` 单行省略 | 触控目标下限与非 hover 反馈 |
 | 取手牌标签 | `handTabMode()` 仅在 `partnerHuman && !isSpectator && (phone || pad)` 为真；`syncHandTabs()` 切 `handRow0/handRow2/handToolbar1/handToolbar2` 显隐与 `aria-selected`；`renderDock()` 在待出牌座位变化时自动切标签但不覆盖同回合手动切换；PC 恢复两行同时显示 |
 | 看客 | `renderSpectatorDock()` 显示 `#specBar` 与受 `G.specOpen` 控制的 `#specPanel`，隐藏 `#handTabs/#handRow0/#handRow2/#handToolbar2`；`#btnSpecToggle` 更新文案与 `aria-expanded`；横屏明牌面板 `max-height:58dvh` 自身可滚 |
 | 本局信息抽屉 | `buildInfoDrawer()` 组装 `#trumpCard`（当前定主）、`#liveScoreBody`（本局得分）、概况行与 `infoMemberHTML()`（本房人员）及三个弹窗入口；`renderSidePanel()` 在抽屉打开时同步刷新；`closeAllModals()` 一并关闭 |
-| 横屏评估覆盖层 | `layoutPevBar()` → `syncEvalToggle()`：仅 `mode==='phone-landscape' && !playEval.hidden && G.pevLevel<3` 时显示 `#btnEvalToggle`；点击切换 `G.evalOpen` 与 `body.eval-open`，同步 `aria-expanded`；离开手机横屏/评估隐藏/降为 L3 时复位 |
+| 横屏评估覆盖层 | `layoutPevBar()` → `syncEvalToggle()`：`mode` 为 `phone-landscape` 或 `pad-landscape` 且 `!playEval.hidden && G.pevLevel<3` 时显示 `#btnEvalToggle`；点击切换 `G.evalOpen` 与 `body.eval-open`，同步 `aria-expanded`；离开对应横屏形态/评估隐藏/降为 L3 时复位 |
+| 第 3 步 PC / PAD | `body[data-layout="pc"]` 单行应用栏与三栏常驻（L1 紧凑档 52×74）；`pad-landscape` 左栏开关 `#btnRailToggle` 与 `body.rail-collapsed`、评估横条 `body.eval-open`；`pad-portrait` 52dvh 三乘三牌桌与悬浮 `.actionbar`；`body[data-device="pad"]` 触控目标下限 |
 
 #### 6.6.4 布局函数与算法
 
@@ -995,7 +1014,9 @@ body（布局属性：data-layout / data-device / data-orient / data-tier + clas
 | `layoutTrickStacks()` / `layoutRpStacks()` | 桌面出牌刷新、前几轮/回顾弹窗打开 | 先按区域叠放比例排布；可用宽度不足时压小步长并写行内 `--trick-step-x` / `--rp-step-x`，不横向滚动 |
 | `layoutMobilePortrait()` | `render()` 后、`layoutStatusbar()` 后；仅 `layoutInfo().phone && portrait` | 计算顶栏/状态条后剩余高度与手牌区内容高度，先保证牌桌最小高度 `PORTRAIT_MIN_TABLE=260px`（≤360 宽 240px），再把剩余空间分配给牌桌；总高超出视口则依赖整页滚动；非手机竖屏时清行内高度并触发 `layoutPhoneLandscape()`/`layoutHands()` |
 | `layoutPhoneLandscape()` | `layoutMobilePortrait()` 非竖屏分支、`layoutStatusbar()` 末尾 | 手机横屏时测 `#statusbar` 与 `#handDock` 实际高度写入 body 行内 `--land-status-h`/`--land-dock-h`；离开横屏时移除两变量 |
-| `syncEvalToggle()` | `layoutPevBar()` 出口、点击 `#btnEvalToggle` | 维护「推荐▾」显隐、`aria-expanded` 与 `body.eval-open`；非手机横屏或评估不可用/第 3 级时强制收起并重置 `G.evalOpen` |
+| `syncEvalToggle()` | `layoutPevBar()` 出口、点击 `#btnEvalToggle` | 维护「推荐▾」显隐、`aria-expanded` 与 `body.eval-open`；仅手机横屏或 PAD 横屏且评估可用（非第 3 级）时显示；离开对应形态或评估不可用/第 3 级时强制收起并重置 `G.evalOpen` |
+| `syncRailToggle()` | `refreshLayoutMode()`、`layoutStatusbar()` 末尾、点击 `#btnRailToggle` | 仅 `pad-landscape` 显示 `#btnRailToggle`（其他形态 `hidden=true`）；写 `aria-expanded`、文案 `‹ 信息`/`› 信息` 与 `body.rail-collapsed`；实测状态带 bottom 写 `--rail-top`；`G.railCollapsed` 跨转屏保留但仅 PAD 横屏生效 |
+| 键盘处理 `keyTargetIsEditable()` / `topDismissibleModal()` / `handleEscClose()` | 全局 `keydown`（`wireStatic`） | 输入控件聚焦时不抢键；`Esc` 先关 `G.infoOpen` 抽屉，再按 computed z-index 关闭顶层可见且含 `[data-close]` 的弹窗；流程弹窗无 `[data-close]` 不关闭；`F` 无修饰键/非 repeat/非输入焦点时 `toggleFullscreen()`；全屏 `onFsKeydown` 有可关闭层时放行 Esc 给全局处理器 |
 | `dockBudget()` | `layoutPevBar()` / `layoutMobilePortrait()` | 给出当前模式下 `handDock` 可用高度预算：手机竖屏按视口实测，PC 完整档仅在 >1200px 且高度 >700px 的单屏壳中限制，其余情况不设上限 |
 | `pevFits()` / `rowWraps()` / `setPevLevel()` / `layoutPevBar()` | 出牌评估/操作栏内容变化、窗口变化、每次 render | 从当前等级量测：不横向滚动、不折行、手牌区不纵滚；不满足则降级到下一级；`setPevLevel()` 前加 `body.pev-measure` 关闭过渡避免测量抖动，测完移除；手机（`pevNarrow()` = `layoutInfo().phone`，横竖屏统一）只从 L2 起测 |
 | `applyStackLevel()` / `stackExpose(area)` | 加载设置、设置变更 | 读取 `G.stack` 合法档位，写 `body.style.setProperty('--stack-'+area, ratio)`；返回比例供 JS 叠放计算 |
@@ -1018,7 +1039,8 @@ body（布局属性：data-layout / data-device / data-orient / data-tier + clas
 | `body.fs-large` / `body.fs-xl` | `applyFontTier` | 全站字号档；手牌与状态条重新量测 |
 | `body.online-mode` | `enterOnline` / `leaveOnline` | 在线模式专属样式（如隐藏单机提示、大厅/看客布局） |
 | `body.spec-mode` | 看客状态切换 | 展示看客入口条 `#specBar` 与明牌面板 `#specPanel`（`G.specOpen` 折叠），隐藏普通手牌操作区 |
-| `body.eval-open` | `syncEvalToggle()` | 手机横屏下展开 `#playEval` 覆盖层（`position:absolute` 浮在操作簇上方、内部可滚） |
+| `body.rail-collapsed` | `syncRailToggle()` | PAD 横屏收起 `.side-left`，`.board` 变单列、牌桌铺满整行；其他形态无效果 |
+| `body.eval-open` | `syncEvalToggle()` | 手机横屏 / PAD 横屏下展开 `#playEval` 覆盖层（手机浮在操作簇上方、PAD 为贴在手牌带上方横条，均内部可滚） |
 | `.hand-two-row` | `layoutHand()` | 手机竖屏牌多时手牌折两行（列数 = ceil(n/2)，行距 4px） |
 | `.hand-tab.active` | `syncHandTabs()` | 触摸双人当前激活的 P1/P2 标签（蓝色高亮、`aria-selected=true`） |
 | `.spec-bar[hidden]` / `.info-drawer.hidden` / `.drawer-backdrop.hidden` | 渲染 / 抽屉开关 | 看客入口条与抽屉的显隐；抽屉打开时带遮罩，关闭后恢复页面交互 |
@@ -1033,11 +1055,11 @@ body（布局属性：data-layout / data-device / data-orient / data-tier + clas
 #### 6.6.6 布局图与实现对应关系
 
 - 架构文档 [`ARCHITECTURE.md`](./ARCHITECTURE.md) 第 5.8 节嵌入了三张关键布局 SVG：
-  - `doc/images/ui-layout-pc.svg`：桌面三栏、状态条 11 药丸、左栏两卡、3×3 牌桌、右栏成员/欢迎、手牌与 PEV 操作栏、弹窗层级与滚动契约；
-  - `doc/images/ui-layout-pad.svg`：平板竖屏（示例 820×1180），顶栏仅图标、侧栏隐藏、全宽牌桌、内容定高手牌区与整页滚动；
+  - `doc/images/ui-layout-pc.svg`：PC L0（1440×900）单行应用栏（顶栏 + 状态药丸同一行）、三栏（左栏定主/得分、3×3 牌桌、右栏成员/欢迎）、58×83 手牌、完整出牌评估与操作栏；下方附 L1 紧凑档（1024×768，52×74 手牌）要点；标注 Esc/F 键鼠交互；
+  - `doc/images/ui-layout-pad.svg`：PAD 双视图——竖屏（820×1180）无侧栏、52dvh 三乘三牌桌、底部 58×83 手牌与牌桌右下悬浮操作簇；横屏（1180×820）可收起「对局信息」窄栏 + `‹ 信息` 开关、三乘三牌桌、底部 58×83 手牌、操作簇在右上、展开的评估横条（`body.eval-open`）；
   - `doc/images/ui-layout-mobile.svg`：手机竖屏（390×844）与横屏（844×390）双视图；竖屏展示“☰ 菜单”、缩减状态条、三行牌桌、两行手牌、操作簇与底部抽屉；横屏展示全屏毛毡牌桌、fixed 状态带/手牌带叠加、「推荐▾」评估覆盖层、右侧信息抽屉与 L3 压缩约束。
 - SVG 为根据本节变量、断点与 DOM 结构绘制的矢量示意图；修改布局关键尺寸/断点时，应同步更新 `css/style.css`、`js/app.js`、`doc/images/*.svg`、本文档 6.6 与 `ARCHITECTURE.md` 第 5.8 节。
-- 自动化契约：`test/dom.js` 校验 DOM 结构、状态类、缩减药丸/PEV 类名、移动端类名、信息抽屉、触摸双人 P1/P2、看客入口、横屏「推荐▾」与竖屏两行手牌；`test/online.js` 校验在线看客入口条折叠与抽屉；Playwright E2E（`npm run test:e2e`）在真实 Chromium 下检查手机横屏 844×390（全屏牌桌/叠层/抽屉/紧凑弹窗/评估覆盖层）与手机竖屏 390×844（单屏不滚/两行手牌/底部抽屉/双人标签）；真实浏览器下仍需人工抽查 1440×900、1024×768、820×1180、390×844、320×568 等代表视口无横向溢出、手牌不内滚、弹窗不遮顶栏。
+- 自动化契约：`test/dom.js` 校验 DOM 结构、状态类、缩减药丸/PEV 类名、移动端类名、信息抽屉、触摸双人 P1/P2、看客入口、横屏「推荐▾」、竖屏两行手牌，以及第 3 步 PC 应用栏/紧凑档 CSS、PAD 横竖屏规则、`#btnRailToggle`/`syncRailToggle`、Esc 关闭抽屉/非阻断弹窗（不关流程弹窗、输入焦点不抢键）、`F` 全屏；`test/online.js` 校验在线看客入口条折叠与抽屉；Playwright E2E（`npm run test:e2e`）在真实 Chromium 下检查手机横屏 844×390（全屏牌桌/叠层/抽屉/紧凑弹窗/评估覆盖层）、手机竖屏 390×844（单屏不滚/两行手牌/底部抽屉/双人标签）、PC 1440×900 与 1024×768（单行应用栏/三栏/L1 紧凑档/Esc/F/hover/selected）、PAD 横屏 1180×820（左栏收起/评估横条/58×83 手牌）与 PAD 竖屏 820×1180（无侧栏/52dvh 三乘三牌桌/悬浮操作簇）；真实浏览器下仍需人工抽查 1440×900、1024×768、820×1180、1180×820、390×844、320×568 等代表视口无横向溢出、手牌不内滚、弹窗不遮顶栏。
 
 ---
 

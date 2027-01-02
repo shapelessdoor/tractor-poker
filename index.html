@@ -96,7 +96,7 @@
   <!-- 状态条（统一组件：顶部状态带 status-band；顺序固定不可重排） -->
   <div class="statusbar" id="statusbar" data-component="status-band" role="region" aria-label="对局状态">
     <span class="chip" id="chipRound">第 1 局</span>
-    <button class="chip chip-btn chip-info" id="chipTrump" title="本局信息：当前定主 / 得分明细 / 房间与人员">主牌：--</button>
+    <button class="chip chip-btn chip-info" id="chipTrump" aria-controls="infoDrawer" aria-expanded="false" aria-haspopup="dialog" title="本局信息：当前定主 / 得分明细 / 房间与人员">主牌：--</button>
     <span class="chip" id="chipLevel">级牌：2</span>
     <span class="chip" id="chipDefending">坐庄：--</span>
     <span class="chip" id="chipPhase">准备中</span>
@@ -119,6 +119,11 @@
     <button class="chip chip-btn" id="chipScore"
             title="双方当前得分，点开看本局得分明细">得分 <b id="scoreTopA">0</b> : <b id="scoreTopB">0</b></button>
   </div>
+
+  <!-- PAD 横屏：「对局信息」左栏展开 / 收起（body 级，不放进 .board，保持 .board 正好三栏子元素） -->
+  <button class="btn btn-ghost rail-toggle" id="btnRailToggle" type="button"
+          aria-controls="sidePanel" aria-expanded="true" hidden
+          title="展开 / 收起左侧对局信息栏">‹ 信息</button>
 
   <!-- 主体：左（状态）· 中（牌桌）· 右（本房人员） -->
   <main class="board" data-component="board">

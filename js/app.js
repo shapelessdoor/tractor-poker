@@ -105,7 +105,9 @@
     tabPending: null,         // 上一次自动切标签对应的待出牌座位（避免同一回合反复抢标签）
     infoOpen: false,          // 统一「本局信息」抽屉是否打开
     specOpen: true,           // 看客「四家明牌」面板展开状态
-    evalOpen: false           // 手机横屏「推荐▾」出牌评估覆盖层是否展开
+    evalOpen: false,          // 手机/PAD 横屏「推荐▾」出牌评估覆盖层是否展开
+    // ---- 第 3 步：PAD 横屏可收起左侧「对局信息」栏 ----
+    railCollapsed: false      // true = 左侧对局信息栏收起（仅 pad-landscape 生效）
   };
 
   function freshStats() {
@@ -283,6 +285,47 @@
 
   function openModal(id) { $(id).classList.remove('hidden'); }
   function closeModal(id) { $(id).classList.add('hidden'); }
+
+  /* ---- 第 3 步：键盘 Esc / F ----
+   * Esc 只关闭「非阻断」弹窗（带 [data-close] 的规则 / 统计 / 设置 / 记牌 / 回顾 / 联网等）
+   * 与统一信息抽屉；定主 / 扣底 / 结算 / 游戏结束等流程弹窗没有 [data-close]，不得被 Esc 关掉。
+   * 输入控件（input / select / textarea / contenteditable）聚焦时不抢键。
+   * 同时协调全屏 onFsKeydown（capture）：全屏时若还有可关闭层，Esc 先关层、不退出全屏。 */
+  function keyTargetIsEditable(t) {
+    if (!t) return false;
+    var tag = t.tagName ? String(t.tagName).toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return true;
+    if (t.isContentEditable) return true;
+    if (t.getAttribute && t.getAttribute('contenteditable') != null &&
+        String(t.getAttribute('contenteditable')).toLowerCase() !== 'false') return true;
+    return false;
+  }
+
+  function topDismissibleModal() {
+    var list = document.querySelectorAll('.modal');
+    var best = null, bestZ = -1;
+    for (var i = 0; i < list.length; i++) {
+      var m = list[i];
+      if (m.classList.contains('hidden')) continue;
+      if (!m.querySelector('[data-close]')) continue;   // 阻断型流程弹窗不参与
+      var z = 50;
+      try {
+        if (window.getComputedStyle) {
+          var zs = window.getComputedStyle(m).zIndex;
+          if (zs && zs !== 'auto') z = parseInt(zs, 10) || 50;
+        }
+      } catch (e) { /* 取不到样式按默认层级 */ }
+      if (z >= bestZ) { bestZ = z; best = m; }
+    }
+    return best;
+  }
+
+  function handleEscClose() {
+    if (G.infoOpen) { closeInfoDrawer(); return true; }
+    var m = topDismissibleModal();
+    if (m) { closeModal(m.id); return true; }
+    return false;
+  }
 
   // 「前几轮出牌」可选轮数：1 / 2 / 3 / 5 / 全部(0)
   var RECENT_CHOICES = [1, 2, 3, 5, 0];
@@ -1620,6 +1663,12 @@
   function onFsKeydown(e) {
     if (!fsOn()) return;                              // 非全屏时 ESC 行为不变
     if (e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27) {
+      // 全屏下若还有可关闭的抽屉 / 非阻断弹窗：阻止浏览器默认的退出全屏，
+      // 但不 stopPropagation —— 放行给全局 Esc 处理器先把该层关掉。
+      if (!keyTargetIsEditable(e.target) && (G.infoOpen || topDismissibleModal())) {
+        e.preventDefault();
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
     }
@@ -1851,6 +1900,31 @@
     // 关闭模态
     document.querySelectorAll('[data-close]').forEach(function (b) {
       b.addEventListener('click', function () { closeModal(b.getAttribute('data-close')); });
+    });
+
+    // PAD 横屏：收起 / 展开左侧「对局信息」栏（状态存 G.railCollapsed，转屏保留）
+    if ($('btnRailToggle')) $('btnRailToggle').addEventListener('click', function () {
+      G.railCollapsed = !G.railCollapsed;
+      syncRailToggle();
+      layoutHands();
+      layoutPevBar();
+      layoutTrickStacks();
+    });
+
+    // 第 3 步：全局键盘 —— Esc 关闭信息抽屉 / 非阻断弹窗；F 切换全屏
+    document.addEventListener('keydown', function (e) {
+      var k = e.key || '';
+      if (k === 'Escape' || k === 'Esc' || e.keyCode === 27) {
+        if (keyTargetIsEditable(e.target)) return;
+        if (handleEscClose()) { e.preventDefault(); }
+        return;
+      }
+      if ((k === 'f' || k === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.repeat || keyTargetIsEditable(e.target)) return;
+        if (!fsSupported()) return;
+        e.preventDefault();
+        toggleFullscreen();
+      }
     });
 
     // 看客「看底牌」按钮 + #modalSpecKitty 底牌弹窗已按需求隐藏下线，
@@ -3551,6 +3625,7 @@
     var info = detectLayout();
     G.layout = info;
     applyLayoutClasses(info);
+    syncRailToggle();
     return info;
   }
 
@@ -3745,13 +3820,15 @@
     return true;
   }
 
-  /* 手机横屏：出牌评估折叠成「推荐▾」覆盖层 —— 切换按钮只在该形态显隐。 */
+  /* 手机横屏 / PAD 横屏：出牌评估折叠成「推荐▾」覆盖层（PAD 展开为横条）——
+     切换按钮只在该形态显隐。 */
   function syncEvalToggle() {
     var L = layoutInfo();
     var b = document.body;
     var btn = $('btnEvalToggle');
     var pev = $('playEval');
-    var on = L.mode === 'phone-landscape' && !!pev && !pev.hidden && G.pevLevel < 3;
+    var modeOn = L.mode === 'phone-landscape' || L.mode === 'pad-landscape';
+    var on = modeOn && !!pev && !pev.hidden && G.pevLevel < 3;
     if (btn) {
       btn.hidden = !on;
       btn.setAttribute('aria-expanded', (on && G.evalOpen) ? 'true' : 'false');
@@ -3759,6 +3836,32 @@
     if (b && b.classList) {
       if (!on) G.evalOpen = false;
       b.classList.toggle('eval-open', !!(on && G.evalOpen));
+    }
+  }
+
+  /* PAD 横屏：左侧「对局信息」窄栏可收起（#btnRailToggle 放在 body 级，不破坏 .board 三栏结构）。
+     G.railCollapsed 跨转屏保留；其它形态按钮隐藏且不套 rail-collapsed。 */
+  function syncRailToggle() {
+    var L = layoutInfo();
+    var b = document.body;
+    var on = L.mode === 'pad-landscape';
+    var btn = $('btnRailToggle');
+    var collapsed = !!(on && G.railCollapsed);
+    if (btn) {
+      btn.hidden = !on;
+      btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      btn.textContent = collapsed ? '› 信息' : '‹ 信息';
+      btn.title = collapsed ? '展开左侧对局信息栏' : '收起左侧对局信息栏';
+    }
+    if (b && b.classList) b.classList.toggle('rail-collapsed', collapsed);
+    if (b && b.style) {
+      if (on) {
+        var sb = $('statusbar');
+        var top = sb ? Math.round(sb.getBoundingClientRect().bottom || 0) : 0;
+        if (top > 0) b.style.setProperty('--rail-top', top + 'px');
+      } else {
+        b.style.removeProperty('--rail-top');
+      }
     }
   }
 
@@ -3813,6 +3916,7 @@
     layoutMobilePortrait();   // 状态条高度可能变了 → 竖屏重新精确铺满一屏（横屏则清行内高度）
     layoutPevBar();           // 再看「出牌评估 + 操作栏」要不要降级（会回头复算手牌区高度）
     layoutPhoneLandscape();   // 操作栏等级变了 → 横屏叠层高度跟着重算
+    syncRailToggle();         // PAD 横屏左栏开关位置（贴着状态带下沿）与显隐
   }
 
   function renderStatus() {
@@ -4631,6 +4735,8 @@
     var d = $('infoDrawer'), bd = $('infoDrawerBackdrop');
     if (bd) bd.classList.remove('hidden');
     if (d) d.classList.remove('hidden');
+    var trig = $('chipTrump');
+    if (trig && trig.setAttribute) trig.setAttribute('aria-expanded', 'true');
   }
 
   function closeInfoDrawer() {
@@ -4638,6 +4744,8 @@
     var d = $('infoDrawer'), bd = $('infoDrawerBackdrop');
     if (bd) bd.classList.add('hidden');
     if (d) d.classList.add('hidden');
+    var trig = $('chipTrump');
+    if (trig && trig.setAttribute) trig.setAttribute('aria-expanded', 'false');
   }
 
   function renderSidePanel() {
@@ -4770,6 +4878,8 @@
       html += '<span class="hint">' + (G.centerMsg || G.phaseName) + '</span>';
     }
     bar.innerHTML = html;
+    // PAD 竖屏 / 横屏：操作簇只在真有按钮时悬浮（纯提示态不画空胶囊）
+    bar.classList.toggle('has-actions', !!bar.querySelector('.btn'));
 
     var btnPlay = $('btnPlay'); if (btnPlay) btnPlay.addEventListener('click', confirmHumanPlay);
     var btnHint = $('btnHint'); if (btnHint) btnHint.addEventListener('click', hintPlay);
@@ -4984,7 +5094,8 @@
     buildInfoDrawer: buildInfoDrawer,
     handTabMode: handTabMode,
     syncHandTabs: syncHandTabs,
-    syncEvalToggle: syncEvalToggle
+    syncEvalToggle: syncEvalToggle,
+    syncRailToggle: syncRailToggle
   };
 
   // ------------------------------------------------------------------
